@@ -22,30 +22,52 @@ function P.Base64(s)
     end
     return table.concat(out)
 end
+local function escape(c)
+    if c=='"'then return '\\"'elseif c=='\\'then return '\\\\'end
+    return string.format('\\u%04x',c:byte())
+end
 local function quoted(s)
-    return '"'..s:gsub('[%z\1-\31\\"]',function(c)
-        if c=='"'then return '\\"'elseif c=='\\'then return '\\\\'end
-        return string.format('\\u%04x',c:byte())
-    end)..'"'
+    if not s:find('[%z\1-\31\\"]')then return '"'..s..'"'end
+    return '"'..s:gsub('[%z\1-\31\\"]',escape)..'"'
+end
+-- The encoder runs several times a second while the export is on. It keeps one part list and
+-- one key list per depth instead of new tables for every value; the output is unchanged.
+local seen,nodes,outs,keyLists={},0,{},{}
+local function clear(t,from)for i=#t,from,-1 do t[i]=nil end end
+local function encode(v,depth)
+    nodes=nodes+1;if nodes>20000 or depth>16 or not A.Safe(v)then error('inaccessible or excessive export')end
+    local kind=type(v)
+    if v==nil then return 'null'elseif kind=='boolean'then return v and'true'or'false'
+    elseif kind=='string'then return quoted(v)
+    elseif kind=='number'then
+        if v~=v or math.abs(v)>1e15 then error('non-finite export')end
+        local s=string.format('%.10g',v);if s:find(',',1,true)then s=s:gsub(',','.')end;return s
+    elseif kind~='table'or not A.PublicTable(v)or seen[v]then error('invalid export value')end
+    seen[v]=true;local array=getmetatable(v)==ARRAY
+    local out=outs[depth];if not out then out={};outs[depth]=out end
+    local n=0
+    if array then for i=1,#v do n=n+1;out[n]=encode(v[i],depth+1)end
+    else
+        local keys=keyLists[depth];if not keys then keys={};keyLists[depth]=keys end
+        local count=0
+        for k in pairs(v)do if not A.Safe(k)or type(k)~='string'then error('invalid export key')end;count=count+1;keys[count]=k end
+        clear(keys,count+1);table.sort(keys)
+        for i=1,count do local k=keys[i];n=n+1;out[n]=quoted(k)..':'..encode(v[k],depth+1)end
+        clear(keys,1)
+    end
+    local body=table.concat(out,',',1,n);clear(out,1)
+    seen[v]=nil;return(array and'['or'{')..body..(array and']'or'}')
 end
 function P.Json(value)
-    local seen={};local nodes=0
-    local function encode(v,depth)
-        nodes=nodes+1;if nodes>20000 or depth>16 or not A.Safe(v)then error('inaccessible or excessive export')end
-        local kind=type(v)
-        if v==nil then return 'null'elseif kind=='boolean'then return v and'true'or'false'
-        elseif kind=='string'then return quoted(v)
-        elseif kind=='number'then if v~=v or math.abs(v)>1e15 then error('non-finite export')end;return string.format('%.10g',v):gsub(',','.')
-        elseif kind~='table'or not A.PublicTable(v)or seen[v]then error('invalid export value')end
-        seen[v]=true;local out={};local array=getmetatable(v)==ARRAY
-        if array then for i=1,#v do out[#out+1]=encode(v[i],depth+1)end
-        else
-            local keys={};for k in pairs(v)do if not A.Safe(k)or type(k)~='string'then error('invalid export key')end;keys[#keys+1]=k end
-            table.sort(keys);for _,k in ipairs(keys)do out[#out+1]=quoted(k)..':'..encode(v[k],depth+1)end
-        end
-        seen[v]=nil;return(array and'['or'{')..table.concat(out,',')..(array and']'or'}')
+    nodes=0
+    local ok,out=pcall(encode,value,0)
+    if not ok then
+        -- A failed encode leaves its marks and parts behind; the next one starts clean.
+        for t in pairs(seen)do seen[t]=nil end
+        for _,list in pairs(outs)do clear(list,1)end;for _,list in pairs(keyLists)do clear(list,1)end
+        error(out,0)
     end
-    local out=encode(value,0);if#out>P.MAX_BODY then error('export exceeds 64 KiB')end;return out
+    if#out>P.MAX_BODY then error('export exceeds 64 KiB')end;return out
 end
 function P.Frames(source,session,sequence,topic,at,body)
     if not source:match('^%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x$')or not session:match('^%d+%.%d+%.%d+$')or not topic:match('^[a-z]+$')then return nil,'invalid header'end

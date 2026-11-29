@@ -3,14 +3,17 @@ local Z,A,L=ZenialCommunity,ZenialCommunity.Adapter,ZenialCommunity.Logic
 local P,T=Z.CompanionProtocol,Z.CompanionTelemetry
 local C={};Z.Companion=C
 C.TOPICS={'position','map','inventory','quests','character','community','materials','activities','private','groups','requests','notifications','chat','player','itemdetails','mapcatalog','questareas','progress','bindings','pvp','deckslots'}
-local intervals={identity=60,position=1,inventory=5,quests=5,character=10,community=60,materials=15,activities=30,private=60,heartbeat=5,policy=60}
+-- Seconds between two collections of a topic. Map, position, inventory and messages stay fast;
+-- quests within ten seconds; data that rarely changes is collected less often, because each
+-- collection builds and compares the whole topic.
+local intervals={identity=60,position=1,inventory=5,quests=10,character=10,community=30,materials=15,activities=30,private=60,heartbeat=5,policy=60}
 for _,topic in ipairs({'groups','requests','notifications','chat','player'})do intervals[topic]=5 end
 intervals.map=5
 intervals.itemdetails=1
 intervals.mapcatalog=.5;intervals.questareas=5
 intervals.progress=5
 intervals.bindings=10;intervals.pvp=2;intervals.deckslots=10
-local heavyTopics={community=true,materials=true,activities=true,private=true,quests=true}
+local heavyTopics={community=true,materials=true,activities=true,private=true}
 local incomingEvents={'CHAT_MSG_PARTY','CHAT_MSG_PARTY_LEADER','CHAT_MSG_RAID','CHAT_MSG_RAID_LEADER','CHAT_MSG_RAID_WARNING','CHAT_MSG_INSTANCE_CHAT','CHAT_MSG_INSTANCE_CHAT_LEADER','CHAT_MSG_GUILD','CHAT_MSG_OFFICER','CHAT_MSG_WHISPER','CHAT_MSG_BN_WHISPER','CHAT_MSG_WHISPER_INFORM','CHAT_MSG_BN_WHISPER_INFORM'}
 local incomingSet={};for _,event in ipairs(incomingEvents)do incomingSet[event]=true end
 local defaultCategories={position=true,inventory=true,quests=true,character=true,community=true,activities=true}
@@ -314,7 +317,7 @@ function C.Tick()
     -- Big topics are stretched while fighting, so they do not add to the combat frame time.
     local fighting=A.Call(InCombatLockdown)==true
     for topic,interval in pairs(intervals)do
-        if topic=='identity'or topic=='policy'then interval=10 elseif topic=='position'then interval=.25 elseif topic=='heartbeat'then interval=2 else interval=math.min(interval,5)end
+        if topic=='identity'or topic=='policy'then interval=10 elseif topic=='position'then interval=.25 elseif topic=='heartbeat'then interval=2 end
         if fighting and heavyTopics[topic]then interval=interval*3 end
         if clock>=(C.due[topic]or 0)and(topic=='identity'or topic=='policy'or topic=='heartbeat'or C.settings.categories[topic])then
             C.due[topic]=clock+interval

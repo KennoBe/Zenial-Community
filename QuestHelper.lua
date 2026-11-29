@@ -6,7 +6,20 @@ local function dirty()if Z.MarkDirty then Z.MarkDirty("questHelper")end end
 function Q.Initialize()
     Q.quests,Q.ids,Q.invites={},{},{};Q.sampleAt=nil;Q.scanning=false;Q.scanDue=A.Clock()+1;Q.lastPublish=-100;Q.nextRefresh=0;Q.publishedSignature=nil;Q.lastError="";Q.scanState="pending"
 end
-function Q.OnEvent()if not Q.scanning and not Q.scanDue then Q.scanDue=A.Clock()+1 end end
+-- Number of quests in the log, independent of collapsed headers; nil when the client cannot tell.
+local function questCount()
+    local c=C_QuestLog;local fn=c and type(c.GetInfo)=="function"and type(c.GetNumQuestLogEntries)=="function"and c.GetNumQuestLogEntries or GetNumQuestLogEntries
+    if type(fn)~="function"then return nil end
+    local ok,_,quests=pcall(fn);if ok and A.Safe(quests)and L.Int(quests,0,Q.MAX_ENTRIES)then return quests end
+end
+-- The scan expands and collapses headers itself, which fires QUEST_LOG_UPDATE again; objective
+-- progress and combat end fire it as well. Only the quest IDs are read, so these events start a
+-- scan only before the first one or when the number of quests differs from the last scan.
+function Q.OnEvent(event)
+    if Q.scanning or Q.scanDue then return end
+    if (event=="QUEST_LOG_UPDATE"or event=="PLAYER_REGEN_ENABLED")and Q.sampleAt and questCount()==Q.questCount then return end
+    Q.scanDue=A.Clock()+1
+end
 local function safeCall(fn,...)
     local ok,a,b=pcall(fn,...);if not ok or not A.Safe(a,b)then error("quest API unavailable")end;return a,b
 end
@@ -118,7 +131,7 @@ function Q.Scan()
     if not ok or not restored or not success then scanState("error",tostring(reason or"quest log restoration failed"));return false,Q.lastError end
     table.sort(quests,function(a,b)return a.id<b.id end)
     local values={};for _,q in ipairs(quests)do values[#values+1]=tostring(q.id)end
-    Q.quests,Q.ids,Q.sampleAt,Q.signature=quests,ids,A.Now(),table.concat(values,",");scanState("ready");dirty();return true
+    Q.quests,Q.ids,Q.sampleAt,Q.signature,Q.questCount=quests,ids,A.Now(),table.concat(values,","),questCount();scanState("ready");dirty();return true
 end
 function Q.DecodeRecord(wire)
     local f=Z.Network3.Unpack(wire)
