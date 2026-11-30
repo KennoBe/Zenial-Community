@@ -370,6 +370,9 @@ function M.Receive(route,payload)
     end
     if optional and not route.questHelper then return false end
     local frames=unbatch(payload);if not frames then M.stats.rejected=M.stats.rejected+1;return false end
+    -- Every message of this and of all earlier versions holds at most one request (Q) and one page request (S) (see
+    -- queueData callers: pull, request and page are each sent as a batch of one frame); more are not answered.
+    local requestFrames,pageFrames=0,0
     for _,wire in ipairs(frames)do
         local f=Z.Network3.Unpack(wire)
         if not f then return false end
@@ -421,10 +424,13 @@ function M.Receive(route,payload)
                 end
             end
         elseif f[1]=="S"and#f==2 then
-            local cursor=tonumber(f[2]);if not L.Int(cursor,1,M.MAX_RECORDS+1)then return false end
-            local last=math.min(#M.keys,cursor+15);local values={"J",cursor,last<#M.keys and last+1 or 0}
-            for i=cursor,last do local id=M.keys[i];local row=M.records[id];if not TRANSIENT[row.kind]then values[#values+1]=recordHash(id);values[#values+1]=row.session;values[#values+1]=row.seq;values[#values+1]=row.at end end
-            queueData(route,protocol,batch({Z.Network3.Pack(values)}),false,"page:"..route.target,10)
+            pageFrames=pageFrames+1
+            if pageFrames==1 then
+                local cursor=tonumber(f[2]);if not L.Int(cursor,1,M.MAX_RECORDS+1)then return false end
+                local last=math.min(#M.keys,cursor+15);local values={"J",cursor,last<#M.keys and last+1 or 0}
+                for i=cursor,last do local id=M.keys[i];local row=M.records[id];if not TRANSIENT[row.kind]then values[#values+1]=recordHash(id);values[#values+1]=row.session;values[#values+1]=row.seq;values[#values+1]=row.at end end
+                queueData(route,protocol,batch({Z.Network3.Pack(values)}),false,"page:"..route.target,10)
+            end
         elseif(f[1]=="I"and(#f-1)%4==0)or(f[1]=="J"and(#f-3)%4==0)then
             local start=2;local sync
             if f[1]=="J"then
@@ -439,12 +445,15 @@ function M.Receive(route,payload)
             end
             if#request>1 then queueData(route,protocol,batch({Z.Network3.Pack(request)}),false,"request:"..route.target,15)end
         elseif f[1]=="Q"and#f<=17 then -- a request names at most 16 records
-            local requested={}
-            for i=2,#f do if not f[i]:match("^%d+$")then return false end;for id in pairs(M.index[f[i]]or{})do
-                requested[#requested+1]=id
-                M.stats.reconciled=M.stats.reconciled+1
-            end end
-            replyRecords(route,requested)
+            requestFrames=requestFrames+1
+            if requestFrames==1 then
+                local requested={}
+                for i=2,#f do if not f[i]:match("^%d+$")then return false end;for id in pairs(M.index[f[i]]or{})do
+                    requested[#requested+1]=id
+                    M.stats.reconciled=M.stats.reconciled+1
+                end end
+                replyRecords(route,requested)
+            end
         else return false end
     end
     return true

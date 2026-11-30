@@ -13,6 +13,12 @@ local S={VERSION=1,MAX_EVENTS=100,MAX_PUBLIC=10,MAX_FOLLOWING=100,MAX_PARTICIPAN
 -- the older state stops until the organizer has verified it again. Not a setting; players who are hidden
 -- (S.Enabled) take no part.
 S.CARRY_HORIZON=14*86400;S.CARRY_INTERVAL=600
+-- Tombstones: a cancelled or withdrawn event keeps being announced (and carried by participants who know it from the
+-- organizer) until its end plus this grace period, so that nobody revives it as open. They use the ordinary record
+-- format (status CANCELLED, or the blank DRAFT form of a withdrawn event): older versions accept them as a newer
+-- state of the event and stop carrying it, and never list them.
+S.TOMBSTONE_GRACE=24*3600;S.REJECTED_TTL=180*86400
+local PRIVATE_ACTIVITY='Private event'
 local CARRIER={CONFIRMED=true,WAITLIST=true,REQUESTED=true}
 local function carriedSession(session)return type(session)=='string'and session:match('^%d+%.0%.')~=nil end
 -- Orders two states of one event: positive when a is newer than b.
@@ -69,8 +75,11 @@ local function validParticipant(e,peer,p,owner)
     return L.ValidIdentityKey(peer)and peer~=owner and validApp(p)and p.revision<=e.revision and p.lastContentRevision<=e.contentRevision
         and(p.ackEventRevision or 0)<=e.revision and(p.ackAppRevision or 0)<=p.revision and not((e.status=='DRAFT'or e.status=='CANCELLED')and activeApp(p))
 end
+local function cleanProofs(list)
+    local out={};if type(list)=='table'then for i=1,6 do local v=list[i];if v~=nil and id(v)then out[#out+1]=v end end end;return#out>0 and out or nil
+end
 local function cleanParticipant(p)
-    return{state=p.state,role=p.role,seq=p.seq,revision=p.revision,lastNonce=p.lastNonce,lastAction=p.lastAction,lastContentRevision=p.lastContentRevision,ackEventRevision=p.ackEventRevision or 0,ackAppRevision=p.ackAppRevision or 0,reason=REASONS[p.reason]and p.reason or'OK',
+    return{proofs=cleanProofs(p.proofs),state=p.state,role=p.role,seq=p.seq,revision=p.revision,lastNonce=p.lastNonce,lastAction=p.lastAction,lastContentRevision=p.lastContentRevision,ackEventRevision=p.ackEventRevision or 0,ackAppRevision=p.ackAppRevision or 0,reason=REASONS[p.reason]and p.reason or'OK',
         target=L.Text(p.target,49)and L.Identity(p.target)and p.target or nil,via=L.ValidIdentityKey(p.via)and p.via or nil,relayedAt=L.Int(p.relayedAt,1,4102444799)and p.relayedAt or nil}
 end
 local function validFollow(key,r,owner)
@@ -83,16 +92,20 @@ function S.Normalize(raw,owner)
     if raw==nil then return empty()end
     if type(raw)~='table'then return empty(),'invalid'end
     if raw.version~=S.VERSION then return nil,'unsupported'end
-    local out=empty();local bad,kept=false,0
-    local function reject(name,value)bad=true;if kept<MAX_REJECTED then out.rejected=out.rejected or{};out.rejected[name]=value;kept=kept+1 end end
-    if type(raw.rejected)=='table'then for name,value in pairs(raw.rejected)do if kept<MAX_REJECTED and type(name)=='string'and#name<=120 then out.rejected=out.rejected or{};out.rejected[name]=value;kept=kept+1 end end end
+    local out=empty();local bad,kept=false,0;local now=A.Now()
+    -- Dropped data keeps the time it was dropped; after S.REJECTED_TTL it is forgotten (no time: counted from now).
+    local function reject(name,value)bad=true;if kept<MAX_REJECTED then out.rejected=out.rejected or{};out.rejectedAt=out.rejectedAt or{};out.rejected[name]=value;out.rejectedAt[name]=now;kept=kept+1 end end
+    if type(raw.rejected)=='table'then for name,value in pairs(raw.rejected)do if kept<MAX_REJECTED and type(name)=='string'and#name<=120 then
+        local at=type(raw.rejectedAt)=='table'and raw.rejectedAt[name];if not L.Int(at,1,4102444799)then at=now end
+        if not(now>0 and now-at>S.REJECTED_TTL)then out.rejected=out.rejected or{};out.rejectedAt=out.rejectedAt or{};out.rejected[name]=value;out.rejectedAt[name]=at;kept=kept+1 end
+    end end end
     if L.Int(raw.reminderSeq,0,MAX)then out.reminderSeq=raw.reminderSeq else bad=true end
     for _,section in ipairs({'owned','following','templates','reminded'})do if type(raw[section])~='table'then bad=true end end
     local n,published=0,0;for key,e in pairs(type(raw.owned)=='table'and raw.owned or{})do
         n=n+1
         if n>S.MAX_EVENTS or not validOwned(key,e,owner)then reject('owned:'..tostring(key),e)
         else
-            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.participants={}
+            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.withdrawn=e.withdrawn==true or nil;row.participants={}
             local m=0;for peer,p in pairs(e.participants)do m=m+1
                 if m>S.MAX_ENTRIES or not validParticipant(e,peer,p,owner)then reject('owned:'..key..':'..tostring(peer),p)else row.participants[peer]=cleanParticipant(p)end
             end
@@ -132,7 +145,7 @@ function S.Initialize()
         if not next(e.participants)then S.store.owned[key]=nil else e.status='CANCELLED' end
     end end
     S.announceAt,S.pushAt,S.pushAttempts,S.queryAt,S.queryNonce,S.rates,S.hellos={},{},{},{},{},{},{}
-    S.nextTick,S.nextPublish,S.nextPrune=0,0,0;S.syncedSessions={};S.decodePending={};S.querySentAt={}
+    S.nextTick,S.nextPublish,S.nextPrune,S.nextReminders=0,0,0,0;S.syncedSessions={};S.decodePending={};S.querySentAt={}
 end
 local function changed()S.listCache=nil;if Z.MarkDirty then Z.MarkDirty('scheduled')end end
 function S.Invalidate()S.listCache=nil end
@@ -152,6 +165,11 @@ end
 function S.Loading()return next(S.decodePending or{})~=nil end
 function S.Enabled()return S.store and Z.db.consent and Z.db.autoDiscovery and Z.db.visible and Z.identityReady and not Z.offlineOnly end
 local function editable()return S.store~=nil and A.Now()>0 end
+-- A cancelled event (public, or withdrawn from publication) stays announced as a tombstone while it can still be carried
+-- on or shown: from the carry horizon before its start until its end plus the grace period.
+function S.TombstoneLive(e,now)
+    return e.status=='CANCELLED'and e.startsAt<=now+S.CARRY_HORIZON and now<e.endsAt+S.TOMBSTONE_GRACE
+end
 local function bump(e,content)
     if e.revision>=MAX or content and e.contentRevision>=MAX then return false,'Scheduled revision limit reached.'end
     e.revision=e.revision+1;if content then e.contentRevision=e.contentRevision+1 end;e.updatedAt=A.Now();S.announceAt[e.id]=0;changed();return true
@@ -193,6 +211,8 @@ function S.Edit(eventID,input,expectedRevision,byContent)
         or not L.Int(input.duration,15,480)or input.startsAt+input.duration*60>4102444799 or(input.organizerRole~=''and not validRole(input.organizerRole))or input.organizerRole~=''and input.roleSlots[input.organizerRole]<1 then return false,'Scheduled event fields are invalid.'end
     local ok,why=bump(e,true);if not ok then return false,why end
     e.activity=L.ActivityID(input.activity);e.startsAt=input.startsAt;e.endsAt=input.startsAt+input.duration*60;e.note=input.note or'';e.roleSlots={TANK=input.roleSlots.TANK,HEALER=input.roleSlots.HEALER,DAMAGER=input.roleSlots.DAMAGER};e.organizerRole=input.organizerRole
+    -- An edited event leaves its weekly template: the template keeps the old time and would otherwise generate the next weeks from it.
+    e.templateID=''
     invalidateApps(e,'CHANGED');return true
 end
 function S.Publish(eventID)
@@ -430,7 +450,7 @@ local function rate(key)
     r.tokens=math.min(8,r.tokens+math.max(0,clock-r.at));r.at=clock;if r.tokens<1 then return false end;r.tokens=r.tokens-1;return true
 end
 local function statusWire(e,p,route,nonce,reason)
-    local h=headerFields(e);if not e.public then h[5]=e.status=='DRAFT'and''or'Private event';h[6]=e.createdAt;h[7]=e.createdAt+900;h[8],h[9],h[10]=0,0,1;h[11]=''end
+    local h=headerFields(e);if not e.public then h[5]=e.status=='DRAFT'and''or PRIVATE_ACTIVITY;h[6]=e.createdAt;h[7]=e.createdAt+900;h[8],h[9],h[10]=0,0,1;h[11]=''end
     local values={'1',Z.session,route.session};for _,v in ipairs(h)do values[#values+1]=v end
     local tail={p and p.state or'NONE',p and p.role or'',p and p.seq or 0,p and p.revision or 0,nonce or'',reason or p and p.reason or'OK'};for _,v in ipairs(tail)do values[#values+1]=v end
     local used=e.public and S.Counts(e)or{TANK=0,HEALER=0,DAMAGER=0};for _,role in ipairs({'TANK','HEALER','DAMAGER'})do values[#values+1]=used[role]end;values[#values+1]=p and p.lastNonce or''
@@ -458,6 +478,8 @@ local function receiveAction(key,f)
     if f[7]=='APPLY'and(e.roleSlots[f[8]]or 0)<1 then sendStatus(e,key,f[9],'FULL');return true end
     local ok=bump(e,false);if not ok then return false end
     p=p or{revision=0,ackEventRevision=0,ackAppRevision=0};e.participants[key]=p
+    -- The nonces this member may still quote as proof of the last operation it saw accepted (ScheduledRelay.receiveStatement).
+    if p.lastNonce and p.lastNonce~=f[9]then local list={p.lastNonce};for _,old in ipairs(p.proofs or{})do if#list<6 then list[#list+1]=old end end;p.proofs=list end
     p.state=f[7]=='APPLY'and'REQUESTED'or'WITHDRAWN';p.role=f[8];p.seq=seq;p.revision=math.min(MAX,p.revision+1);p.lastNonce=f[9];p.lastAction=f[7];p.lastContentRevision=content;p.reason='OK';p.via=nil;p.relayedAt=nil
     sendStatus(e,key,f[9]);local tok=token(key,e.id);S.pushAt[tok]=A.Clock()+20;S.pushAttempts[tok]=1;notify(e,'SCHEDULE_APPLICATION',Z.me.key,key);return true
 end
@@ -510,9 +532,19 @@ end
 function S.PrivacyChanged()
     if not S.store then return end
     if not Z.db.consent or not Z.db.visible or not Z.db.autoDiscovery then
-        for _,e in pairs(S.store.owned)do if e.status=='OPEN'then e.status='CANCELLED';e.public=false;bump(e,true);invalidateApps(e,'PRIVACY')end end
+        local withdrawn={}
+        for _,e in pairs(S.store.owned)do if e.status=='OPEN'then
+            local wasPublic=e.public;e.status='CANCELLED';e.public=false;bump(e,true);invalidateApps(e,'PRIVACY')
+            if wasPublic then e.withdrawn=true;withdrawn[#withdrawn+1]=e end
+        end end
         for _,r in pairs(S.store.following)do r.verifiedSession=nil end
-        if Z.ScheduledMesh then Z.ScheduledMesh.PrivacyChanged()end
+        if Z.ScheduledMesh then
+            Z.ScheduledMesh.PrivacyChanged()
+            -- Once, after the own records were taken back: the blank withdrawn form (no activity, no note, no places taken)
+            -- replaces the public announcement for everybody who still holds it. It goes on while the player is visible
+            -- again (Tick); the participants are told directly (invalidateApps).
+            for _,e in ipairs(withdrawn)do Z.ScheduledMesh.Publish('SE',S.Record(e))end
+        end
     end;changed()
 end
 function S.Verified(owner,eventID)
@@ -529,6 +561,8 @@ function S.Participation(owner,eventID)
     return S.StateLabel(r.state)..(current and''or' · '..Z.T('Saved state; verification pending'))
 end
 local function reminders()
+    -- The reminders lie at 10 and 30 minutes: looking every five seconds is enough.
+    local clock=A.Clock();if clock<(S.nextReminders or 0)then return end;S.nextReminders=clock+5
     -- Only the own events and the followed ones can remind; without either the full list is not built every second.
     if not S.store or not next(S.store.owned)and not next(S.store.following)then return end
     local now=A.Now();local examined=0
@@ -554,7 +588,10 @@ local function carry(now,clock)
     if clock<(S.nextCarry or 0)then return end;S.nextCarry=clock+15;S.carryAt=S.carryAt or{}
     local mesh=Z.ScheduledMesh;if not mesh or not mesh.Relay or not S.Enabled()then return end
     for tok,r in pairs(S.store.following)do local e=r.snapshot
-        if r.announced and r.ownerSession and not r.pending and not Z.db.blocked[r.ownerKey]and e.endsAt>now and e.startsAt<=now+S.CARRY_HORIZON
+        -- The organizer himself told this participant that the event is cancelled (verified snapshot): the tombstone is
+        -- carried on instead of the open state. A withdrawn event (blank form) is not carried by participants.
+        local tomb=e.status=='CANCELLED'and r.state~='NONE'and e.activity~=PRIVATE_ACTIVITY and now<e.endsAt+S.TOMBSTONE_GRACE
+        if r.announced and r.ownerSession and not r.pending and not Z.db.blocked[r.ownerKey]and(e.endsAt>now or tomb)and e.startsAt<=now+S.CARRY_HORIZON
             and not Z.IsOnline(r.ownerKey)and clock>=(S.carryAt[tok]or 0)then
             local contact=Z.db.contacts[r.ownerKey];local epoch=tonumber(r.ownerSession:match('^(%d+)%.'))
             if contact and epoch then
@@ -570,7 +607,7 @@ local function carry(now,clock)
                     local stale=carried and(seenEpoch<epoch or newerState(e,seen))
                     if seen and not stale and(not carried and now-record.at<=900 or carried and now-record.at<S.CARRY_INTERVAL)then
                         S.carryAt[tok]=clock+30 -- alive: the organizer's own record, or a carried one of this state
-                    elseif stale or CARRIER[r.state]and e.status=='OPEN'then
+                    elseif stale or tomb or CARRIER[r.state]and e.status=='OPEN'then
                         -- Either a correction of an older carried state (also for a closed event and from a former
                         -- participant), or the regular repetition by a participant.
                         local session=epoch..'.0.0';local used=e.used or{TANK=0,HEALER=0,DAMAGER=0}
@@ -592,7 +629,7 @@ function S.Tick()
     local now,clock=A.Now(),A.Clock();local sent=0
     for _,e in pairs(S.store.owned)do
         if(e.status=='OPEN'or e.status=='DRAFT')and now>=e.endsAt then e.status='FINISHED';bump(e,false);pushAll(e)end
-        if S.Enabled()and e.public and(e.status=='OPEN'or now-e.updatedAt<=1800)and clock>=(S.announceAt[e.id]or 0)and clock>=S.nextPublish then
+        if S.Enabled()and(e.public or e.withdrawn)and(e.status=='OPEN'or now-e.updatedAt<=1800 or S.TombstoneLive(e,now))and clock>=(S.announceAt[e.id]or 0)and clock>=S.nextPublish then
             if Z.ScheduledMesh.Publish('SE',S.Record(e))then S.announceAt[e.id]=clock+600;S.nextPublish=clock+1 end
         end
         for peer,p in pairs(e.participants)do local tok=token(peer,e.id)

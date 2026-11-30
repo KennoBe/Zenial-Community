@@ -249,6 +249,27 @@ local function receiveYes(key, f)
     end
     return true
 end
+-- The proof of a statement is the nonce of the last operation the member saw accepted (ownStatement), so it is one the
+-- organizer has accepted from that member: the last one or one of the few before it (a member who has not met the
+-- organizer since cannot know the newest). Empty proof: the member has never seen an accepted operation, or has
+-- forgotten the event since (then the organizer's entry is not active). A new member has none.
+local function proofHeld(p, proof)
+    if not p then
+        return proof == ''
+    end
+    if proof == '' then
+        return (p.ackAppRevision or 0) == 0 or p.state == 'WITHDRAWN' or p.state == 'DECLINED'
+    end
+    if proof == p.lastNonce then
+        return true
+    end
+    for _, old in ipairs(p.proofs or {}) do
+        if old == proof then
+            return true
+        end
+    end
+    return false
+end
 local function receiveStatement(key, f)
     if #f ~= 14 or not I.id(f[6]) then
         return false
@@ -267,6 +288,10 @@ local function receiveStatement(key, f)
         end
         if not e or not carrier or carrier.state ~= 'CONFIRMED' then
             receipt(key, f[5], f[6], f[7], m.seq, 'N') -- refused for good: the carrier stops handing it over
+            return true
+        end
+        if not proofHeld(e.participants[memberKey], m.proof) then
+            receipt(key, f[5], f[6], f[7], m.seq, 'N') -- a statement the member cannot have made
             return true
         end
         if not e.participants[memberKey] then
