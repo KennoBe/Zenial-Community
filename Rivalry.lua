@@ -695,6 +695,35 @@ local function registerTooltip()
     end)
 end
 
+-- Opponents without contact for 180 days leave the history, for every character of the account. Kept: an opponent
+-- with a kill of the player or a death by this opponent. A profile without a time gets the current one, so it can
+-- expire 180 days from now at the earliest. The counters of removed profiles leave the totals like in R.Forget. Runs at
+-- loading, never in combat.
+R.EXPIRE_AFTER=180*86400
+function R.Expire()
+    if not R.store or A.Call(InCombatLockdown)==true then return 0 end
+    local now=A.Now();local cutoff=now-R.EXPIRE_AFTER;local removedCount=0
+    for key in pairs(R.store.characters)do
+        local c=character(key)
+        if c then
+            local removed=0
+            for rivalKey,raw in pairs(c.rivals)do
+                if type(raw)=="table"then
+                    local last=raw.last
+                    if not L.Int(last,1,MAX_TIME)then raw.last=now
+                    elseif last<cutoff and int(raw.kills)==0 and int(raw.deaths)==0 then
+                        for kind,total in pairs(KIND_TOTAL)do c.totals[total]=math.max(0,c.totals[total]-int(raw[KINDS[kind]]))end
+                        c.rivals[rivalKey]=nil;c.totals.rivals=math.max(0,c.totals.rivals-1);removed=removed+1
+                        if c.nemesis==rivalKey then c.nemesis=nil end
+                    end
+                end
+            end
+            removedCount=removedCount+removed
+        end
+    end
+    if removedCount>0 then R.guids=nil end
+    return removedCount
+end
 function R.Initialize()
     R.char,R.store,R.readOnly=nil,nil,false
     R.casts,R.engaged,R.engagedGuid,R.pending,R.settled={},{},{},{},{}
@@ -708,6 +737,7 @@ function R.Initialize()
     if type(store.zones)~="table"then store.zones={}end
     if type(store.characters)~="table"then store.characters={}end
     R.store=store;R.char=adoptCharacter(store)
+    R.Expire()
     invalidate();registerTooltip()
     return true
 end
