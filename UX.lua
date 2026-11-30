@@ -245,13 +245,6 @@ local ADDON_CATALOG = {
         icon = 'Interface\\AddOns\\ZenialGunSound\\Media\\Icon.tga',
     },
     {
-        addon = 'ZenialDevLogger',
-        label = 'DevLogger',
-        description = 'Local event and API capture for addon development.',
-        slash = 'ZENIALDEVLOGGER',
-        icon = 'Interface\\AddOns\\ZenialDevLogger\\Media\\Icon.tga',
-    },
-    {
         addon = 'ZenialClassFrames',
         label = 'ClassFrames',
         description = 'Class colors for player nameplates and group level settings.',

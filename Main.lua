@@ -740,7 +740,7 @@ frame:SetScript("OnEvent",function(_,event,...)
         elseif event=="PLAYER_TARGET_CHANGED"then pcall(presence.OnTarget)
         elseif event=="CHAT_MSG_WHISPER"or event=="CHAT_MSG_WHISPER_INFORM"then pcall(presence.OnWhisper,event,...);return end
     end
-    if event=="PLAYER_LOGIN" then Z.Initialize();if Z.CrossFaction then pcall(Z.CrossFaction.RegisterCommands)end
+    if event=="PLAYER_LOGIN" then if Z.LogProbe then pcall(Z.LogProbe.Register)end;Z.Initialize();if Z.CrossFaction then pcall(Z.CrossFaction.RegisterCommands)end
     elseif event:match("^QUEST_")or event=="PLAYER_REGEN_ENABLED"then if Z.db and Z.QuestHelper then Z.QuestHelper.OnEvent(event)end
     elseif event=="BN_CHAT_MSG_ADDON"then if Z.db then local prefix,payload,_,sender=...
         -- The presence prefix never reaches BattleNetTransport; a secret or non-string prefix goes the old way.

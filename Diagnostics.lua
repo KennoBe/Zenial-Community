@@ -319,12 +319,17 @@ function D.Export()
     if Z.CraftOrders then summary(out,"Craft orders runtime",Z.CraftOrders)end
     out[#out+1]="\n[Recent session trace] stored="..#D.events.." evicted="..D.evicted.." rateLimited="..D.limited
     for _,line in ipairs(D.events)do out[#out+1]=line end
-    out[#out+1]="\n[ZenialDevLogger]"
-    local logger=ZenialDevLogger
-    if logger and logger.db and type(logger.Export)=="function"then
-        local ok,report=pcall(logger.Export)
-        out[#out+1]=ok and A.Safe(report)and type(report)=="string"and report or "Logger export unavailable."
-    else out[#out+1]="Not loaded; no DevLogger capture available."end
+    out[#out+1]="\n[ZENIAL Utility Logging]"
+    local log=_G.ZenialLog
+    if type(log)=="table"and type(log.Running)=="function"then
+        local ok,running,remaining=pcall(log.Running)
+        out[#out+1]="running="..tostring(ok and running==true).." remaining="..printable(ok and remaining or 0)
+        local active={}
+        for _,id in ipairs({"combat","nameplates","events","network","taint","crit","gunsound","community"})do
+            if pcall(log.Active,id)and log.Active(id)then active[#active+1]=id end
+        end
+        out[#out+1]="categories="..(#active>0 and table.concat(active,",")or "none")
+    else out[#out+1]="Not loaded."end
     return table.concat(out,"\n")
 end
 return D
