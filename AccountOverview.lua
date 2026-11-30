@@ -152,7 +152,7 @@ end
 function O.SetHidden(key,value)
     if not O.store or O.readOnly then return nil,"The account overview uses a newer format."end
     if type(key)~="string"or key==""or key==ownKey()then return nil,"The logged-in character always stays visible."end
-    O.store.hidden[key]=value==true or nil;changed();return true
+    O.store.hidden[key]=value==true or nil;O.hiddenRevision=(O.hiddenRevision or 0)+1;changed();return true
 end
 function O.IsHidden(key)return O.store~=nil and O.store.hidden~=nil and O.store.hidden[key]==true end
 function O.SetInventory(value)
@@ -322,6 +322,18 @@ local function bankIDs()
     local first=(L.Int(NUM_BAG_SLOTS,1,20)and NUM_BAG_SLOTS or 4)+1;local count=L.Int(NUM_BANKBAGSLOTS,0,20)and NUM_BANKBAGSLOTS or 6
     local out={L.Int(BANK_CONTAINER,-10,0)and BANK_CONTAINER or -1};for bag=first,first+count-1 do out[#out+1]=bag end;return out,false,true
 end
+-- True when a new scan equals the stored one (item sums and every slot), so nothing is rewritten.
+local function sameInventory(oldSums,oldSlots,sums,containers)
+    if type(oldSums)~="table"or type(oldSlots)~="table"or type(oldSlots.containers)~="table"or#oldSlots.containers~=#containers then return false end
+    local n=0;for id,amount in pairs(sums)do if oldSums[id]~=amount then return false end;n=n+1 end
+    for _ in pairs(oldSums)do n=n-1 end;if n~=0 then return false end
+    for i,ct in ipairs(containers)do
+        local old=oldSlots.containers[i];if type(old)~="table"or old.bag~=ct.bag or old.size~=ct.size or type(old.slots)~="table"then return false end
+        local m=0;for slot,entry in pairs(ct.slots)do local o=old.slots[slot];if type(o)~="table"or o[1]~=entry[1]or o[2]~=entry[2]then return false end;m=m+1 end
+        for _ in pairs(old.slots)do m=m-1 end;if m~=0 then return false end
+    end
+    return true
+end
 -- Bags and bank are not protected, but scans wait for the end of combat.
 -- An incomplete scan (client still loading) keeps the previous snapshot.
 function O.ScanBags()
@@ -343,6 +355,7 @@ function O.ScanBags()
     end
     O.lastScan.bags={at=at,complete=complete}
     if not complete then return end
+    if sameInventory(c.bags,c.bagSlots,agg,containers)then c.bagsAt=at;c.bagSlots.at=at;return end
     c.bags=agg;c.bagsAt=at;c.bagSlots={at=at,containers=containers};changed()
 end
 -- Only a bank that is actually open is read; otherwise the old snapshot stays.
@@ -367,6 +380,7 @@ function O.ScanBank()
         return
     end
     O.bankRetries=0
+    if sameInventory(c.bank,c.bankSlots,agg,containers)then c.bankAt=at;c.bankSlots.at=at;return end
     c.bank=agg;c.bankAt=at;c.bankSlots={at=at,containers=containers};changed()
 end
 local function queueBank()
@@ -392,7 +406,7 @@ function O.Forget(key)
     local removed=false
     if O.store and not O.readOnly and O.store.hidden[key]then O.store.hidden[key]=nil;removed=true end
     if O.store and not O.readOnly and O.store.characters[key]then O.store.characters[key]=nil;removed=true end
-    if removed then changed()end
+    if removed then O.hiddenRevision=(O.hiddenRevision or 0)+1;changed()end
     return removed
 end
 

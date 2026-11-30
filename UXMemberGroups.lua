@@ -265,11 +265,11 @@ local function memberGroups()
         or cache.db ~= Z.db
         or cache.linkVersion ~= a.linkVersion
         or cache.mainKey ~= a.mainKey
-        or cache.hiddenRevision ~= (O and O.revision)
+        or cache.hiddenRevision ~= (O and O.hiddenRevision)
     then
         cache = build(entries)
         cache.source, cache.db, cache.linkVersion, cache.mainKey, cache.hiddenRevision =
-            S.memberModel, Z.db, a.linkVersion, a.mainKey, O and O.revision
+            S.memberModel, Z.db, a.linkVersion, a.mainKey, O and O.hiddenRevision
         S.memberGroupModel = cache
     end
     return cache.groups, cache

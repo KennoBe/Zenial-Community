@@ -52,26 +52,32 @@ function P.Normalize(raw)
     if type(raw)~="table"then return empty,"invalid"end
     if raw.version~=P.VERSION then return nil,"unsupported"end
     if not L.Int(raw.seq,0,P.MAX_AMOUNT)or not L.Int(raw.revision,0,P.MAX_AMOUNT)or type(raw.plans)~="table"then return empty,"invalid"end
-    local out={version=P.VERSION,seq=raw.seq,revision=raw.revision,plans={}};local n=0;local orders={}
-    for id,row in pairs(raw.plans)do
-        n=n+1;if n>P.MAX_PLANS then return empty,"invalid"end
+    local out={version=P.VERSION,seq=raw.seq,revision=raw.revision,plans={}};local n=0;local orders={};local dropped=false
+    -- An invalid list is dropped on its own; the other lists stay.
+    local function normalizeRow(id,row)
         local seq=type(id)=="string"and tonumber(id:match("^m(%d+)$"))
         if not L.Int(seq,1,raw.seq)or id~="m"..seq or type(row)~="table"or row.id~=id or not L.ValidRecipe(row.recipe)
             or not L.Int(row.createdAt,1,4102444800)or not L.Int(row.updatedAt,row.createdAt,4102444800)
-            or not L.Int(row.observedAt,0,4102444800)or type(row.observedStock)~="table"or type(row.manual)~="table"then return empty,"invalid"end
-        local calculated=P.Calculate(row.recipe,row.crafts);if not calculated then return empty,"invalid"end
+            or not L.Int(row.observedAt,0,4102444800)or type(row.observedStock)~="table"or type(row.manual)~="table"then return nil end
+        local calculated=P.Calculate(row.recipe,row.crafts);if not calculated then return nil end
         local plan={id=id,recipe=recipeCopy(row.recipe),crafts=row.crafts,createdAt=row.createdAt,updatedAt=row.updatedAt,
             observedAt=row.observedAt,observedStock={},manual={},needs={}}
         local needs={};for _,r in ipairs(calculated.rows)do needs[r.itemID]=r.needed;plan.needs[#plan.needs+1]={itemID=r.itemID,quantity=r.needed}end
-        for itemID,amount in pairs(row.manual)do if not needs[itemID]or not L.Int(amount,0,needs[itemID])then return empty,"invalid"end;plan.manual[itemID]=amount end
-        for itemID,amount in pairs(row.observedStock)do if not needs[itemID]or not L.Int(amount,0,P.MAX_AMOUNT)then return empty,"invalid"end;plan.observedStock[itemID]=amount end
+        for itemID,amount in pairs(row.manual)do if not needs[itemID]or not L.Int(amount,0,needs[itemID])then return nil end;plan.manual[itemID]=amount end
+        for itemID,amount in pairs(row.observedStock)do if not needs[itemID]or not L.Int(amount,0,P.MAX_AMOUNT)then return nil end;plan.observedStock[itemID]=amount end
         if row.order~=nil then
-            if not validRef(row.order)or row.order.recipeID~=row.recipe.id or row.order.itemID~=row.recipe.itemID then return empty,"invalid"end
+            if not validRef(row.order)or row.order.recipeID~=row.recipe.id or row.order.itemID~=row.recipe.itemID then return nil end
             local token=row.order.direction..":"..row.order.peer..":"..row.order.id
-            if orders[token]then return empty,"invalid"end;orders[token]=true;plan.order=copy(row.order)
+            if orders[token]then return nil end;orders[token]=true;plan.order=copy(row.order)
         end
-        out.plans[id]=plan
+        return plan
     end
+    for id,row in pairs(raw.plans)do
+        n=n+1;if n>P.MAX_PLANS then return empty,"invalid"end
+        local plan=normalizeRow(id,row)
+        if plan then out.plans[id]=plan else dropped=true end
+    end
+    if dropped then return out,"invalid"end
     return out
 end
 function P.Initialize()

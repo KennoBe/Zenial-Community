@@ -155,6 +155,9 @@ end
 function D.ObserveGroup(force)
     if not D.Enabled()then return 0 end
     local total=A.Call(GetNumGroupMembers)or 0;if type(total)~="number"or total<2 then return 0 end
+    -- Raid groups and battlegrounds are not recorded; only parties and dungeons are.
+    local _,instanceType=A.Call(GetInstanceInfo)
+    if A.Call(IsInRaid)==true or instanceType=="pvp"then return 0 end
     local dungeon=instance();local signature=tostring(total).."\t"..(dungeon or"")
     local clock=A.Clock()or 0
     if not force and signature==D.lastGroupSignature and D.lastGroupScan and clock-D.lastGroupScan<D.GROUP_THROTTLE then return 0 end

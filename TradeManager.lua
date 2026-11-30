@@ -22,6 +22,7 @@ local function pruneSeen(seen)
         if L.Text(token,220)and type(row)=="table"and type(row.match)=="boolean"and L.Int(row.price,0,2147483646)and L.Int(row.at,0,4102444800)and row.at>=now-86400 and row.at<=now then rows[#rows+1]={token=token,at=row.at}
         else seen[token]=nil end
     end
+    if #rows<=1000 then return end -- nothing to cut: no sort needed
     table.sort(rows,function(a,b)return a.at>b.at end);for i=1001,#rows do seen[rows[i].token]=nil end
 end
 function M.Initialize()
