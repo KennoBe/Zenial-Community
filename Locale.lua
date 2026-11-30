@@ -641,7 +641,6 @@ DE["Archive"]="Archiv"
 DE["Group details"]="Gruppendetails"
 
 DE["All private categories"]="Alle privaten Kategorien"
-DE["Recontact suggestions"]="Wiederkontakt-Vorschläge"
 DE["Your private categories:"]="Deine privaten Kategorien:"
 DE["Previously observed together in a group."]="Bereits gemeinsam in einer Gruppe beobachtet."
 DE["Last together %d days ago."]="Zuletzt gemeinsam vor %d Tagen."

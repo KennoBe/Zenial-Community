@@ -397,9 +397,20 @@ function U.TickRivalryWatch(clock)
     applyFacts(row);U.LayoutRivalryOpponents()
 end
 -- Called by the core after every recorded event: does nothing unless the page is on screen.
+-- At most one rebuild per second: the first call goes through at once, calls within the second are bundled into one
+-- rebuild at its end (without C_Timer they rebuild at once).
+local refreshAt,refreshPending=0,false
+local function rivalryVisible()return U.rivalryPage and U.frame and U.frame:IsShown()and U.page==PAGE end
 function U.RefreshRivalry()
-    if not U.rivalryPage or not U.frame or not U.frame:IsShown()or U.page~=PAGE then return end
-    U.RefreshRivalryPage()
+    if not rivalryVisible()then return end
+    local clock=Z.Adapter.Clock()
+    if clock>=refreshAt or not(C_Timer and type(C_Timer.After)=='function')then refreshAt=clock+1;U.RefreshRivalryPage();return end
+    if refreshPending then return end
+    refreshPending=true
+    C_Timer.After(math.max(0.05,refreshAt-clock),function()
+        refreshPending=false;refreshAt=Z.Adapter.Clock()+1
+        if rivalryVisible()then U.RefreshRivalryPage()end
+    end)
 end
 function U.OpenRivalry(view,key)
     U.Create();if not U.frame:IsShown()then U.frame:Show()end

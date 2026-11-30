@@ -88,9 +88,6 @@ function S.createMembersPage(f)
     U.memberClass = selector(p, 'Class', 10, -56, 105, CLASSES, refreshMembers)
     U.memberProfession = selector(p, 'Profession', 125, -56, 130, { 'ALL_PROFESSIONS' }, refreshMembers)
     U.memberSort = selector(p, 'Sort', 265, -56, 175, { 'ONLINE_FIRST', 'LAST_SEEN', 'NAME', 'LEVEL_ASC', 'LEVEL_DESC' }, refreshMembers)
-    U.memberCategoryFilter = selector(p, tr('Private category'), 450, -56, 330, { 'ALL', 'RECONTACT' }, refreshMembers, function(id)
-        return id == 'ALL' and tr('All private categories') or id == 'RECONTACT' and tr('Recontact suggestions') or C.Label(id)
-    end)
     U.memberSearch:SetScript('OnTextChanged', function() S.Debounce('memberSearch', refreshMembers) end)
     U.memberDiary = button(p, tr('Social diary'), 645, -22, 195, function() U.OpenSocialDiary(nil, nil) end, 'ghost')
     if Z.Kit and T then
@@ -215,9 +212,6 @@ function S.createMembersPage(f)
             U.AutoSavePrivateNote()
         end
     end)
-    local categoryOptions = { 'ALL', 'RECONTACT' }
-    for _, id in ipairs(C.ORDER) do categoryOptions[#categoryOptions + 1] = id end
-    U.memberCategoryFilter:SetOptions(categoryOptions, 'ALL')
     function U.RefreshMembersPageLayout()
         local advanced = U.memberAdvancedOpen == true
         if U.compactArea ~= 'members' then
@@ -225,8 +219,6 @@ function S.createMembersPage(f)
                 control:SetShown(advanced)
             end
         end
-        -- Category choices remain in the quick filter; the legacy category control is intentionally unreachable.
-        U.memberCategoryFilter:SetShown(false)
         U.memberCount:ClearAllPoints(); U.memberCount:SetPoint('TOPLEFT', 10, advanced and -110 or -62)
         U.memberGrouping:ClearAllPoints(); U.memberGrouping:SetPoint('TOPLEFT', 320, advanced and -105 or -57)
         local bar = U.memberFilterBar

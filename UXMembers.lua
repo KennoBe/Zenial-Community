@@ -57,7 +57,6 @@ local function visibleMember(m, query, now)
             or Z.Social.IsFavorite(m.key)
             or Z.SocialCategories.Has(m.key)
             or query ~= ''
-            or U.memberCategoryFilter and U.memberCategoryFilter:GetText() == 'RECONTACT' and Z.SocialCategories.LastTogether(m.key)
             or m.seen > 0 and now - m.seen <= MEMBER_LIST_MAX_AGE
         )
 end
@@ -652,10 +651,6 @@ local function characterItem(m, ctx)
         tooltip = tooltip .. '\n' .. Z.T('Updated %s', age(updated))
     end
     local level = s and type(s.level) == 'number' and s.level > 0 and tostring(s.level) or tr('Unknown')
-    local at = ctx.category == 'RECONTACT' and ctx.C.LastTogether(m.key)
-    if at then
-        tooltip = tooltip .. '\n' .. Z.T('Last together %d days ago.', math.floor((ctx.now - at) / 86400))
-    end
     local memberKey = m.key
     return {
         iconTop = true,

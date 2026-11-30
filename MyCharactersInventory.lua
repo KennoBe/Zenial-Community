@@ -267,10 +267,7 @@ local function updateSlot(slot,ct,index)
         slot:SetEmpty()
     end
 end
-local function render()
-    local view=I.view
-    if not view or view.zenialRendering or not I.contentHeight then return end
-    view.zenialRendering=true
+local function renderBody(view)
     local width,height=view:GetWidth(),view:GetHeight()
     view:Fit(width,height,I.contentHeight)
     local maximum=math.max(0,I.contentHeight-height)
@@ -302,7 +299,15 @@ local function render()
         end
     end
     for _,pool in ipairs({I.heads,I.slots,I.lines,I.notes})do for index=pool.used+1,#pool.items do pool.items[index]:Hide()end end
+end
+-- The guard flag is released even when a row raises; the error is passed on unchanged.
+local function render()
+    local view=I.view
+    if not view or view.zenialRendering or not I.contentHeight then return end
+    view.zenialRendering=true
+    local ok,err=pcall(renderBody,view)
     view.zenialRendering=false
+    if not ok then error(err,0)end
 end
 function I.Render()render()end
 

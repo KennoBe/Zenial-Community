@@ -153,7 +153,6 @@ end
 function C.Matches(key,id)
     if Z.db.blocked[key]then return false end
     if id=="ALL"then return true end
-    if id=="RECONTACT"then return C.Has(key)or C.LastTogether(key)~=nil end
     return C.Has(key,id)
 end
 return C

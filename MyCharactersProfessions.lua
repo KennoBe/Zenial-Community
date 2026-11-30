@@ -222,10 +222,7 @@ P.notes={items={},used=0}
 newPool(P.heads,createHead);newPool(P.lines,createLine);newPool(P.notes,createNote)
 
 -- Draws the entries around the scroll position; frames are reused.
-local function render()
-    local view=P.view
-    if not view or view.zenialRendering or not P.contentHeight then return end
-    view.zenialRendering=true
+local function renderBody(view)
     local width,height=view:GetWidth(),view:GetHeight()
     view:Fit(width,height,P.contentHeight)
     local maximum=math.max(0,P.contentHeight-height)
@@ -244,7 +241,15 @@ local function render()
         end
     end
     for _,pool in ipairs({P.heads,P.lines,P.notes})do for index=pool.used+1,#pool.items do pool.items[index]:Hide()end end
+end
+-- The guard flag is released even when a row raises; the error is passed on unchanged.
+local function render()
+    local view=P.view
+    if not view or view.zenialRendering or not P.contentHeight then return end
+    view.zenialRendering=true
+    local ok,err=pcall(renderBody,view)
     view.zenialRendering=false
+    if not ok then error(err,0)end
 end
 
 -- ---------------------------------------------------------------------------------------------

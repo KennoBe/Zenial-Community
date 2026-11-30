@@ -400,7 +400,7 @@ local function ownerFacts(r)
 end
 local function partySize(r)
     local g = r.data
-    local party = Z.ActivityParty and Z.ActivityParty.Info(r)
+    local party = Z.ActivityParty and Z.ActivityParty.Peek(r)
     if party and party.total then
         return party.total
     end

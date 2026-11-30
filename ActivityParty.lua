@@ -34,12 +34,18 @@ function P.Native(r)
     end
     return {total=g.total,used=used}
 end
-function P.Info(r)
+-- The last known state from the cache only; nothing is asked. For the cards of the list.
+function P.Peek(r)
     if not r or not r.data then return end
     if r.own then return P.Native(r)end
-    P.Query(r)
     local info=P.cache[token(r)];local connected=route(r.owner)
     if info and connected and info.session==connected.session and A.Clock()-info.at<120 and(r.kind~='EVENT'or info.revision==r.data.revision)then return info end
+end
+-- For the opened detail view: asks the owner (at most every 30 s per group) and returns what is known.
+function P.Info(r)
+    if not r or not r.data then return end
+    if not r.own then P.Query(r)end
+    return P.Peek(r)
 end
 function P.Query(r)
     if r.own then return end

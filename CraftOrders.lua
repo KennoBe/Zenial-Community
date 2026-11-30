@@ -6,6 +6,8 @@ local STATES={REQUESTED=true,ACCEPTED=true,READY=true,COMPLETED=true,DECLINED=tr
 -- Normal admission remains capped at 100. A delayed acceptance may additionally
 -- restore any of the 1,000 retained local expirations without losing an order.
 local MAX_RETAINED_ACTIVE=1100
+-- An accepted order that has not changed for this long is marked expired locally (frees its place; the history stays).
+O.STALE_AFTER=14*86400
 local function orderKey(direction,peer,id)return direction=="incoming"and peer..":"..id or id end
 O.Key=orderKey
 function O.Get(id,peer,direction)
@@ -155,14 +157,14 @@ local function receiveStatus(sender,wire)
     local opSeq,revision,updated=tonumber(f[2]),tonumber(f[5]),tonumber(f[6]);if not L.Int(opSeq,0,2147483646)or not L.Int(revision,0,2147483646)or not L.Int(updated,1,4102444800)then return false end
     if not STATES[f[4]]or(f[3]~="OK"and f[3]~="DUPLICATE"and f[3]~="STALE"and f[3]~="INVALID")or updated>A.Now()+300 then return false end
     local previous=order.state;local provisional=order.localExpired or order.localAbandoned
-    local knownState=order.localExpired and"REQUESTED"or order.localAbandoned and order.abandonedFrom or order.state
+    local knownState=order.localExpired and(order.expiredFrom or"REQUESTED")or order.localAbandoned and order.abandonedFrom or order.state
     local equivalent=revision==order.revision and(f[4]==knownState or order.localExpired and f[4]=="EXPIRED")and updated==order.updatedAt
     -- Only the crafter owns revisions. Local request expiry is provisional;
     -- never ACK a revision that was discarded, or the owner stops retrying it.
     if not equivalent then
         if revision<=order.revision or(TERMINAL[order.state]and not provisional)then return false end
         if not TERMINAL[f[4]]and not O.orders[order.key]and L.Count(O.orders)>=MAX_RETAINED_ACTIVE then return false end
-        order.state=f[4];order.revision=revision;order.updatedAt=updated;order.localExpired=nil;order.localExpiredAt=nil;order.localAbandoned,order.abandonedFrom,order.abandonedAt=nil,nil,nil
+        order.state=f[4];order.revision=revision;order.updatedAt=updated;order.localExpired=nil;order.localExpiredAt=nil;order.expiredFrom=nil;order.localAbandoned,order.abandonedFrom,order.abandonedAt=nil,nil,nil
         if order.state=="REQUESTED"and A.Now()>=order.expires then order.state="EXPIRED";order.localExpired=true end
         if not TERMINAL[order.state]then O.orders[order.key]=order;Z.db.craftOrderHistory[order.key]=nil end
     end
@@ -215,6 +217,12 @@ function O.Tick()
     end end
     local queried=0
     for id,order in pairs(O.orders)do
+        if(order.state=="ACCEPTED"or order.state=="READY")and now-(order.updatedAt or order.createdAt)>=O.STALE_AFTER then
+            local from=order.state;order.state="EXPIRED";O.ops[id]=nil
+            if order.direction=="incoming"then order.updatedAt=now;order.revision=order.revision+1;order.statusAttempts=0;sendStatus(order,0,"OK")
+            else order.localExpired=true;order.expiredFrom=from;order.expiryConfirmed=nil;order.localExpiredAt=now;order.nextQuery=clock end
+            rememberTerminal(order);if Z.Notifications then Z.Notifications.Craft(order)end;Z.MarkDirty("order")
+        end
         if order.state=="REQUESTED"and now>=order.expires then
             order.state="EXPIRED";O.ops[id]=nil
             if order.direction=="incoming"then order.updatedAt=now;order.revision=order.revision+1;order.statusAttempts=0;sendStatus(order,0,"OK")

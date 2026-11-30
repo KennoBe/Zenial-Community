@@ -31,7 +31,6 @@ function U.SyncCategoryControls()
             check.text:SetText(C.Label(id));check:Show();check.text:Show()
         end
     end
-    U.memberCategoryFilter:SetShown(false)
 end
 function U.RefreshCategorySettings()
     if not U.categorySettings then return end
@@ -48,7 +47,7 @@ function U.RefreshCategorySettings()
     U.categoryAdd:SetEnabled(not C.readOnly and #C.ORDER<C.MAX_CATEGORIES)
 end
 function U.CreateCategorySettings(helpers)
-    H=helpers;U.memberCategoryFilter:SetShown(false)
+    H=helpers
     U.memberCategoryScroll=H.list(U.memberCategoryFrame,0,-4,256,88)
     if Z.Theme then Z.Theme.AttachScrollWheel(U.memberCategoryScroll,32)end
     U.SyncCategoryControls()

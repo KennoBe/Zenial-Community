@@ -210,10 +210,7 @@ local function cardModel(r)
 end
 
 -- Draws only the card rows around the scroll position; cards are reused.
-local function renderGrid()
-    local view=G.view
-    if not view or view.zenialRendering then return end
-    view.zenialRendering=true
+local function renderGridBody(view)
     local rows=G.rows
     local width,height=view:GetWidth(),view:GetHeight()
     local columns,cardWidth=K().Columns(math.max(1,width-GUTTER),MIN_CARD,GAP,MAX_COLUMNS)
@@ -241,7 +238,15 @@ local function renderGrid()
     end
     for index=count+1,#G.cards do G.cards[index]:Hide()end
     view.zenialCardCount,view.zenialColumns,view.zenialCardWidth=count,columns,cardWidth
+end
+-- The guard flag is released even when a row raises; the error is passed on unchanged.
+local function renderGrid()
+    local view=G.view
+    if not view or view.zenialRendering then return end
+    view.zenialRendering=true
+    local ok,err=pcall(renderGridBody,view)
     view.zenialRendering=false
+    if not ok then error(err,0)end
 end
 
 -- ---------------------------------------------------------------------------------------------
