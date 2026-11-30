@@ -150,7 +150,9 @@ function M.Candidates()
     local pool,chosen={},{}
     for id,c in pairs(D.candidates)do for group in pairs(c.groups)do pool[group]=pool[group]or{};pool[group][#pool[group]+1]=id end end
     for _,list in pairs(pool)do
-        table.sort(list,function(a,b)return tonumber(hash(tostring(D.config.seed)..":"..a))<tonumber(hash(tostring(D.config.seed)..":"..b))end)
+        -- One hash per candidate instead of two per comparison.
+        local score={};for _,id in ipairs(list)do score[id]=tonumber(hash(tostring(D.config.seed)..":"..id))end
+        table.sort(list,function(a,b)return score[a]<score[b]end)
         local picked=0
         for _,id in ipairs(list)do local failed=B.failed["BNET:"..id]
             if not failed or A.Clock()>=failed then chosen[id]=true;picked=picked+1;if picked>=8 then break end end
@@ -394,7 +396,8 @@ function M.Receive(route,payload)
                     if p.size==0 or p.size+#chunk>L.MAX_BYTES then M.assemblies[assemblyKey]=nil;M.assemblyBytes=M.assemblyBytes-p.size end
                     return false
                 end
-                p.chunks[part]=chunk;p.size=p.size+#chunk;M.assemblyBytes=M.assemblyBytes+#chunk
+                -- Every new part renews the 45 s window; parts of one record arrive over several rounds.
+                p.chunks[part]=chunk;p.size=p.size+#chunk;M.assemblyBytes=M.assemblyBytes+#chunk;p.at=A.Clock()
             end
             local complete=true;for i=1,total do if not p.chunks[i]then complete=false;break end end
             if complete then
