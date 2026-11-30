@@ -712,7 +712,7 @@ frame:SetScript("OnEvent",function(_,event,...)
         elseif Z.db and Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnEvent,event,...)end
         return
     end
-    if Z.db and Z.Social and Z.Social.OnGuildEvent then Z.Social.OnGuildEvent(event,...)end
+    if Z.db and Z.Social and Z.Social.OnGuildEvent then pcall(Z.Social.OnGuildEvent,event,...)end
     if event=="GUILD_ROSTER_UPDATE" then return end
     -- Contact record of the public group search: the player's own whisper to a leader, a leader joining the group.
     if(event=="CHAT_MSG_WHISPER_INFORM"or event=="GROUP_ROSTER_UPDATE")and Z.db and Z.PublicLFGContact then publicCall(Z.PublicLFGContact.OnEvent,event,...)end
@@ -785,39 +785,62 @@ local elapsed,refresh,timed=0,0,0
 -- _dev/tests/test_community_main_order.lua; do not reorder without updating that test.
 
 -- Every 0.25 s: protocol/transport/gameplay ticks, then pending UI refresh and notices.
+-- Each step runs on its own: a runtime error in one module must not stop the modules after it. The first error
+-- of a step goes to the diagnosis and to the error handler of the client once; the step then runs only every
+-- 5 s until it works again.
+local stepFaults={}
+local function guardedStep(name,fn)
+    local fault=stepFaults[name]
+    if fault and A.Clock()<fault.retryAt then return end
+    local ok,err=pcall(fn)
+    if ok then if fault then fault.retryAt=0 end;return end
+    fault=fault or{};stepFaults[name]=fault;fault.retryAt=A.Clock()+5
+    if fault.reported then return end
+    fault.reported=true
+    if Z.Diagnostics then pcall(Z.Diagnostics.Record,"tick:error",name,tostring(err):sub(1,160))end
+    local handler=type(geterrorhandler)=="function"and geterrorhandler()
+    if type(handler)=="function"then pcall(handler,"ZENIAL Community, "..name..": "..tostring(err))end
+end
+local quarterSteps={
+    {"CommunityDirectory",function()Z.CommunityDirectory.Tick()end},
+    {"UpdateNotice",function()Z.UpdateNotice.Tick()end},
+    {"NetworkSetup",function()if Z.NetworkSetup then Z.NetworkSetup.Tick()end end},
+    {"Companion",function()if Z.Companion then Z.Companion.TickIntroduction()end end},
+    {"BattleNetTransport",function()Z.BattleNetTransport.Tick()end},
+    {"engine",function()Z.engine:Tick()end},
+    {"Network3",function()
+        if Z.Network3 then
+            Z.Network3.Tick()
+            Z.Network3.ExpireAssemblies()
+        end
+    end},
+    {"CommunityMesh",function()Z.CommunityMesh.Tick()end},
+    {"LocalNetwork",function()if Z.LocalNetwork then Z.LocalNetwork.Tick()end end},
+    {"QuestHelper",function()Z.QuestHelper.Tick()end},
+    {"MaterialPlanner",function()Z.MaterialPlanner.Tick()end},
+    {"ScheduledMesh",function()Z.ScheduledMesh.Tick()end},
+    {"ScheduledGroups",function()Z.ScheduledGroups.Tick()end},
+    {"ActivityParty",function()Z.ActivityParty.Tick()end},
+    {"QuestMesh",function()Z.QuestMesh.Tick()end},
+    {"CommunityMap",function()Z.CommunityMap.Tick()end},
+    {"ProfessionScan",function()if Z.ProfessionScan then Z.ProfessionScan.Tick()end end},
+    {"RecipeSearch",function()if Z.RecipeSearch then Z.RecipeSearch.Tick()end end},
+    {"CraftOrders",function()if Z.CraftOrders then Z.CraftOrders.Tick()end end},
+    {"PvPHelp",function()if Z.PvPHelp then Z.PvPHelp.Tick()end end},
+    {"Items",function()if Z.Items then Z.Items.Tick()end end},
+    {"PublicLFG",function()if Z.PublicLFG then publicCall(Z.PublicLFG.Tick)end end},
+    {"Discovery",function()A.DiscoveryTick(false)end},
+    {"UIRefresh",function()
+        if uiDirty then
+            -- A closed window builds its page when it opens; keeping the flag would build it a second time right after.
+            uiDirty=false
+            if Z.UI and Z.UI.frame and Z.UI.frame:IsShown()then Z.UI.Refresh(nil,true)end
+        end
+    end},
+    {"UINotices",function()if Z.UI and Z.UI.TickNotices then Z.UI.TickNotices(A.Clock())end end},
+}
 local function tickQuarterSecond()
-    Z.CommunityDirectory.Tick()
-    Z.UpdateNotice.Tick()
-    if Z.NetworkSetup then Z.NetworkSetup.Tick()end
-    if Z.Companion then Z.Companion.TickIntroduction()end
-    Z.BattleNetTransport.Tick()
-    Z.engine:Tick()
-    if Z.Network3 then
-        Z.Network3.Tick()
-        Z.Network3.ExpireAssemblies()
-    end
-    Z.CommunityMesh.Tick()
-    if Z.LocalNetwork then Z.LocalNetwork.Tick()end
-    Z.QuestHelper.Tick()
-    Z.MaterialPlanner.Tick()
-    Z.ScheduledMesh.Tick()
-    Z.ScheduledGroups.Tick()
-    Z.ActivityParty.Tick()
-    Z.QuestMesh.Tick()
-    Z.CommunityMap.Tick()
-    if Z.ProfessionScan then Z.ProfessionScan.Tick()end
-    if Z.RecipeSearch then Z.RecipeSearch.Tick()end
-    if Z.CraftOrders then Z.CraftOrders.Tick()end
-    if Z.PvPHelp then Z.PvPHelp.Tick()end
-    if Z.Items then Z.Items.Tick()end
-    if Z.PublicLFG then publicCall(Z.PublicLFG.Tick)end
-    A.DiscoveryTick(false)
-    if uiDirty then
-        -- A closed window builds its page when it opens; keeping the flag would build it a second time right after.
-        uiDirty=false
-        if Z.UI and Z.UI.frame and Z.UI.frame:IsShown()then Z.UI.Refresh(nil,true)end
-    end
-    if Z.UI and Z.UI.TickNotices then Z.UI.TickNotices(A.Clock())end
+    for _,step in ipairs(quarterSteps)do guardedStep(step[1],step[2])end
 end
 
 -- Every 1 s: time-dependent UI state.
