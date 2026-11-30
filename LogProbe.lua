@@ -8,9 +8,9 @@ Z.LogProbe=P
 local CATEGORY="community"
 local gameFields={"isOnline","isAppearOffline","isWowMobile","isGameAFK","isGameBusy","isInCurrentRegion",
     "regionID","wowProjectID","factionName","clientProgram"}
-local function pseudo(id)
+local function pseudo(id,kind)
     if (type(id)~="number" and type(id)~="string") or not A.Safe(id) then return "?" end
-    return ZenialLog.Pseudonym("account",id)
+    return ZenialLog.Pseudonym(kind or "account",id)
 end
 local function publicFields(value,names)
     if value==nil then return "nil" end
@@ -27,7 +27,7 @@ local function friendGameAccounts(count,friendIndex)
     for index=1,math.min(tonumber(count)or 0,10) do
         local game=A.Call(C_BattleNet.GetFriendGameAccountInfo,friendIndex,index)
         local row=publicFields(game,gameFields)
-        if type(row)=="table" and A.PublicTable(game) then row.gameAccount=pseudo(game.gameAccountID) end
+        if type(row)=="table" and A.PublicTable(game) then row.gameAccount=pseudo(game.gameAccountID,"gameaccount") end
         rows[index]=row
     end
     return rows
@@ -50,7 +50,7 @@ function P.Run()
         write("COMMUNITY_NOT_READY"); return false
     end
     local _,_,ownGameAccount=A.Call(BNGetInfo)
-    write("COMMUNITY_OWN_PROBE",pseudo(ownGameAccount),
+    write("COMMUNITY_OWN_PROBE",pseudo(ownGameAccount,"gameaccount"),
         publicFields(A.Call(C_BattleNet.GetGameAccountInfoByID,ownGameAccount),gameFields))
     local friends={}
     for index=1,math.min(tonumber((A.Call(BNGetNumFriends)))or 0,500) do
@@ -80,7 +80,7 @@ function P.Run()
                     publicFields(member,{"isSelf","presence"}),isAccountGuid,
                     publicFields(account,{"isFriend","isBattleTagFriend","appearOffline","isAFK","isDND","lastOnlineTime"}),
                     publicFields(game,gameFields),eligible,reason,
-                    gameId and pseudo(gameId) or "no_game_id",
+                    gameId and pseudo(gameId,"gameaccount") or "no_game_id",
                     friendIndex and friendGameAccounts(friendCount,friendIndex) or "not_friend")
                 logged=logged+1
             end
