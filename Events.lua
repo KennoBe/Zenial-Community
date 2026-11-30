@@ -86,15 +86,19 @@ local function emit(source,eventType,payload)
     if observedAt<1 then return refuse('transport')end
     local last=dedupe[key]
     if last and clock-last[1]<last[2]then return refuse('duplicate')end
-    -- Token bucket: one event per second, six in a burst, shared by all types.
+    -- Token bucket: one event per second, six in a burst, shared by all types. Low events leave one token
+    -- for normal and high ones; a high event needs no token while the queue has room and displaces the
+    -- oldest low event only when the queue is full.
     local tokens=bucket.tokens
     if bucket.at then tokens=math.min(BURST,tokens+math.max(0,clock-bucket.at)*RATE)end
-    if#E.queue>=QUEUE_LIMIT or tokens<1 then
+    if#E.queue>=QUEUE_LIMIT then
         if entry.priority~='high'then return refuse('rate')end
         local oldest
         for index,ev in ipairs(E.queue)do if ev.rank==0 and(not oldest or ev.order<E.queue[oldest].order)then oldest=index end end
         if not oldest then return refuse('rate')end
         table.remove(E.queue,oldest);stats.evicted=stats.evicted+1
+    elseif entry.priority~='high'and tokens<(entry.priority=='low'and 2 or 1)then
+        return refuse('rate')
     end
     bucket.tokens=math.max(0,tokens-1);bucket.at=clock
     if not last then dedupeCount=dedupeCount+1;if dedupeCount>64 then pruneDedupe(clock)end end
