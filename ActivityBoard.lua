@@ -72,7 +72,7 @@ function B.List(filter)
         local time=filter.when or'ALL';local mine=filter.mine or'ALL';local category=filter.category or'ALL'
         if not Z.db.blocked[r.owner]and r.endsAt>now and(time=='ALL'or time=='NOW'and r.startsAt<=now+120 or time=='TODAY'and day(math.max(now,r.startsAt))or time=='LATER'and r.startsAt>now+120)
             and(mine=='ALL'or mine=='ORGANIZED'and r.own or mine=='APPLICATIONS'and r.application)
-            and(category=='ALL'or r.category==category)and(query==''or string.lower(r.title..' '..r.ownerName):find(query,1,true))then out[#out+1]=r end
+            and(category=='ALL'or r.category==category)and(query==''or string.lower(r.title..' '..r.ownerName..' '..(Z.Locale and Z.Locale.Activity and Z.Locale.Activity(r.title)or'')):find(query,1,true))then out[#out+1]=r end
     end
     return out
 end
