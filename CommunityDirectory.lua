@@ -239,17 +239,24 @@ local function resolve(member)
     end
     if guid and A.Call(C_AccountInfo and C_AccountInfo.IsGUIDBattleNetAccountType,guid)~=true then return A.GameAccount(A.Call(C_BattleNet and C_BattleNet.GetGameAccountInfoByGUID,guid))end
 end
-function D.RequestScan(reset)
+-- Presence-only events (a member went online or away) leave this much time between two full scans.
+D.PRESENCE_SCAN_GAP=10
+local PRESENCE_EVENTS={CLUB_MEMBER_PRESENCE_UPDATED=true,CLUB_MEMBER_UPDATED=true,BN_FRIEND_INFO_CHANGED=true}
+function D.RequestScan(reset,presenceOnly)
     D.regionCandidateUntil=0
     -- Roster events may arrive faster than a complete large-roster scan. Finish
     -- the current snapshot, then scan once more instead of restarting forever.
-    if reset then D.scan=nil;D.scanDirty=false end
-    if D.scan then D.scanDirty=true else D.nextScan=0 end
+    if reset then D.scan=nil;D.scanDirty=false;D.scanHard=false end
+    if D.scan then D.scanDirty=true;if not presenceOnly then D.scanHard=true end
+    elseif presenceOnly then
+        local at=(D.lastScanAt or-math.huge)+D.PRESENCE_SCAN_GAP
+        if(D.nextScan or 0)>at then D.nextScan=at end
+    else D.nextScan=0 end
 end
 function D.OnEvent(event)
     D.projectUntil=0
-    if event=="BN_DISCONNECTED"then D.candidates={};D.scan=nil;D.scanDirty=false;D.state="Battle.net disconnected";D.nextScan=math.huge
-    else D.RequestScan()end
+    if event=="BN_DISCONNECTED"then D.candidates={};D.scan=nil;D.scanDirty=false;D.scanHard=false;D.state="Battle.net disconnected";D.nextScan=math.huge
+    else D.RequestScan(false,PRESENCE_EVENTS[event]==true)end
 end
 local function beginScan()
     D.available,D.rosterReady=D.AvailableGroups();D.groups={};local joined={}
@@ -304,8 +311,10 @@ function D.Tick()
             elseif s.total==0 then D.state="Waiting for lounge membership"
             elseif s.foundCount==0 then D.state="No matching players in lounge"end
         end
-        D.nextScan=clock+(D.scanDirty and .25 or s.loading and 5 or 30);D.scanDirty=false
-        if Z.BattleNetTransport then Z.BattleNetTransport.Reconcile()end
+        D.nextScan=clock+(D.scanHard and .25 or D.scanDirty and D.PRESENCE_SCAN_GAP or s.loading and 5 or 30);D.scanDirty=false;D.scanHard=false;D.lastScanAt=clock
+        -- A roster that is still loading is only part of the picture; it must not drop routes (at most six scans in a row, then it counts).
+        D.loadingScans=s.loading and(D.loadingScans or 0)+1 or 0
+        if Z.BattleNetTransport and(D.loadingScans==0 or D.loadingScans>6)then Z.BattleNetTransport.Reconcile()end
     end
 end
 function D.Status()
