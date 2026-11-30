@@ -755,13 +755,20 @@ local function update(set, id, row, why)
     local index = set.byId[id]
     if row then
         if index then
+            local old = set.rows[index]
             set.rows[index] = row
+            -- Same result and same key: only the row behind the key changes, the indexes stay as they are.
+            if old.resultId == row.resultId and old.key == row.key then
+                set.byKey[row.key] = row
+            else
+                reindex(set)
+            end
         elseif #set.rows < ROW_LIMIT then
             set.rows[#set.rows + 1] = row
+            set.byId[row.resultId], set.byKey[row.key] = #set.rows, row
         else
             return false
         end
-        reindex(set)
         return true
     end
     if not index then
