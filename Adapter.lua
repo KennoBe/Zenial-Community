@@ -290,7 +290,7 @@ function A.ScanProfessions()
             if required[id]and not p then return nil,"Profession data is not ready yet."end
             if p then
                 if not A.Safe(p.skillID,p.name,p.rank,p.maxRank,p.isHeader,p.isCollapsed)or type(p.isHeader)~="boolean"then return nil,"Profession data is not ready yet."end
-                local row={id=p.skillID,name=L.ProfessionName(p.name),rank=p.rank,max=p.maxRank}
+                local row={id=p.skillID,name=L.ProfessionNameByID(p.skillID)or L.ProfessionName(p.name),rank=p.rank,max=p.maxRank}
                 if p.isHeader~=true and not L.ValidProfession(row)then return nil,"Profession data is not ready yet."end
                 if p.isHeader==false and L.ValidProfession(row) then
                     local key=string.lower(row.name)
