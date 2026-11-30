@@ -163,6 +163,8 @@ end
 function U.EditOffer(o)
     local draft = not o and Z.UIState and Z.UIState.Draft('offer')
     S.restoringDraft = true
+    -- The flag is released even when the restore raises; the error is passed on unchanged.
+    local ok, err = pcall(function()
     U.offerStoredState, U.offerStoredID = nil, nil
     if draft and draft.storedID and draft.storedID ~= '' then
         local state = draft.storedState
@@ -199,7 +201,11 @@ function U.EditOffer(o)
     -- An active offer keeps its remaining time (rounded up to whole minutes) instead of a fresh 24 hours.
     local remaining = o and tonumber(o.expires) and math.ceil((o.expires - A.Now()) / 60)
     U.offerDuration:SetText(tostring(draft and draft.duration or remaining and math.max(1, math.min(1440, remaining)) or '1440'))
+    end)
     S.restoringDraft = false
+    if not ok then
+        error(err, 0)
+    end
     U.CaptureOfferDraft()
 end
 function U.CaptureProfileDraft()
@@ -726,8 +732,11 @@ function U.SetTradeOfferFilter(key)
         U.tradeManageID = nil
     end
     tradeFilterChangeInProgress = true
-    refreshTradeManage()
+    local ok, err = pcall(refreshTradeManage)
     tradeFilterChangeInProgress = false
+    if not ok then
+        error(err, 0)
+    end
 end
 -- "My characters" lives in AccountOverviewUI.lua; kept as the shared refresh hook.
 local function refreshCharacters()

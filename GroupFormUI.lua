@@ -81,10 +81,15 @@ local function applyCatalogue(activity)
     end
     local fields = U.groupFields
     U.groupLoading = true
-    fields.min:SetText(tostring(e.min))
-    fields.max:SetText(tostring(e.max))
-    fields.size:SetText(tostring(e.size))
+    local ok, err = pcall(function()
+        fields.min:SetText(tostring(e.min))
+        fields.max:SetText(tostring(e.max))
+        fields.size:SetText(tostring(e.size))
+    end)
     U.groupLoading = false
+    if not ok then
+        error(err, 0)
+    end
     if U.AutofillGroupNeeds then
         U.AutofillGroupNeeds()
     end

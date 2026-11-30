@@ -20,7 +20,7 @@ end
 function U.CreateSchedulePickers(H)
     local openGroup=U.OpenGroupEditor
     U.OpenGroupEditor=function(g)
-        U.groupLoading=true;openGroup(g);U.groupLoading=false
+        U.groupLoading=true;local ok,err=pcall(openGroup,g);U.groupLoading=false;if not ok then error(err,0)end
     end
     for _,key in ipairs({'tank','healer','dd'})do U.groupFields[key]:SetScript('OnTextChanged',function()
         U.CaptureGroupDraft()

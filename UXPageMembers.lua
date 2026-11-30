@@ -91,7 +91,7 @@ function S.createMembersPage(f)
     U.memberCategoryFilter = selector(p, tr('Private category'), 450, -56, 330, { 'ALL', 'RECONTACT' }, refreshMembers, function(id)
         return id == 'ALL' and tr('All private categories') or id == 'RECONTACT' and tr('Recontact suggestions') or C.Label(id)
     end)
-    U.memberSearch:SetScript('OnTextChanged', refreshMembers)
+    U.memberSearch:SetScript('OnTextChanged', function() S.Debounce('memberSearch', refreshMembers) end)
     U.memberDiary = button(p, tr('Social diary'), 645, -22, 195, function() U.OpenSocialDiary(nil, nil) end, 'ghost')
     if Z.Kit and T then
         for button, name in pairs({ [U.memberAdvanced] = 'filter', [U.memberDiary] = 'history' }) do

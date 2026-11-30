@@ -447,6 +447,8 @@ end
 function U.OpenGroupEditor(g)
     local draft = not g and Z.UIState and Z.UIState.ActivityInput('group')
     S.restoringDraft = true
+    -- The flag is released even when the restore raises; the error is passed on unchanged.
+    local ok, err = pcall(function()
     U.groupEditing = true
     U.groupEditID = g and g.id or draft and draft.editID ~= '' and draft.editID or nil
     U.groupMineEmpty:Hide()
@@ -472,7 +474,11 @@ function U.OpenGroupEditor(g)
         U.groupTemplateDuration:SetText(tostring(g and g.templateDuration or draft and draft.templateDuration or 120))
     end
     U.groupSave:SetText(tr(U.groupEditID and 'Save changes' or 'Publish group'))
+    end)
     S.restoringDraft = false
+    if not ok then
+        error(err, 0)
+    end
     if U.AutofillGroupNeeds and not g and not draft then
         U.AutofillGroupNeeds()
     end

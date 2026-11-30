@@ -299,13 +299,15 @@ function S.createGroupsPage(f)
     end, 'danger')
     U.groupTemplateName = edit(U.groupForm, 'Template name', 12, -275, 220, 64)
     U.groupTemplateDuration = edit(U.groupForm, 'Duration (min.)', 247, -275, 115, 4)
-    U.groupTemplateDuration:SetScript('OnTextChanged', U.CaptureGroupDraft)
-    U.groupTemplateName:SetScript('OnTextChanged', U.CaptureGroupDraft)
+    -- Bound late: GroupFormUI replaces U.CaptureGroupDraft with a version that also keeps classes and the optional part.
+    local function captureDraft(...) return U.CaptureGroupDraft(...) end
+    U.groupTemplateDuration:SetScript('OnTextChanged', captureDraft)
+    U.groupTemplateName:SetScript('OnTextChanged', captureDraft)
     U.groupTemplateSave = button(U.groupForm, 'Save template', 377, -292, 180, U.SaveGroupTemplate)
     for _, field in pairs(U.groupFields) do
-        field:SetScript('OnTextChanged', U.CaptureGroupDraft)
+        field:SetScript('OnTextChanged', captureDraft)
     end
-    U.groupCustom:SetScript('OnTextChanged', U.CaptureGroupDraft)
+    U.groupCustom:SetScript('OnTextChanged', captureDraft)
     U.groupForm:Hide()
     U.groupView = 'browse'
     U.groupFollowFrame = CreateFrame('Frame', nil, p)

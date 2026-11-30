@@ -471,11 +471,7 @@ function U.SaveCraftShopping()
     end
     return id, err
 end
-function U.RefreshCraftIngredients()
-    if not U.craftIngredientList or not U.craftOrderContext or U.refreshingIngredients then
-        return
-    end
-    U.refreshingIngredients = true
+local function refreshCraftIngredients()
     local P = Z.MaterialPlanner
     local context = U.craftOrderContext
     local crafts = tonumber(U.craftMaterialCount:GetText())
@@ -494,7 +490,18 @@ function U.RefreshCraftIngredients()
         items = { { text = tr(reason or result and result.reason or 'Recipe data is unavailable.') } }
     end
     rows(U.craftIngredientList, factRows(items), 62)
+end
+function U.RefreshCraftIngredients()
+    if not U.craftIngredientList or not U.craftOrderContext or U.refreshingIngredients then
+        return
+    end
+    U.refreshingIngredients = true
+    -- The guard flag is released even when the refresh raises; the error is passed on unchanged.
+    local ok, err = pcall(refreshCraftIngredients)
     U.refreshingIngredients = false
+    if not ok then
+        error(err, 0)
+    end
 end
 function U.OpenOrderMaterials(order)
     if not order then

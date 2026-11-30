@@ -94,14 +94,26 @@ function U.SetTradeView(v)
     if U.RefreshTradeAdvanced then U.RefreshTradeAdvanced() end
     if U.RefreshTradeContext then U.RefreshTradeContext() end
 end
+-- A closed window has nothing to redraw: item data and history events only rebuild lists that are on screen.
+local function windowShown()
+    return U.frame and U.frame:IsShown()
+end
+function U.RefreshHistoryIfShown()
+    if windowShown() and U.page == U.Shared.HISTORY_PAGE then
+        U.RefreshHistory()
+    end
+end
 function U.OnItemData()
+    if not windowShown() then
+        return
+    end
     if U.craftOrderForm and U.craftOrderForm:IsShown() then
         U.RefreshCraftIngredients()
     end
-    if U.frame and U.page == 2 and U.craftView == 'materials' then
+    if U.page == 2 and U.craftView == 'materials' then
         U.RefreshMaterialPlans()
     end
-    if not U.frame or U.page ~= 5 then
+    if U.page ~= 5 then
         return
     end
     if U.offerSearchPicker then

@@ -210,7 +210,8 @@ function U.CreateStart()
     return frame
 end
 
-function U.RefreshStart()
+-- layoutOnly: only the placement changed (window size, page switch); the figures of the last five seconds stay.
+function U.RefreshStart(layoutOnly)
     if not U.pages or not U.pages[9] then
         return
     end
@@ -219,8 +220,12 @@ function U.RefreshStart()
         return
     end
     local width, height = size()
-    local figures = S.Figures()
-    S.figures = figures
+    local clock = Z.Adapter.Clock()
+    local figures = layoutOnly and S.figures and S.figuresAt and clock >= S.figuresAt and clock - S.figuresAt < 5 and S.figures or nil
+    if not figures then
+        figures = S.Figures()
+        S.figures, S.figuresAt = figures, clock
+    end
     local snap = figures.snapshot
     local tileWidth = math.floor((width - 3 * GAP) / 4)
     for index, spec in ipairs(TILES) do
@@ -303,7 +308,7 @@ function U.RefreshStart()
 end
 function U.LayoutStart()
     if S.frame and U.pages[9]:IsShown() then
-        U.RefreshStart()
+        U.RefreshStart(true)
     end
 end
 

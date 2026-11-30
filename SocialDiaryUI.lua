@@ -88,7 +88,7 @@ function U.AutoSaveSocialDiaryNote()
     if ok then U.NoteSaved(key,text)
     elseif U.socialDiaryNoteError~=why then U.Message(tr(why))end
     U.socialDiaryNoteError=not ok and why or nil
-    U.RefreshSocialDiary()
+    U.Shared.Debounce('socialDiaryNote',U.RefreshSocialDiary)
     return ok,why
 end
 -- A private note was saved somewhere (diary field or rating card): the contact sheet and the diary field of

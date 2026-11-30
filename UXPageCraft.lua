@@ -52,7 +52,7 @@ function S.createCraftPage(f)
             U.recipeSearch:SetTextInsets(26, 8, 4, 4)
         end
     end
-    U.recipeSearch:SetScript('OnTextChanged', U.RecipeSearchChanged)
+    U.recipeSearch:SetScript('OnTextChanged', function() S.Debounce('recipeSearch', U.RecipeSearchChanged) end)
     U.recipeSearch:SetScript('OnEnterPressed', U.StartRecipeSearch)
     U.craftSearchButton = button(U.craftSearchFrame, tr('Suchen'), 387, -21, 105, U.StartRecipeSearch)
     U.craftResetButton = button(U.craftSearchFrame, tr('Zurücksetzen'), 504, -21, 125, function()

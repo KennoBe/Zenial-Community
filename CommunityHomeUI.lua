@@ -340,7 +340,7 @@ function U.CreateCommunityHome(helpers)
     U.activityWhen=selector(board,'When',10,-6,150,{'ALL','NOW','TODAY','LATER'},reset,function(v)return tr(timeLabels[v])end)
     U.activityKind=selector(board,'Activity',168,-6,200,{'ALL','QUEST','DUNGEON','RAID','PVP','CUSTOM'},reset,function(v)return tr(kindLabels[v])end)
     U.activityMine=selector(board,'Show',376,-6,200,{'ALL','ORGANIZED','APPLICATIONS'},reset,function(v)return tr(mineLabels[v])end)
-    U.activitySearch=edit(board,'Search',584,-6,256,64);U.activitySearch:SetScript('OnTextChanged',reset)
+    U.activitySearch=edit(board,'Search',584,-6,256,64);U.activitySearch:SetScript('OnTextChanged',function()U.Shared.Debounce('activitySearch',reset)end)
     local searchIcon=K.Icon(U.activitySearch,'search',14,'muted');searchIcon:SetPoint('LEFT',8,0);U.activitySearchIcon=searchIcon
     if U.activitySearch.SetTextInsets then U.activitySearch:SetTextInsets(26,8,4,4)end
     U.activityCount=label(board,'',10,-62,600);T.Font(U.activityCount,'caption','dim')

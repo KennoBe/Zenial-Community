@@ -87,7 +87,7 @@ function S.createHistoryPage(f)
     U.historyKind = selector(p, 'Area', 155, 0, 145, { 'ALL_KINDS', 'GROUP', 'QUEST', 'CRAFT' }, U.RefreshHistory)
     U.historyCharacter = selector(p, 'Own character', 310, 0, 220, { 'ALL_CHARACTERS' }, U.RefreshHistory)
     U.historySearch = edit(p, 'Player or content', 540, 0, 250, 96)
-    U.historySearch:SetScript('OnTextChanged', U.RefreshHistory)
+    U.historySearch:SetScript('OnTextChanged', function() U.Shared.Debounce('historySearch', U.RefreshHistory) end)
     U.historyCount = label(p, '0 events', 0, -50, 220, 'GameFontNormal')
     if Z.Theme and Z.Theme.Font then
         Z.Theme.Font(U.historyCount, 'caption', 'dim')

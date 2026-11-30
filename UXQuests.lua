@@ -654,6 +654,8 @@ end
 function U.OpenQuestEditor(q)
     local draft = not q and Z.UIState and Z.UIState.ActivityInput('quest')
     S.restoringDraft = true
+    -- The flag is released even when the restore raises; the error is passed on unchanged.
+    local ok, err = pcall(function()
     U.questEditing = true
     U.questEditID = q and q.id or draft and draft.editID ~= '' and draft.editID or nil
     U.questEditQuestID = q and q.questID or draft and tonumber(draft.questID) or 0
@@ -670,7 +672,11 @@ function U.OpenQuestEditor(q)
     end
     U.questDuration:SetText(tostring(q and math.max(1, math.ceil((q.expires - A.Now()) / 60)) or draft and draft.duration or 60))
     U.questSave:SetText(q and tr('Änderungen speichern') or tr('Questanfrage veröffentlichen'))
+    end)
     S.restoringDraft = false
+    if not ok then
+        error(err, 0)
+    end
     U.CaptureQuestDraft()
     U.Navigation.Pristine('activityCreator')
 end

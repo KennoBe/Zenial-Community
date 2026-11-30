@@ -64,8 +64,7 @@ function U.CreateResponsiveLayout()
     end
     U.responsiveLists=listSet
 end
-function U.ApplyResponsiveLayout(activePage)
-    if not records or U.responsiveUpdating then return end;U.responsiveUpdating=true
+local function applyResponsiveLayout(activePage)
     for f,spec in pairs(containers)do if not activePage or spec.page==activePage then f:SetHeight(math.max(360,spec.page:GetHeight()-spec.top-12));f:SetWidth(spec.page:GetWidth())end end
     for parent,g in pairs(groups)do if not activePage or g.page==activePage then
         local h=height(parent);local footerEnd=g.footerEnd
@@ -155,6 +154,11 @@ function U.ApplyResponsiveLayout(activePage)
     if U.LayoutCraftVisual and(not activePage or activePage==U.pages[2])then U.LayoutCraftVisual()end
     if U.LayoutRivalry and(not activePage or activePage==U.pages[13])then U.LayoutRivalry()end
     if U.LayoutSettings and(not activePage or activePage==U.pages[11])then U.LayoutSettings()end
-    U.responsiveUpdating=false
+end
+function U.ApplyResponsiveLayout(activePage)
+    if not records or U.responsiveUpdating then return end;U.responsiveUpdating=true
+    -- The guard flag is released even when a layout raises; the error is passed on unchanged.
+    local ok,err=pcall(applyResponsiveLayout,activePage);U.responsiveUpdating=false
+    if not ok then error(err,0)end
 end
 return U

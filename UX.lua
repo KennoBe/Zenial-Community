@@ -6,6 +6,22 @@ local I = Z.Locale
 -- Private table shared by the UX*.lua parts (locals that more than one part needs). Not a public API.
 local S = {}
 U.Shared = S
+-- Search fields: runs fn once, shortly after the last call with the same key (one rebuild per typing pause).
+-- Without C_Timer fn runs at once.
+local debounceToken = {}
+function S.Debounce(key, fn, delay)
+    if not (C_Timer and type(C_Timer.After) == 'function') then
+        fn()
+        return
+    end
+    local token = (debounceToken[key] or 0) + 1
+    debounceToken[key] = token
+    C_Timer.After(delay or 0.2, function()
+        if debounceToken[key] == token then
+            fn()
+        end
+    end)
+end
 
 local function tr(value)
     return I and I.Text(value) or value
@@ -767,11 +783,7 @@ local function rows(view, items, height)
             variable = true
         end
     end
-    local function render()
-        if view.zenialRendering then
-            return
-        end
-        view.zenialRendering = true
+    local function renderBody()
         local current = view.zenialItems or {}
         local rowHeight = view.zenialRowHeight or height
         local offset = view.zenialOffset
@@ -939,7 +951,18 @@ local function rows(view, items, height)
         if T and T.UpdateScroll then
             T.UpdateScroll(view)
         end
+    end
+    -- The guard flag is released even when a row raises; the error is passed on unchanged.
+    local function render()
+        if view.zenialRendering then
+            return
+        end
+        view.zenialRendering = true
+        local ok, err = pcall(renderBody)
         view.zenialRendering = false
+        if not ok then
+            error(err, 0)
+        end
     end
     view.zenialRender = render
     if not view.zenialScrollHook then
@@ -1186,7 +1209,7 @@ local function groupHave(value)
     end
     if value == 'SOLO' or value == tr('Solo') then
         return tr('Solo')
-    elseif value == 'UNASSIGNED' or value == tr('Rollen nicht zugewiesen') then
+    elseif value == 'UNASSIGNED' or value == 'Rollen nicht zugewiesen' or value == 'Role not assigned' or value == tr('Rollen nicht zugewiesen') then
         return tr('Role not assigned')
     end
     local out = {}

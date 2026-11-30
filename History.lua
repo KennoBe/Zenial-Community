@@ -68,7 +68,7 @@ function H.Record(kind,event,contentID,content,peerKey,peerTarget,token,contentO
     peerKey,peerTarget=peerKey or"",peerTarget or"";if peerKey~=""and not validIdentity(peerKey,peerTarget)then return nil end
     if token and H.byToken[token]then return H.byToken[token]end
     contentOwnerKey=contentOwnerKey or H.me.key;if not L.ValidIdentityKey(contentOwnerKey)then return nil end;local now=A.Now();H.store.seq=math.min(H.store.seq+1,2147483646);local e={id=tostring(now).."."..tostring(H.store.seq),at=now,ownKey=H.me.key,ownTarget=H.me.target,peerKey=peerKey,peerTarget=peerTarget,kind=kind,contentID=contentID,contentOwnerKey=contentOwnerKey,content=H.ContentName(kind,content),event=event,token=token}
-    if not validEntry(e,now)then return nil end;H.store.entries[#H.store.entries+1]=e;H.Prune(now);rebuildIndexes();if Z.UI and Z.UI.RefreshHistory then Z.UI.RefreshHistory()end;return e
+    if not validEntry(e,now)then return nil end;H.store.entries[#H.store.entries+1]=e;H.Prune(now);rebuildIndexes();if Z.UI and Z.UI.RefreshHistoryIfShown then Z.UI.RefreshHistoryIfShown()end;return e
 end
 function H.MarkObserved(entry)
     local now=A.Now()
@@ -119,5 +119,5 @@ function H.ContactSummaries(peerKey,currentID,limit,currentOwnerKey)
     local out={};for _,e in pairs(grouped)do out[#out+1]=e end;table.sort(out,sortNewest);while #out>(limit or 3)do table.remove(out)end;return out
 end
 function H.Delete(peerKey)
-    if not H.store then return 0 end;local out,n={},0;for _,e in ipairs(H.store.entries)do if not peerKey or e.peerKey==peerKey then n=n+1 else out[#out+1]=e end end;H.store.entries=out;rebuildIndexes();if Z.UI and Z.UI.RefreshHistory then Z.UI.RefreshHistory()end;return n
+    if not H.store then return 0 end;local out,n={},0;for _,e in ipairs(H.store.entries)do if not peerKey or e.peerKey==peerKey then n=n+1 else out[#out+1]=e end end;H.store.entries=out;rebuildIndexes();if Z.UI and Z.UI.RefreshHistoryIfShown then Z.UI.RefreshHistoryIfShown()end;return n
 end

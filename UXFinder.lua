@@ -1536,13 +1536,18 @@ function U.OpenFinderCreate(activity, planned)
     end
     local fields = U.groupFields
     U.groupLoading = true
-    fields.min:SetText(tostring(e.min))
-    fields.max:SetText(tostring(e.max))
-    fields.size:SetText(tostring(e.size))
-    if fields.note and own then
-        fields.note:SetText(own.note or '')
-    end
+    local ok, err = pcall(function()
+        fields.min:SetText(tostring(e.min))
+        fields.max:SetText(tostring(e.max))
+        fields.size:SetText(tostring(e.size))
+        if fields.note and own then
+            fields.note:SetText(own.note or '')
+        end
+    end)
     U.groupLoading = false
+    if not ok then
+        error(err, 0)
+    end
     -- Wanted roles follow the group size (U.AutofillGroupNeeds, also when the size field changes later).
     if U.AutofillGroupNeeds then
         U.AutofillGroupNeeds()
@@ -2285,7 +2290,7 @@ function U.CreateFinder()
         self.hint:SetShown(text == '')
         if text ~= F.query then
             F.query = text
-            U.RefreshFinder()
+            U.Shared.Debounce('finderSearch', U.RefreshFinder)
         end
     end)
     F.summary = K.Text(frame, '', 'caption', 'dim')
