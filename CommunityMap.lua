@@ -29,6 +29,11 @@ function C.Initialize()
     C.sent,C.received,C.sampleAvailable=0,0,false
     C.TryAttach();C.Refresh()
 end
+-- New data brings the next rebuild forward to half a second from now at most; an earlier date stays.
+function C.refreshSoon()
+    local at=A.Clock()+.5
+    if (C.nextRefresh or 0)>at then C.nextRefresh=at end
+end
 local function sessionOrder(session)
     local epoch,sequence=session:match("^(%d+)%.(%d+)%.")
     return tonumber(epoch)or 0,tonumber(sequence)or 0
@@ -55,7 +60,7 @@ function C.Receive(sender,wire,context)
     elseif L.Count(C.positions)>=C.MAX_POSITIONS then return false end
     -- Keep zero-position withdrawals until expiry, so delayed older samples
     -- cannot restore a hidden or instanced member's last dot.
-    row.target=sender;C.positions[key]=row;C.received=C.received+1;C.nextRefresh=0;return true
+    row.target=sender;C.positions[key]=row;C.received=C.received+1;C.refreshSoon();return true
 end
 -- PD marker from the mesh. The victim is the validated mesh origin, never a field of the wire. Markers are keyed by
 -- origin and deathId, expire 600 s after the time of death and do not depend on the victim's presence or online state.
@@ -79,7 +84,7 @@ function C.ReceiveDeath(sender,wire,context)
     if own>=C.MAX_DEATHS_PER_PLAYER then if row.at<=oldestAt then return false end;C.deathMarkers[oldest]=nil
     elseif L.Count(C.deathMarkers)>=C.MAX_DEATH_MARKERS then return false end
     row.key,row.victim,row.target,row.pvpDeath=token,key,sender,true
-    C.deathMarkers[token]=row;C.deathReceived=(C.deathReceived or 0)+1;C.nextRefresh=0;return true
+    C.deathMarkers[token]=row;C.deathReceived=(C.deathReceived or 0)+1;C.refreshSoon();return true
 end
 -- Publishes one PD marker per confirmed PvP death, under the same gates as the member position (community network and
 -- shared location enabled). It does not depend on the help unlock rule. The position is rounded like member positions.
