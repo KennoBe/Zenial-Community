@@ -34,7 +34,13 @@ local function modernLocation(p)
     end
     local id = p.presence.mapID or 0
     if id == 0 then
-        return nil
+        -- Inside an instance the presence carries the instance instead of a map (Network3 receivePresence).
+        local instanceID = p.presence.instanceID
+        local name = instanceID and Z.DungeonData and Z.DungeonData.Name(instanceID)
+        if type(name) ~= 'string' or name == '' then
+            return nil
+        end
+        return { mapID = 0, area = name, subzone = '', instanceID = instanceID, at = p.presence.at }
     end
     local name = mapName(id)
     return { mapID = id, area = name, subzone = '', at = p.presence.at }
