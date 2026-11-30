@@ -21,6 +21,9 @@ local function item(id)
     if type(fn)=='function'then ok,name,link,quality,level,minLevel,kind,subtype,maxStack,equip,icon,sellPrice,classID,subclassID,bindType=pcall(fn,id)end
     if not ok then name,link,quality,level,minLevel,kind,subtype,maxStack,equip,icon,sellPrice,classID,subclassID,bindType=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil end
     local _,instantKind,instantSubtype,instantEquip,instantIcon=A.Call(api.GetItemInfoInstant or GetItemInfoInstant,id)
+    local requests=Z.Companion.itemRequests
+    -- A description that arrived frees its place, so the limit counts requests still waiting, not all of the session.
+    if text(name)and requests and requests[id]then requests[id]=nil;Z.Companion.itemRequestCount=math.max(0,(Z.Companion.itemRequestCount or 0)-1)end
     if not text(name)and type(api.RequestLoadItemDataByID)=='function'then
         Z.Companion.itemRequests=Z.Companion.itemRequests or{}
         if not Z.Companion.itemRequests[id]and(Z.Companion.itemRequestCount or 0)<500 then Z.Companion.itemRequests[id]=true;Z.Companion.itemRequestCount=(Z.Companion.itemRequestCount or 0)+1;A.Call(api.RequestLoadItemDataByID,id)end
