@@ -61,6 +61,9 @@ local function split(text)
         words[#words+1]=text:sub(from,at-1);from=at+1
     end
 end
+-- Both markers (current and retired) begin with two words of four letters; most chat lines fail this cheap test
+-- before they are split into words.
+local MARKER_START='^[A-Za-z][A-Za-z][A-Za-z][A-Za-z] [A-Za-z][A-Za-z][A-Za-z][A-Za-z]'
 local function markerOk(words,patterns)
     for w=1,2 do
         local word=words[w]
@@ -73,6 +76,7 @@ end
 -- A line of the retired version 1 (old marker, words of 1-4 letters): recognised by shape only, never decoded.
 function C.IsLegacyLine(text)
     if type(text)~='string'or#text>C.MAX_LINE then return false end
+    if not text:find(MARKER_START)then return false end
     local words=split(text)
     if not markerOk(words,LEGACY_MARKER_PATTERNS)then return false end
     for w=3,#words do
@@ -85,7 +89,7 @@ end
 -- (bit 0 = most significant bit of scrambled byte 0); the stream placeholder there is 0.
 -- Unknown bits that fall into a discarded partial last byte are not reported.
 function C.DecodeLine(text)
-    if type(text)~='string'then return nil,'no_marker'end
+    if type(text)~='string'or not text:find(MARKER_START)then return nil,'no_marker'end
     local words=split(text)
     if not markerOk(words,MARKER_PATTERNS)then return nil,'no_marker'end
     if #text>C.MAX_LINE then return nil,'bad_word'end
