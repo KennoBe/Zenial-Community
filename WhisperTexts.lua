@@ -182,6 +182,11 @@ function W.Remove(kind, id)
     for index, entry in ipairs(list) do
         if entry.id == id then
             table.remove(list, index)
+            -- A removed text is no longer the last one used; a new text may reuse its number.
+            local s = section(kind)
+            if s.last == id then
+                s.last = nil
+            end
             return true
         end
     end

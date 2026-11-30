@@ -123,8 +123,23 @@ function S.Initialize(root,characterKey,legacy)
         ui.characters[key]={section=section,subviews=subviews,drafts=drafts,memberStatus=value.memberStatus=="ONLINE"and"ONLINE"or"ALL",mapMembers=value.mapMembers~=false,mapGuildOnly=value.mapGuildOnly==true,mapDeaths=value.mapDeaths~=false,questCategories=questCategories(value.questCategories),notifications=Z.Notifications.Normalize(value.notifications),finderSource=finderSource(value.finderSource),finderRoles=finderRoles(value.finderRoles),finderLanguages=finderLanguages(value.finderLanguages or raw.finderLanguages),finderFitting=value.finderFitting==true,finderPublish=value.finderPublish~=false,finderPlaystyle=L.Int(value.finderPlaystyle,1,4)and value.finderPlaystyle or 0,finderBeginners=value.finderBeginners==true,finderFilter=finderFilter(value.finderFilter),finderFilters=finderProfiles(value.finderFilters)}
         end
     end
+    -- Interface state of a character that was not played for 180 days is dropped; a missing time stamp counts as now.
+    local now=Z.Adapter and Z.Adapter.Now and Z.Adapter.Now()or 0
+    if L.Int(now,1,4102444800)then
+        local known=Z.account and type(Z.account.characters)=="table"and Z.account.characters or{}
+        for key,state in pairs(ui.characters)do
+            if key~=characterKey then
+                local stored=type(raw.characters)=="table"and type(raw.characters[key])=="table"and raw.characters[key].seenAt
+                local login=type(known[key])=="table"and known[key].lastLogin
+                local seen=math.max(L.Int(stored,1,4102444800)and stored or 0,L.Int(login,1,4102444800)and login or 0)
+                if seen==0 then seen=now end
+                if seen<now-15552000 then ui.characters[key]=nil else state.seenAt=seen end
+            end
+        end
+    end
     ui.characters[characterKey]=ui.characters[characterKey]or{section="today",memberStatus="ALL",subviews={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview"},drafts={}}
     ui.characters[characterKey].section="today"
+    if L.Int(now,1,4102444800)then ui.characters[characterKey].seenAt=now end
     ui.characters[characterKey].questCategories=ui.characters[characterKey].questCategories or{}
     S.activityInputs={};root.ui=ui;Z.ui=ui;Z.uiCharacter=ui.characters[characterKey];return ui
 end
