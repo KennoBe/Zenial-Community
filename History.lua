@@ -46,7 +46,9 @@ function H.Initialize(root,me)
 end
 function H.Prune(now)
     if not H.store then return false end;now=now or A.Now();local out,changed={},false
-    for _,e in ipairs(H.store.entries)do if validEntry(e,now)then out[#out+1]=e else changed=true end end
+    -- Entries are validated on load and on record; only the retention window can change over time.
+    local cutoff=now-H.RETENTION
+    for _,e in ipairs(H.store.entries)do if type(e)=="table"and type(e.at)=="number"and e.at>=cutoff then out[#out+1]=e else changed=true end end
     while #out>H.MAX_ENTRIES do table.remove(out,1);changed=true end
     if changed then H.store.entries=out;rebuildIndexes()end;return changed
 end
