@@ -514,9 +514,6 @@ function U.RefreshTimed(clock)
     if (U.page == 9 or U.page == 10) and (clock or A.Clock()) >= (U.nextHomeRefresh or 0) then
         U.nextHomeRefresh = (clock or A.Clock()) + 5
         U.RefreshCommunityHome()
-        if U.page == 10 then
-            U.RefreshActivityBoard()
-        end
     end
     if U.RefreshActivityDetails and U.activityDetails and U.activityDetails:IsShown() then
         U.RefreshActivityDetails()
@@ -658,7 +655,6 @@ function U.Refresh(all, revisionDriven)
         U.RefreshCommunityHome()
     end
     if all or U.page == 10 then
-        U.RefreshActivityBoard()
         if U.RefreshFinder then
             U.RefreshFinder()
         end

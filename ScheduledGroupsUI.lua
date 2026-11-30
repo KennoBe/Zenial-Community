@@ -12,12 +12,12 @@ function U.CanForgetScheduled(e)
 end
 function U.ForgetScheduledActivity(key)
     local r=key and Z.ActivityBoard.Get(key)
-    if not r or r.kind~='EVENT'or r.own then U.Message(tr('This activity is no longer available.'));U.RefreshActivityBoard();return end
+    if not r or r.kind~='EVENT'or r.own then U.Message(tr('This activity is no longer available.'));return end
     local e=S.Get(r.owner,r.id)
-    if not e or e.ownerKey~=r.owner or e.ownerKey==Z.me.key or not U.CanForgetScheduled(e)then U.Message(tr('This activity is no longer available.'));U.RefreshActivityBoard();return end
+    if not e or e.ownerKey~=r.owner or e.ownerKey==Z.me.key or not U.CanForgetScheduled(e)then U.Message(tr('This activity is no longer available.'));return end
     local ok,why=S.Forget(e.ownerKey,e.id)
     if not ok then U.Message(tr(why))end
-    U.RefreshActivityBoard();U.Refresh()
+    U.Refresh()
 end
 function U.OpenScheduledEditor(e)
     U.scheduledEditingID=e and e.id;U.scheduledEditingRevision=e and e.contentRevision -- the content revision: applications that arrive while editing do not block saving

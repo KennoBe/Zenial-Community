@@ -135,8 +135,8 @@ function U.ActivityDiary(key)
 end
 local function actionRecord(key)
     local r=key and B.Get(key)
-    if not r then U.Message(tr('This activity is no longer available.'));U.RefreshActivityBoard();return end
-    if Z.db.blocked[r.owner]then U.Message(tr('This activity is no longer available.'));U.RefreshActivityBoard();return end
+    if not r then U.Message(tr('This activity is no longer available.'));return end
+    if Z.db.blocked[r.owner]then U.Message(tr('This activity is no longer available.'));return end
     return r
 end
 function U.ArchiveActivity(key)

@@ -4,7 +4,7 @@
 -- workflow (apply, withdraw, invite, whisper, editor, details dialog). See
 -- _dev/addons/ZenialCommunity/GROUPFINDER-REDESIGN-PLAN.md.
 --
--- The finder is one frame over page 10. The former list stays underneath as the "list view".
+-- The finder is one frame over page 10 and its only content.
 -- Its controls are created with T.* / K.* directly: the S.* helpers register controls for the proportional
 -- page layout, which would move them.
 local Z = ZenialCommunity
@@ -25,7 +25,7 @@ local VIEW_WIDTH = { now = 76, dungeons = 94, raids = 68, pvp = 58, quests = 88,
 local EXTRA_TABS = { 'events', 'requests' }
 local EXTRA_LABEL = { events = 'Events', requests = 'Requests' }
 local EXTRA_WIDTH = { events = 68, requests = 92 }
-local TAB_GAP, EXTRA_GAP, CREATE_WIDTH, LIST_VIEW_WIDTH = 2, 14, 150, 120
+local TAB_GAP, EXTRA_GAP, CREATE_WIDTH = 2, 14, 150
 local VIEW_KIND = { dungeons = 'DUNGEON', raids = 'RAID', pvp = 'PVP' }
 local VIEW_CATEGORY = { dungeons = 'DUNGEON', raids = 'RAID', pvp = 'PVP', quests = 'QUEST', other = 'CUSTOM' }
 local KIND_VIEW = { DUNGEON = 'dungeons', RAID = 'raids', PVP = 'pvp' }
@@ -388,7 +388,7 @@ local function updateTile(tile, e, stats, width, height)
 end
 
 -- ---------------------------------------------------------------------------------------------
--- Cards (one activity-board row each)
+-- Cards (one activity row each)
 -- ---------------------------------------------------------------------------------------------
 local function ownerFacts(r)
     if r.own then
@@ -951,7 +951,7 @@ local function updateCard(card, item, width, context)
     if item.partner then
         d = describePartner(item.partner)
     elseif item.public then
-        -- A group of the public group search: its own description, nothing of the activity board.
+        -- A group of the public group search: its own description, nothing of the activity rows.
         d = FP.Describe(item.public, context)
     else
         d = describe(r, context)
@@ -2061,13 +2061,8 @@ function U.RefreshFinder()
     end
     F.search:ClearAllPoints()
     F.search:SetPoint('TOPLEFT', chipX + 6, -(top + 1))
-    -- The old list stays one click away at the right end of the tool row of "Live".
-    local listView = not detailed and F.view == 'now'
-    F.listView:SetShown(listView)
-    F.listView:ClearAllPoints()
-    F.listView:SetPoint('TOPRIGHT', frame, 'TOPLEFT', width - 2, -(top + 1))
     F.summary:ClearAllPoints()
-    F.summary:SetPoint('TOPRIGHT', frame, 'TOPLEFT', width - 2 - (listView and LIST_VIEW_WIDTH + 8 or 0), -(top + 6))
+    F.summary:SetPoint('TOPRIGHT', frame, 'TOPLEFT', width - 2, -(top + 6))
     oneLine(F.summary, 330, 14)
     F.summary:SetJustifyH('RIGHT')
     for _, link in ipairs(F.links) do
@@ -2087,7 +2082,7 @@ function U.RefreshFinder()
             linkX = linkX + spec.width + 6
         end
     end
-    local contentTop = detailed and top or top + ((filters or links or listView) and 34 or 24)
+    local contentTop = detailed and top or top + ((filters or links) and 34 or 24)
     -- Public group search: one row with its search field below the tool row (the overview of an instance
     -- places it itself).
     local FP = U.FinderPublic
@@ -2125,39 +2120,9 @@ function U.LayoutFinder()
     end
 end
 
--- The former board shares page 10 with the finder. It is hidden while the finder shows, not merely covered:
--- the window turns translucent while the character moves, and anything left underneath would shine through.
-local function coverPage(page, keep, covered)
-    for _, getter in ipairs({ 'GetChildren', 'GetRegions' }) do
-        local parts = type(page[getter]) == 'function' and { pcall(page[getter], page) } or { false }
-        for index = 2, parts[1] and #parts or 0 do
-            local part = parts[index]
-            if part ~= keep and type(part) == 'table' and type(part.IsShown) == 'function' then
-                if covered then
-                    if part:IsShown() then
-                        part.zenialFinderCovered = true
-                        part:Hide()
-                    end
-                elseif part.zenialFinderCovered then
-                    part.zenialFinderCovered = nil
-                    part:Show()
-                end
-            end
-        end
-    end
-end
-local function coverBoard(covered)
-    coverPage(U.pages[10], F.frame, covered)
-end
--- view: now | dungeons | raids | pvp | quests | other | list. nil keeps the tab that was open.
+-- view: now | dungeons | raids | pvp | quests | other. nil keeps the tab that was open.
 function U.SetFinderView(view, keepActivity)
     if not F.frame then
-        return
-    end
-    if view == 'list' then
-        F.frame:Hide()
-        coverBoard(false)
-        U.RefreshActivityBoard()
         return
     end
     if view and VIEW_LABEL[view] then
@@ -2182,7 +2147,6 @@ function U.SetFinderView(view, keepActivity)
         end
     end
     F.frame:Show()
-    coverBoard(true)
     U.RefreshFinder()
 end
 -- Opens the group overview of one catalogue activity (from a tile, a notice or another page).
@@ -2235,19 +2199,10 @@ function U.CreateFinder()
     local frame = CreateFrame('Frame', nil, page)
     F.frame = frame
     frame:SetAllPoints(page)
-    -- Above the board's own controls (lists, rows, sliders), far below the dialog blocker (window level + 40):
+    -- Above the page's own controls, far below the dialog blocker (window level + 40):
     -- the deepest finder widget sits six levels above this frame.
     frame:SetFrameLevel((page:GetFrameLevel() or 1) + 8)
     frame:EnableMouse(true)
-    -- The board's refresh shows and hides its own buttons; while the finder is up they stay hidden.
-    local refreshBoard = U.RefreshActivityBoard
-    U.RefreshActivityBoard = function(...)
-        -- While the finder is up the board stays hidden and is not rebuilt; leaving the finder refreshes it.
-        if F.frame:IsShown() then
-            return
-        end
-        return refreshBoard(...)
-    end
     frame.fill = frame:CreateTexture(nil, 'BACKGROUND')
     frame.fill:SetPoint('TOPLEFT', -8, 6)
     frame.fill:SetPoint('BOTTOMRIGHT', 8, -6)
@@ -2294,10 +2249,6 @@ function U.CreateFinder()
         end
     end)
     F.summary = K.Text(frame, '', 'caption', 'dim')
-    F.listView = T.Button(frame, tr('List view'), LIST_VIEW_WIDTH, 24, function()
-        U.Navigate('activities', 'list')
-    end, 'secondary')
-    F.listView:Hide()
 
     -- Links of the views without a tile grid of their own subject.
     F.links = {}
