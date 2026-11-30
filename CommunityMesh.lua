@@ -214,18 +214,9 @@ local function apply(row)
     if L.Identity(row.origin)==L.Identity(Z.me.target)then return true end
     if scheduled then if Z.ScheduledGroups then Z.ScheduledGroups.Invalidate()end;if Z.MarkDirty then Z.MarkDirty("scheduled")end;return true end
     if optional then if Z.MarkDirty then Z.MarkDirty("questHelper")end;return true end
-    -- New contacts through the mesh are limited per period like those through a gateway (LocalNetwork.lua, GW.NEW_CONTACTS).
-    local key=L.ScopeKey(row.origin,Z.me.realm,Z.me.faction);local isNew=key and not Z.db.contacts[key]or false
-    local GW=isNew and Z.LocalNetwork and Z.LocalNetwork.GW or nil
-    if GW then
-        local clock=A.Clock()
-        if M.newContactsAt==nil or clock-M.newContactsAt>=GW.OTHER_WINDOW then M.newContacts,M.newContactsAt=0,clock end
-        if M.newContacts>=GW.NEW_CONTACTS then return false end
-    end
     local N=Z.Network3;N.meshContext={at=row.at,origin=row.origin,session=row.session,seq=row.seq}
     local ok,changed=N.ProcessComplete(row.origin,"PUBLIC",row.kind,row.wire)
     N.meshContext=nil
-    if GW and Z.db.contacts[key]then M.newContacts=M.newContacts+1 end
     if ok and changed~=false and Z.MarkDirty then Z.MarkDirty(row.kind)end
     return ok
 end
