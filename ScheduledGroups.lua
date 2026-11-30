@@ -454,6 +454,8 @@ local function receiveAction(key,f)
     -- 40 places for active applications; every entry, also a withdrawn or declined one, counts against a separate higher limit (the entries carry the protection against repeated requests).
     if not p and count(e.participants)>=S.MAX_ENTRIES or f[7]=='APPLY'and not(p and activeApp(p))and S.ActiveCount(e)>=S.MAX_PARTICIPANTS then sendStatus(e,key,f[9],'FULL');return true end
     if not p and f[7]=='WITHDRAW'then sendStatus(e,key,f[9],'STALE');return true end
+    -- A role without a place cannot be applied for (the applicant's own client checks this too).
+    if f[7]=='APPLY'and(e.roleSlots[f[8]]or 0)<1 then sendStatus(e,key,f[9],'FULL');return true end
     local ok=bump(e,false);if not ok then return false end
     p=p or{revision=0,ackEventRevision=0,ackAppRevision=0};e.participants[key]=p
     p.state=f[7]=='APPLY'and'REQUESTED'or'WITHDRAWN';p.role=f[8];p.seq=seq;p.revision=math.min(MAX,p.revision+1);p.lastNonce=f[9];p.lastAction=f[7];p.lastContentRevision=content;p.reason='OK';p.via=nil;p.relayedAt=nil
@@ -527,6 +529,8 @@ function S.Participation(owner,eventID)
     return S.StateLabel(r.state)..(current and''or' · '..Z.T('Saved state; verification pending'))
 end
 local function reminders()
+    -- Only the own events and the followed ones can remind; without either the full list is not built every second.
+    if not S.store or not next(S.store.owned)and not next(S.store.following)then return end
     local now=A.Now();local examined=0
     for _,e in ipairs(S.List(true))do
         local following=S.Follow(e.ownerKey,e.id);local eligible

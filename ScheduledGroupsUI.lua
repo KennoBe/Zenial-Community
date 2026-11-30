@@ -82,10 +82,17 @@ function U.LayoutScheduledDetails(infoHeight,peopleHeight,own)
     U.scheduledParticipants:SetHeight(math.max(1,people));U.scheduledParticipants.height=math.max(1,people)
     U.scheduledParticipants:ClearAllPoints();U.scheduledParticipants:SetPoint('TOPLEFT',284,-4-height-8)
 end
+-- An event only looked at leaves an entry in the following list (state NONE, nothing pending); it is no application.
+local function applied(e)
+    local follow=S.Follow(e.ownerKey,e.id);if not follow then return false end
+    if follow.pending then return true end
+    local state=follow.state;if Z.ScheduledRelay then state=Z.ScheduledRelay.Effective(follow)end
+    return state~='NONE'
+end
 function U.RefreshScheduledGroups()
     if not U.scheduledFrame then return end
     local source=S.List(U.scheduledArchive:GetChecked());local filter=U.scheduledFilter:GetText();local data={};local visibleSelection=false
-    for _,e in ipairs(source)do if e.status~='DRAFT'and(filter=='ALL_EVENTS'or filter=='MY_EVENTS'and e.ownerKey==Z.me.key or filter=='MY_APPLICATIONS'and S.Follow(e.ownerKey,e.id))then
+    for _,e in ipairs(source)do if e.status~='DRAFT'and(filter=='ALL_EVENTS'or filter=='MY_EVENTS'and e.ownerKey==Z.me.key or filter=='MY_APPLICATIONS'and applied(e))then
         data[#data+1]=e;if e.ownerKey==U.scheduledOwner and e.id==U.scheduledID then visibleSelection=true end
     end end
     local maxPage=math.max(1,math.ceil(#data/25));U.scheduledPage=math.min(U.scheduledPage or 1,maxPage)

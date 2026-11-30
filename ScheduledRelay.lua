@@ -585,19 +585,22 @@ function R.Tick(now, clock)
                 local memberTarget = targetOf(memberKey) or p.target
                 if memberTarget and STATES[p.state] and I.validRole(p.role) and p.revision > (p.ackAppRevision or 0) and not I.currentRoute(memberKey) then
                     for carrierKey, carrier in pairs(e.participants) do
-                        local mark = e.id .. ':' .. memberKey .. ':' .. carrierKey
-                        local tried = R.tried[mark]
-                        if not tried or tried.revision ~= p.revision then
-                            tried = { revision = p.revision, n = 0 }
-                            R.tried[mark] = tried
-                        end
-                        if carrierKey ~= memberKey and carrier.state == 'CONFIRMED' and (R.pushed[mark] or 0) < p.revision and tried.n < R.MAX_TRIES
-                            and clock >= (R.handAt[mark] or 0) and sent < R.MAX_HANDS then
-                            local d = { state = p.state, role = p.role, appRevision = p.revision, ackSeq = p.seq or 0, at = now }
-                            if send(carrierKey, decisionFields(Z.me.target, e.id, memberTarget, d), 85) then
-                                tried.n = tried.n + 1
-                                R.handAt[mark] = clock + 60
-                                sent = sent + 1
+                        -- Only a confirmed participant can carry the decision, so only these get a key and an entry.
+                        if carrierKey ~= memberKey and carrier.state == 'CONFIRMED' then
+                            local mark = e.id .. ':' .. memberKey .. ':' .. carrierKey
+                            local tried = R.tried[mark]
+                            if not tried or tried.revision ~= p.revision then
+                                tried = { revision = p.revision, n = 0 }
+                                R.tried[mark] = tried
+                            end
+                            if (R.pushed[mark] or 0) < p.revision and tried.n < R.MAX_TRIES
+                                and clock >= (R.handAt[mark] or 0) and sent < R.MAX_HANDS then
+                                local d = { state = p.state, role = p.role, appRevision = p.revision, ackSeq = p.seq or 0, at = now }
+                                if send(carrierKey, decisionFields(Z.me.target, e.id, memberTarget, d), 85) then
+                                    tried.n = tried.n + 1
+                                    R.handAt[mark] = clock + 60
+                                    sent = sent + 1
+                                end
                             end
                         end
                     end
