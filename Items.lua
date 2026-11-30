@@ -79,7 +79,13 @@ function I.Observe(id,fallbackName)
     local old=I.Get(id);local name=full and full.name or old and old.name or cleanName(fallbackName)
     if name then
         local row={id=id,name=name,icon=full and full.icon or fast and fast.icon or old and old.icon,classID=full and full.classID or fast and fast.classID or old and old.classID or 15,subclassID=full and full.subclassID or fast and fast.subclassID or old and old.subclassID or 0,at=A.Now()}
-        I.store.rows[tostring(id)]=row;if I.pending[id]then I.pendingCount=math.max(0,I.pendingCount-1);I.pending[id]=nil end;prune();return row
+        -- The row count is kept at runtime; a full count only happens when the table was replaced, a full prune only above the limit.
+        local rows=I.store.rows;local key=tostring(id)
+        if I.countedRows~=rows then I.countedRows=rows;I.rowCount=L.Count(rows)end
+        if rows[key]==nil then I.rowCount=I.rowCount+1 end
+        rows[key]=row;if I.pending[id]then I.pendingCount=math.max(0,I.pendingCount-1);I.pending[id]=nil end
+        if I.rowCount>I.MAX then prune();I.rowCount=L.Count(rows)end
+        return row
     end
     local request=C_Item and C_Item.RequestLoadItemDataByID
     I.Tick();if type(request)=="function"and not I.pending[id]and I.pendingCount<I.MAX then I.pending[id]={at=A.Clock()};I.pendingCount=I.pendingCount+1;pcall(request,id)end
