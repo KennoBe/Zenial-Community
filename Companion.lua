@@ -27,7 +27,7 @@ function C.Stop(reason)
     if C.QuestAreas then C.QuestAreas.Reset()end
     if Z.Events then Z.Events.Reset()end
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
-    C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
+    C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
     if C.SetActive then C.SetActive(C.debugPixel==true)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
@@ -233,7 +233,8 @@ local function inventoryJob()
     if cycle.index<#cycle.parts then cycle.index=cycle.index+1
     elseif cycle.pass==1 then cycle.pass=2;cycle.index=1
     else C.inventoryParts=nil end
-    return inventoryMessage(part,cycle.row,{fullAt=cycle.fullAt,snapshot=cycle.snapshot,partial=not last})
+    -- The age of the full inventory counts from the end of the cycle, so a slow cycle does not make it look old at once.
+    return inventoryMessage(part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last})
 end
 function C.Job(topic)
     if C.jobs[topic]then return C.jobs[topic]end
@@ -243,7 +244,8 @@ function C.Job(topic)
     local data=row.data
     if topic=='chat'and data.available~=false then
         local prior=C.finished.chat;local previous=prior and prior.data
-        local replay=prior and A.Clock()-(prior.fullAt or 0)>=15
+        -- The fifteen-second check starts a new replay only; a chain that still has entries waiting goes on where it stopped.
+        local replay=prior and not C.chatChain and A.Clock()-(prior.fullAt or 0)>=15
         local after=not replay and previous and previous.lastCounter or 0
         local entries=P.Array();local more=false;local last=after;local missed=previous and previous.missed or 0
         for _,entry in ipairs(data.entries or{})do if entry.counter>after then
@@ -253,6 +255,7 @@ function C.Job(topic)
             else more=true end
         end end
         if more then C.latest.chat={data=row.data,signature=row.signature,observedAt=row.observedAt}end
+        C.chatChain=more
         data={replace=previous==nil or replay==true,entries=entries,lastCounter=last,missed=missed,dropped=row.data.dropped,guild=row.data.guild,scope='incoming-selected-chat-events',historyBeforeEnable=false}
         row.fullAt=data.replace and A.Clock()or prior.fullAt
         -- Envelope time certifies this export, not the age of its oldest chat
@@ -311,7 +314,8 @@ function C.Tick()
     -- Defer for combat/open game panels; never mutate those panels for the export.
     if C.settings.categories.quests and clock>=(C.questScanDue or 0)then
         C.questScanDue=clock+30
-        if Z.QuestHelper.CanScan()then Z.QuestHelper.OnEvent()end
+        -- Named like the game's own event, so the quest-count check applies and an unchanged log is not opened and closed again.
+        if Z.QuestHelper.CanScan()then Z.QuestHelper.OnEvent('QUEST_LOG_UPDATE')end
     end
     C.state='unverified';C.reason='Pixel transport requires verification in the companion.'
     -- Big topics are stretched while fighting, so they do not add to the combat frame time.
@@ -353,7 +357,11 @@ function C.Tick()
         end
     end
     C.Pixel.Commit()
-    C.pendingCount=L.Count(C.jobs)+L.Count(C.latest);changed()
+    C.pendingCount=L.Count(C.jobs)+L.Count(C.latest)
+    -- The settings text and the checkbox only follow state and reason; the counters matter to the open Companion window.
+    local shown=C.ui and C.ui:IsShown()or C.eventUI and C.eventUI:IsShown()
+    local signature=tostring(C.state)..'|'..tostring(C.reason)
+    if shown or signature~=C.uiSignature then C.uiSignature=signature;changed()end
 end
 local function debugSnapshot()
     local me=Z.me or{};local directory=Z.CommunityDirectory or{};local status=C.Status()
@@ -413,6 +421,12 @@ function C.SetDebugPixel(enabled)
     end
     C.debugPixel=false;C.debugLines=nil;C.Pixel.Stop();if C.Vitals then C.Vitals.due=0 end;C.SetActive(C.running);return true
 end
+-- An event brings a topic forward by a quarter second at most. A burst of events therefore collects the topic once,
+-- and a topic that is due earlier keeps its time.
+local function pullDue(topic)
+    local at=A.Clock()+.25;local due=C.due[topic]
+    if due and due>at then C.due[topic]=at end
+end
 function C.OnEvent(event,...)
     if C.debugPixel then
         if event=='ADDON_ACTION_BLOCKED'or event=='ADDON_ACTION_FORBIDDEN'then
@@ -422,12 +436,12 @@ function C.OnEvent(event,...)
     end
     if incomingSet[event]then C.CaptureChat(event,...)end
     if event=='ADDON_ACTION_BLOCKED'or event=='ADDON_ACTION_FORBIDDEN'then C.OnBlocked(event,...)
-    elseif event=='BAG_UPDATE_DELAYED'then C.due.inventory=0;C.due.materials=0
+    elseif event=='BAG_UPDATE_DELAYED'then pullDue('inventory');pullDue('materials')
     elseif event=='PLAYER_EQUIPMENT_CHANGED'then C.due.character=0
-    elseif event=='UNIT_STATS'then local unit=...;if not A.Safe(unit)or unit=='player'then C.due.character=0 end
+    elseif event=='UNIT_STATS'then local unit=...;if not A.Safe(unit)or unit=='player'then pullDue('character')end
     elseif event=='GET_ITEM_INFO_RECEIVED'then
         -- Only descriptions that were still incomplete are read again; finished ones keep their schedule.
-        C.due.inventory=0;C.due.character=0;C.due.itemdetails=0
+        pullDue('inventory');pullDue('character');pullDue('itemdetails')
         for key,sent in pairs(C.itemDetailSent or{})do if not sent.complete then C.itemDetailSent[key]=nil end end
     elseif event:match('^QUEST_')then
         -- A burst of quest events must not keep pushing the topic back: an earlier due time stays.
@@ -494,7 +508,7 @@ function C.CaptureChat(event,message,sender,language,...)
     local guild,guildName;if channel=='GUILD'or channel=='OFFICER'then guild,guildName=C.Guild()end
     C.chatRows[#C.chatRows+1]={id=C.session..':'..C.chatCounter,counter=C.chatCounter,at=A.Now(),channel=channel,direction=outgoing and'outgoing'or'incoming',recipient=recipient,sender=from,guild=guild,guildName=guildName,text=text,truncated=clipped,links=links}
     while#C.chatRows>30 do table.remove(C.chatRows,1);C.chatDropped=(C.chatDropped or 0)+1 end
-    C.due.chat=0
+    pullDue('chat')
 end
 local frame=CreateFrame('Frame');C.frame=frame
 function C.ConfigureChat()
