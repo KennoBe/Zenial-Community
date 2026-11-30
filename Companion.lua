@@ -27,7 +27,7 @@ function C.Stop(reason)
     if C.QuestAreas then C.QuestAreas.Reset()end
     if Z.Events then Z.Events.Reset()end
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
-    C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
+    C.inventoryDirty=true;C.inventoryCollectedAt=nil;C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
     if C.SetActive then C.SetActive(C.debugPixel==true)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
@@ -67,6 +67,7 @@ function C.BeginSession()
     if not C.settings or not Z.identityReady or A.Now()<1 then return false end
     C.settings.sessionSequence=(tonumber(C.settings.sessionSequence)or 0)%1000000000+1
     C.session=string.format('%.0f.%d.%.0f',A.Now(),C.settings.sessionSequence,math.floor(A.Clock()*1000))
+    C.inventoryDirty=true;C.inventoryCollectedAt=nil
     C.sequence=0;C.jobs={};C.latest={};C.inventoryParts=nil;C.finished={};C.signatures={};C.due={};C.stats={sent=0,automatic=0}
     C.itemDetailSent={}
     if Z.Events then Z.Events.Reset()end
@@ -105,7 +106,7 @@ function C.SetCategory(topic,enabled)
     if topic=='questareas'then C.settings.questAreasEnabled=enabled==true;if C.QuestAreas then C.QuestAreas.Reset()end end
     if topic=='events'then C.settings.eventsEnabled=enabled==true;if Z.Events then Z.Events.Clear()end end
     C.settings.categories[topic]=enabled==true;C.jobs[topic]=nil;C.latest[topic]=nil;C.signatures[topic]=nil;C.due[topic]=0;C.due.policy=0
-    if topic=='inventory'then C.inventoryParts=nil;C.finished.inventory=nil end
+    if topic=='inventory'then C.inventoryParts=nil;C.finished.inventory=nil;C.inventoryDirty=true end
     if topic=='position'then
         for _,related in ipairs({'map','mapcatalog'})do C.settings.categories[related]=enabled==true;C.jobs[related]=nil;C.latest[related]=nil;C.signatures[related]=nil;C.due[related]=0 end
         C.mapCatalogIDs=nil
@@ -167,18 +168,25 @@ function C.Queue(topic,data,force)
         if topic=='inventory'then data.items=P.Array();data.replace=true end
         signature=P.Json(data);C.reason='Export unavailable: '..topic;changed()
     end
-    if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now()};C.signatures[topic]=signature end
+    -- `exact`: the signature is the encoding of exactly this data (not for inventory, policy and chat, whose data is changed or shared), so the envelope can reuse it.
+    if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now(),exact=not pixelInventory and topic~='policy'and topic~='chat'or nil};C.signatures[topic]=signature end
     return true
 end
 -- Pixel inventory: the stream is one-way and one lost line voids a whole message, so a full
 -- inventory travels as small parts the receiver can collect across passes. The snapshot name is
 -- derived from the content: a receiver that already holds it only has to confirm it.
 local INVENTORY_PART_BYTES=1500
+-- Inventory rows never change after the read, so a row is encoded once for sizes and comparisons.
+local rowJsonCache=setmetatable({},{__mode='k'})
+local function rowJson(row)
+    local json=rowJsonCache[row];if not json then json=P.Json(row);rowJsonCache[row]=json end
+    return json
+end
 local function inventoryParts(data,snapshot)
     local parts={};local current,size
     local function open()current={items=P.Array(),slots=P.Array()};parts[#parts+1]=current;size=0 end
     local function add(list,row)
-        local bytes=#P.Json(row);if size>0 and size+bytes>INVENTORY_PART_BYTES then open()end
+        local bytes=#rowJson(row);if size>0 and size+bytes>INVENTORY_PART_BYTES then open()end
         current[list][#current[list]+1]=row;size=size+bytes
     end
     open()
@@ -196,8 +204,8 @@ local function inventoryChanges(data,prior,snapshot)
         items=P.Array(),removed=P.Array(),slots=P.Array(),slotsRemoved=P.Array()}
     local function compare(rows,oldRows,key,changed,removed)
         local old,seen={},{}
-        for _,row in ipairs(oldRows or{})do old[key(row)]=P.Json(row)end
-        for _,row in ipairs(rows or{})do local id=key(row);seen[id]=true;if old[id]~=P.Json(row)then changed[#changed+1]=row end end
+        for _,row in ipairs(oldRows or{})do old[key(row)]=rowJson(row)end
+        for _,row in ipairs(rows or{})do local id=key(row);seen[id]=true;if old[id]~=rowJson(row)then changed[#changed+1]=row end end
         for id in pairs(old)do if not seen[id]then removed[#removed+1]=id end end
     end
     compare(data.items,prior.data.items,function(row)return row.itemID end,out.items,out.removed)
@@ -236,6 +244,19 @@ local function inventoryJob()
     -- The age of the full inventory counts from the end of the cycle, so a slow cycle does not make it look old at once.
     return inventoryMessage(part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last})
 end
+-- The envelope of an ordinary topic is the signature (the encoding of its data) between fixed keys, which the
+-- encoder writes in sorted order: data, origin, uptime. The shortcut gives the same text without encoding the data twice.
+local function timerBody(row,data)
+    local uptime=A.Clock();local signature=row.exact and row.signature
+    if signature then
+        local ok,time=pcall(P.Json,uptime)
+        if ok then
+            local body='{"data":'..signature..',"origin":"timer","uptime":'..time..'}'
+            if#body<=P.MAX_BODY then return true,body end
+        end
+    end
+    return pcall(P.Json,{origin='timer',uptime=uptime,data=data})
+end
 function C.Job(topic)
     if C.jobs[topic]then return C.jobs[topic]end
     if topic=='inventory'then return inventoryJob()end
@@ -264,7 +285,7 @@ function C.Job(topic)
         row.data=data
     end
     -- A message that cannot be encoded or is too large drops this topic only; the export goes on.
-    local ok,body=pcall(P.Json,{origin='timer',uptime=A.Clock(),data=data})
+    local ok,body=timerBody(row,data)
     if not ok then C.sequence=C.sequence-1;C.reason='Payload could not be encoded: '..topic;return nil end
     local lines,reason=P.Frames(C.source,C.session,C.sequence,topic,row.observedAt,body)
     if not lines then C.sequence=C.sequence-1;C.reason='Payload dropped: '..topic..' ('..tostring(reason)..')';return nil end
@@ -328,7 +349,18 @@ function C.Tick()
             if topic=='policy'then C.Queue(topic,{categories=C.settings.categories},true)
             elseif topic=='heartbeat'then C.Queue(topic,{transport='pixel',automatic=C.stats.automatic,probeStartedAt=C.startedAt},true)
             elseif T[topic]then
-                local ok,data=pcall(T[topic]);if ok and type(data)=='table'then
+                -- The bags are read again when an event reported a change, after a minute, and when the full inventory is due.
+                local skip=false
+                if topic=='inventory'then
+                    local finished=C.finished.inventory
+                    local repair=not C.inventoryParts and finished and clock-finished.fullAt>=inventoryFullAfter()
+                    skip=not(C.inventoryDirty or repair or clock-(C.inventoryCollectedAt or-math.huge)>=60)
+                end
+                local ok,data
+                if not skip then ok,data=pcall(T[topic])end
+                if topic=='inventory'and not skip then C.inventoryCollectedAt=clock;C.inventoryDirty=not ok or type(data)~='table'or data.available~=true end
+                if skip then
+                elseif ok and type(data)=='table'then
                     local renew=topic=='position'and clock>=(C.positionRenewAt or 0)
                     local prior=C.finished[topic]
                     local replay=topic~='inventory'and prior and clock-(prior.sentAt or 0)>=20
@@ -436,12 +468,13 @@ function C.OnEvent(event,...)
     end
     if incomingSet[event]then C.CaptureChat(event,...)end
     if event=='ADDON_ACTION_BLOCKED'or event=='ADDON_ACTION_FORBIDDEN'then C.OnBlocked(event,...)
-    elseif event=='BAG_UPDATE_DELAYED'then pullDue('inventory');pullDue('materials')
+    elseif event=='BAG_UPDATE_DELAYED'then C.inventoryDirty=true;pullDue('inventory');pullDue('materials')
+    elseif event=='ITEM_LOCK_CHANGED'then C.inventoryDirty=true
     elseif event=='PLAYER_EQUIPMENT_CHANGED'then C.due.character=0
     elseif event=='UNIT_STATS'then local unit=...;if not A.Safe(unit)or unit=='player'then pullDue('character')end
     elseif event=='GET_ITEM_INFO_RECEIVED'then
         -- Only descriptions that were still incomplete are read again; finished ones keep their schedule.
-        pullDue('inventory');pullDue('character');pullDue('itemdetails')
+        C.inventoryDirty=true;pullDue('inventory');pullDue('character');pullDue('itemdetails')
         for key,sent in pairs(C.itemDetailSent or{})do if not sent.complete then C.itemDetailSent[key]=nil end end
     elseif event:match('^QUEST_')then
         -- A burst of quest events must not keep pushing the topic back: an earlier due time stays.
@@ -526,7 +559,7 @@ function C.SetActive(active)
         local elapsed=0;frame:SetScript('OnUpdate',function(_,dt)elapsed=elapsed+dt;if elapsed>=.05 then elapsed=0;C.DebugTick()end end)
         return
     end
-    for _,event in ipairs({'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN','BAG_UPDATE_DELAYED','PLAYER_EQUIPMENT_CHANGED','GET_ITEM_INFO_RECEIVED','QUEST_LOG_UPDATE','QUEST_ACCEPTED','QUEST_REMOVED','QUEST_TURNED_IN'})do pcall(frame.RegisterEvent,frame,event)end
+    for _,event in ipairs({'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN','BAG_UPDATE_DELAYED','PLAYER_EQUIPMENT_CHANGED','GET_ITEM_INFO_RECEIVED','ITEM_LOCK_CHANGED','QUEST_LOG_UPDATE','QUEST_ACCEPTED','QUEST_REMOVED','QUEST_TURNED_IN'})do pcall(frame.RegisterEvent,frame,event)end
     -- Only the player's stats feed the character view. Prefer a player-only
     -- registration; OnEvent still filters the unit if only RegisterEvent works.
     local unitOK,unitResult=false,nil;if type(frame.RegisterUnitEvent)=='function'then unitOK,unitResult=pcall(frame.RegisterUnitEvent,frame,'UNIT_STATS','player')end

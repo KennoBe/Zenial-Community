@@ -44,15 +44,20 @@ local function slotChanged(ref)
     local id=A.Call(C_Container.GetContainerItemID,ref.bag,ref.slot)
     return A.Safe(id)and id~=ref.itemID
 end
-function T.itemdetails()
-    local C=Z.Companion
-    if C.jobs.itemdetails or C.latest.itemdetails then return nil end
+-- The list of descriptions to read follows the last finished character and inventory messages. Each finished
+-- message is a new table, and so are the finished tables after a restart or a revoked category, so their identity
+-- and the two category switches tell when the list has to be built again.
+local function references(C)
+    local character,inventory=C.finished.character,C.finished.inventory
+    local useCharacter,useInventory=C.settings.categories.character,C.settings.categories.inventory
+    local cache=C.itemDetailRefs
+    if cache and cache.character==character and cache.inventory==inventory and cache.useCharacter==useCharacter and cache.useInventory==useInventory then return cache end
     local refs={}
-    if C.settings.categories.character then for _,row in ipairs(C.finished.character and C.finished.character.data.equipment or{})do
+    if useCharacter then for _,row in ipairs(character and character.data.equipment or{})do
         if row.itemID and row.slot then refs[#refs+1]={key='gear:'..row.slot,slot=row.slot,itemID=row.itemID,link=row.link,context='equipment'}end
     end end
-    if C.settings.categories.inventory then
-        local data=C.finished.inventory and C.finished.inventory.data or{}
+    if useInventory then
+        local data=inventory and inventory.data or{}
         for _,row in ipairs(data.slots or{})do
             if row.itemID and#refs<256 then refs[#refs+1]={key='bag:'..row.bag..':'..row.slot,itemID=row.itemID,bag=row.bag,slot=row.slot,instance=row.instance,context='bags'}end
         end
@@ -60,15 +65,25 @@ function T.itemdetails()
             if row.itemID and#refs<256 then refs[#refs+1]={key='bag:'..row.itemID,itemID=row.itemID,context='bags'}end
         end end
     end
+    local active={}
+    for _,ref in ipairs(refs)do active[ref.key]=true;ref.signature=tostring(ref.itemID)..':'..(ref.link or ref.instance or'')end
+    cache={character=character,inventory=inventory,useCharacter=useCharacter,useInventory=useInventory,refs=refs,active=active}
+    C.itemDetailRefs=cache
+    -- Entries of descriptions that are no longer listed are forgotten once, when the list changes.
+    if#refs>0 then C.itemDetailSent=C.itemDetailSent or{};for key in pairs(C.itemDetailSent)do if not active[key]then C.itemDetailSent[key]=nil end end end
+    return cache
+end
+function T.itemdetails()
+    local C=Z.Companion
+    if C.jobs.itemdetails or C.latest.itemdetails then return nil end
+    local refs=references(C).refs
     if#refs==0 then return{entries=P.Array()}end
     C.itemDetailSent=C.itemDetailSent or{};local now=A.Clock()
-    local active={};for _,ref in ipairs(refs)do active[ref.key]=true end
-    for key in pairs(C.itemDetailSent)do if not active[key]then C.itemDetailSent[key]=nil end end
     local cursor=C.itemDetailCursor or 1
     for i=0,#refs-1 do
         local index=(cursor+i-1)%#refs+1;local ref=refs[index]
         local previous=C.itemDetailSent[ref.key]
-        local signature=tostring(ref.itemID)..':'..(ref.link or ref.instance or'')
+        local signature=ref.signature
         if(not previous or previous.signature~=signature or now>=previous.due)and not slotChanged(ref)then
             C.itemDetailCursor=index%#refs+1
             local row=collect(ref);C.itemDetailSent[ref.key]={signature=signature,due=now+(row.complete and 60 or 8),complete=row.complete==true}

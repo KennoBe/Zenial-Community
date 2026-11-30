@@ -139,11 +139,12 @@ function T.community()
             local profile=peer and peer.data;local professions=P.Array()
             for _,p in ipairs(profile and profile.professions or{})do if#professions<6 then professions[#professions+1]={id=number(p.id),name=text(p.name,64),rank=number(p.rank),max=number(p.max)}end end
             local record=Z.QuestHelper.Record(key);local quests=P.Array();if record then for id in pairs(record.ids)do quests[#quests+1]=id end;table.sort(quests)end
-            local position;if pos and peer and presence and pos.session==peer.session and pos.hasPos~=false and pos.mapID>0 and now-pos.at<300 and pos.at<=now+120 and Z.IsOnline(key)then
+            local online=Z.IsOnline(key)==true
+            local position;if pos and peer and presence and pos.session==peer.session and pos.hasPos~=false and pos.mapID>0 and now-pos.at<300 and pos.at<=now+120 and online then
                 position={mapID=pos.mapID,x=pos.x/10000,y=pos.y/10000,at=pos.at}
             end
             local row={key=key,target=c.target,classFile=presence and presence.classFile or c.classFile or profile and text(profile.classFile,16),level=presence and presence.level or c.level or profile and number(profile.level),
-                online=Z.IsOnline(key)==true,lastSeen=peer and peer.lastContact or c.lastSeen,availability=presence and presence.availability,position=position,questIDs=quests,questObservedAt=record and record.at,
+                online=online,lastSeen=peer and peer.lastContact or c.lastSeen,availability=presence and presence.availability,position=position,questIDs=quests,questObservedAt=record and record.at,
                 guild=profile and text(profile.guild,64),sameGuild=Z.Social.IsGuildMember(key)or nil,roles=profile and text(profile.roles,64),publicNote=profile and text(profile.note,192),professions=professions,profileObservedAt=peer and peer.lastContact}
             row.main=type(Z.ConfirmedMain)=='function'and text(Z.ConfirmedMain(key),128)or nil
             row.displayName=profile and text(profile.community,128)

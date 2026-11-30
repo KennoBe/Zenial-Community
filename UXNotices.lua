@@ -49,7 +49,28 @@ local function badge(control, count, minimap)
         end
     end
     local f = control.noticeIcon
+    control.unreadCount = count
+    -- Restyle only when something the layout depends on has changed: the count, the control's size, variant,
+    -- caption insets, font state and the placement of the caption (which a skin pass may have reset).
+    local sidebar = control:GetParent() == U.sidebar
+    local font = control.GetFontString and control:GetFontString()
     local width = count > 99 and 28 or 20
+    local state = control.zenialBadgeState
+    if not state then
+        state = {}
+        control.zenialBadgeState = state
+    end
+    local controlWidth = control.GetWidth and control:GetWidth()
+    local captionRight = count > 0 and -width - 14 or -(control.zenialTextRight or 8)
+    local placed = not sidebar or not font or (font.GetPoint and font.GetNumPoints and font:GetNumPoints() == 2 and select(4, font:GetPoint(2)) == captionRight)
+    if placed and state.count == count and state.minimap == minimap and state.sidebar == sidebar and state.width == controlWidth
+        and state.variant == control.zenialVariant and state.inset == control.zenialTextInset and state.right == control.zenialTextRight
+        and state.fontSize == control.zenialFontSize and state.fontSignature == control.zenialFontSignature and state.font == font then
+        return
+    end
+    state.count, state.minimap, state.sidebar, state.width = count, minimap, sidebar, controlWidth
+    state.variant, state.inset, state.right = control.zenialVariant, control.zenialTextInset, control.zenialTextRight
+    state.fontSize, state.font = control.zenialFontSize, font
     f:SetSize(width, 18)
     f.text:SetSize(width - 4, 14)
     f.text:SetText(count > 0 and (count > 99 and '99+' or tostring(count)) or '')
@@ -59,10 +80,8 @@ local function badge(control, count, minimap)
     local corner = minimap or control.zenialVariant == 'tab'
     f:SetPoint(corner and 'TOPRIGHT' or 'RIGHT', control, corner and 'TOPRIGHT' or 'RIGHT', corner and 4 or -8, corner and 4 or 0)
     f:SetShown(count > 0)
-    control.unreadCount = count
     -- Keep the main-navigation caption beside its icon and inside the badge.
-    local font = control.GetFontString and control:GetFontString()
-    if font and control:GetParent() == U.sidebar then
+    if font and sidebar then
         font:ClearAllPoints()
         font:SetPoint('LEFT', control, 'LEFT', control.zenialTextInset or 34, 0)
         font:SetPoint('RIGHT', control, 'RIGHT', count > 0 and -width - 14 or -(control.zenialTextRight or 8), 0)
@@ -78,6 +97,7 @@ local function badge(control, count, minimap)
             end
         end
     end
+    state.fontSize, state.fontSignature = control.zenialFontSize, control.zenialFontSignature
 end
 function U.UpdateBadges()
     local N = Z.Notifications
@@ -104,7 +124,9 @@ function U.UpdateBadges()
     U.unreadTotal = totals[2] + totals[3] + totals[4] + totals[5]
     for i, tab in ipairs(U.tabs or {}) do
         local n = totals[i] or 0
-        tab:SetText(MAIN_TAB_NAMES[i])
+        if not tab.GetText or tab:GetText() ~= MAIN_TAB_NAMES[i] then
+            tab:SetText(MAIN_TAB_NAMES[i])
+        end
         badge(tab, n)
     end
     badge(U.craftOrdersTab, updates('craft'))
@@ -121,7 +143,10 @@ function U.UpdateBadges()
     badge(U.questOutgoingTab, updates('quests', 'outgoing'))
     local pvp = pu + updates('groups', 'pvp')
     if U.pvpTab then
-        U.pvpTab:SetText(tr('PvP Help') .. (pvp > 0 and (' (' .. pvp .. ')') or ''))
+        local pvpText = tr('PvP Help') .. (pvp > 0 and (' (' .. pvp .. ')') or '')
+        if not U.pvpTab.GetText or U.pvpTab:GetText() ~= pvpText then
+            U.pvpTab:SetText(pvpText)
+        end
         badge(U.pvpTab, pvp)
     end
     badge(U.pvpHeaderButton, pu) -- unread active help calls, independent of the receive setting

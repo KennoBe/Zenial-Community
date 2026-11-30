@@ -153,8 +153,9 @@ function Q.Record(key)
     local contact=Z.db.contacts[key];local peer=Z.db.peers[key]
     if not contact or key==Z.me.key or Z.db.blocked[key]or not peer or not peer.presence or peer.presence.classFile==""or not Z.IsOnline(key)then return nil end
     if A.Now()-(peer.presence.sourceAt or peer.presence.at or 0)>=300 then return nil end
-    for _,character in pairs(Z.account and Z.account.characters or{})do if L.Identity(character.target)==L.Identity(contact.target)then return nil end end
-    local mesh=Z.QuestMesh;local row=mesh and mesh.records[L.Identity(contact.target).."/QH/"]
+    local identity=L.Identity(contact.target)
+    for _,character in pairs(Z.account and Z.account.characters or{})do if L.Identity(character.target)==identity then return nil end end
+    local mesh=Z.QuestMesh;local row=mesh and mesh.records[identity.."/QH/"]
     if not row or row.session~=peer.session or A.Now()-row.at>Q.TTL then return nil end
     local record=row.questRecord or Q.DecodeRecord(row.wire);if not record or not record.shared then return nil end
     row.questRecord=record -- Immutable record; replacement/session expiry drops this cache.
