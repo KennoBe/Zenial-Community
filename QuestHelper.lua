@@ -208,9 +208,19 @@ end
 function Q.Tick()
     if not Q.quests then return end
     local clock=A.Clock()
-    local members=A.GroupMembers()
-    for key,untilClock in pairs(Q.invites)do if clock>=untilClock or members[key]then Q.invites[key]=nil;dirty()end end
-    if Q.scanDue and clock>=Q.scanDue then if Q.Scan()then Q.scanDue=nil else Q.scanDue=clock+2 end end
+    -- The group is only read to clear open invitations; without one nothing needs it.
+    if next(Q.invites)then
+        local members=A.GroupMembers()
+        for key,untilClock in pairs(Q.invites)do if clock>=untilClock or members[key]then Q.invites[key]=nil;dirty()end end
+    end
+    if Q.scanDue and clock>=Q.scanDue then
+        if Q.Scan()then Q.scanDue=nil;Q.retryGap=nil
+        else
+            -- A failed read waits longer each time (2 s up to 30 s); a deferral for combat or an open panel stays at 2 s.
+            Q.retryGap=Q.scanState=="error"and math.min(30,(Q.retryGap or 1)*2)or nil
+            Q.scanDue=clock+(Q.retryGap or 2)
+        end
+    end
     if clock-Q.lastPublish<10 then return end
     if not Q.Sharing()then
         if Q.publishedSignature~="withdrawn"and Z.db.consent and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly then
