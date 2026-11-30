@@ -251,7 +251,7 @@ function D.WorldProbe()
     add("advertised world",Z.CommunityDirectory and Z.me and Z.CommunityDirectory.WorldToken(),Z.CommunityDirectory and Z.me and Z.CommunityDirectory.OwnWorld())
     local text=table.concat(out,"\n")
     -- Kept in the saved variables as well, so the report can be read from the WTF folder after a /reload.
-    if type(ZenialCommunityDB)=="table"then ZenialCommunityDB.worldProbe=text end
+    if type(ZenialCommunityDB)=="table"then ZenialCommunityDB.worldProbe=text;ZenialCommunityDB.worldProbeAt=A.Now()end
     return text
 end
 function D.Export()
@@ -259,7 +259,8 @@ function D.Export()
         "Session counters and recent local trace reset on /reload. API success does not confirm peer delivery.",
         "The old community chat channel is disabled. Only a reciprocal handshake confirms direct reachability.",
         "Peer realm metadata is ignored for member discovery. Local world scope separates saved main/alt profiles.",table.concat(D.Lines(),"\n"),"\n[Network]",table.concat(A.NetworkStatus(),"\n")}
-    summary(out,"Identity",{target=Z.me and Z.me.target,realm=Z.me and Z.me.realm,faction=Z.me and Z.me.faction,identityReady=Z.identityReady,session=Z.session,offlineOnly=Z.offlineOnly})
+    summary(out,"Identity",{target=Z.me and Z.me.target,realm=Z.me and Z.me.realm,faction=Z.me and Z.me.faction,identityReady=Z.identityReady,session=Z.session,offlineOnly=Z.offlineOnly,
+        worldMode=Z.WorldMerge and Z.WorldMerge.Mode(),worldRealm=Z.WorldMerge and Z.WorldMerge.CurrentRealm(),worldConflicts=Z.WorldMerge and table.concat(Z.WorldMerge.Conflicts(),",")})
     local unitName,unitSecond,unitThird=A.Call(UnitFullName,"player")
     summary(out,"Identity API",{unitFullName=unitName,unitFullNameSecond=unitSecond,unitFullNameThird=unitThird,getRealmName=A.Call(GetRealmName),getUnitName=A.Call(GetUnitName,"player",true),correctedSurnameRealm=Z.me and Z.me.surnameRealm})
     local backups={};for _,row in ipairs(D.Backups())do backups[row.name]=D.SizeText(row)end;summary(out,"Backups (SavedVariables)",backups)

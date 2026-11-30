@@ -122,7 +122,8 @@ function A.UnitIdentity(unit)
     -- provides a world scope; only the dedicated API scopes local saved data.
     local realm=L.Text(localRealm,64)and localRealm
     if not realm then
-        if unit=="player"then A.fallbackRealm=savedRealm(target)or""end
+        -- Without a stored realm the one realm learned for the game mode (world) stands; none learned: empty.
+        if unit=="player"then A.fallbackRealm=savedRealm(target)or(Z.WorldMerge and Z.WorldMerge.CurrentRealm())or""end
         realm=A.fallbackRealm or""
     end
     local surnameReturn=L.Text(surname,24)and string.lower(surname)==string.lower(family)

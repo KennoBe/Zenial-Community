@@ -31,6 +31,10 @@ function S.Initialize()
         local profile=name~=character and ZenialCommunityDB.characters and ZenialCommunityDB.characters[name]
         if type(profile)=="table"and type(entry)=="table"then profile.favorites,profile.privateNotes=nil,nil end
     end
+    -- The category copy is only an alias of the shared store and is never read back: no profile keeps it.
+    for name,profile in pairs(ZenialCommunityDB.characters or{})do
+        if name~=character and type(profile)=="table"then profile.privateCategories=nil end
+    end
     if not existing then
         store={favorites={},notes={}};ZenialCommunityDB.social[key]=store
         if not migrated then store.favorites=snapshot(Z.db.favorites);store.notes=snapshot(Z.db.privateNotes)end

@@ -137,6 +137,8 @@ NetworkSetup.lua
 CompanionUI.lua
 DeckUI.lua
 RealmMigration.lua
+WorldMerge.lua
+StorageTrim.lua
 AccountPreferences.lua
 ForeverLiveMigration.lua
 Main.lua

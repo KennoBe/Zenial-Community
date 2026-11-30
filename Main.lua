@@ -59,7 +59,9 @@ local function normalizeAccount(a,me,legacyKey)
     end
     if previous and previous.realm and previous.faction then a.mains[scope(previous)]=a.mainKey end
     local ownKey=accountCharacterKey(me)
-    a.characters[ownKey]={target=me.target,realm=me.realm,faction=me.faction,class=me.class,level=me.level,lastLogin=A.Now(),shareLink=true}
+    local prior=a.characters[ownKey]
+    a.characters[ownKey]={target=me.target,realm=me.realm,faction=me.faction,class=me.class,level=me.level,lastLogin=A.Now(),shareLink=true,
+        mode=Z.WorldMerge and Z.WorldMerge.Mode()or type(prior)=="table"and prior.mode or nil}
     for _,c in pairs(a.characters)do c.shareLink=true end
     local selected=a.mains[scope(me)];selected=redirect[selected]or selected
     local function sameScope(c)return c and c.realm==me.realm and c.faction==me.faction end
@@ -273,7 +275,14 @@ end
 function Z.RefreshIdentity()
     if not Z.db then Z.Initialize();return Z.identityReady==true end
     if Z.offlineOnly and A.Identity()then Z.db=nil;Z.offlineOnly=false;Z.Initialize();return Z.identityReady==true end
-    local me=A.Identity(); if not me or me.key~=Z.me.key then
+    local me=A.Identity()
+    -- A realm that only turns up during the session (it was empty at login) is no new identity: the session keeps its
+    -- key and the network keeps running; the saved data follows at the next login (WorldMerge.Run).
+    if me and me.key~=Z.me.key and Z.me.realm==""and me.realm~=""and me.target==Z.me.target and me.faction==Z.me.faction and me.guid==Z.me.guid then
+        if Z.WorldMerge then local mode=Z.WorldMerge.Mode();if mode then Z.WorldMerge.Learn(mode,me.realm)end end
+        me.key,me.realm,me.surnameRealm=Z.me.key,Z.me.realm,Z.me.surnameRealm
+    end
+    if not me or me.key~=Z.me.key then
         if Z.identityReady then
             Z.identityReady=false;Z.BattleNetTransport.Reset("identity changed");Z.engine:Stop("")
             if Z.Network3 then Z.Network3.jobs={};Z.Network3.jobBytes=0 end
@@ -483,9 +492,12 @@ local function prepareAccount(me)
     if type(ZenialCommunityDB.characters)~="table" then ZenialCommunityDB.characters={} end
     Z.account=account()
     Z.MigrateSurnameRealms(ZenialCommunityDB,Z.me,Z.account)
+    -- Data that only the empty realm kept apart moves to the realm of its world (WorldMerge.lua).
+    if Z.WorldMerge and not Z.offlineOnly then Z.WorldMerge.Run(ZenialCommunityDB,Z.account,Z.me)end
     local legacyKey=migrateLegacyCharacter(ZenialCommunityDB,Z.me,Z.account)
     Z.accountCharacterKey=accountCharacterKey(Z.me)
     normalizeAccount(Z.account,Z.me,legacyKey)
+    if Z.StorageTrim then Z.StorageTrim.Expire(ZenialCommunityDB)end
     if Z.Items then Z.Items.Initialize(ZenialCommunityDB)end
 end
 
@@ -538,6 +550,7 @@ local function initializeGameplayModules(d)
     if Z.Social then Z.Social.Initialize()end
     if Z.SocialCategories then Z.SocialCategories.Initialize()end
     if Z.SocialDiary then Z.SocialDiary.Initialize()end
+    if Z.StorageTrim then Z.StorageTrim.ExpireContacts()end
     if Z.AccountOverview then Z.AccountOverview.Initialize()end
     if Z.CraftOrders then Z.CraftOrders.Initialize()end
     if Z.ProfessionScan then Z.ProfessionScan.Initialize();Z.ProfessionScan.NormalizeStored()end
@@ -602,6 +615,7 @@ function Z.Initialize()
     Z.startStage="gameplay";initializeNetworkModules()
     Z.startStage="network";initializeCompanionAndViews()
     Z.startStage="done"
+    if Z.StorageTrim and not Z.offlineOnly then Z.StorageTrim.Arm()end
     if Z.offlineOnly then Z.transientRoot=ZenialCommunityDB;ZenialCommunityDB=Z.offlineRoot or{} end
 end
 SLASH_ZENIALCOMMUNITY1="/zenial"
