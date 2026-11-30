@@ -120,7 +120,8 @@ function P.Tick()
         local connected=route(r.key);local e=current(r.kind,Z.me.key,r.id)
         if now-r.at>120 or not connected or connected.session~=r.session or not e then P.receivers[tok]=nil
         else local info=P.Native({kind=r.kind,data=e});local u=info.used or{}
-            local hash=table.concat({e.revision or Z.db.rev,info.total,u.TANK or 0,u.HEALER or 0,u.DAMAGER or 0},':')
+            -- Only the values that go out decide; the revision of the whole database changes with every contact and would resend all the time.
+            local hash=table.concat({e.revision or 0,info.total,u.TANK or 0,u.HEALER or 0,u.DAMAGER or 0},':')
             if hash~=r.hash then r.hash=hash;send(r.key,r.kind,r.id)end
         end
     end
