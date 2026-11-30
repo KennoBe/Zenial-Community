@@ -738,6 +738,9 @@ frame:SetScript("OnEvent",function(_,event,...)
         local level=...
         if Z.Events and A.Safe(level)and type(level)=="number"then pcall(Z.Events.Emit,"community","community.player.level_up",{level=level})end
         if Z.RefreshIdentity() then Z.Publish() end
+        -- A new level can change which activities the group search offers; only the cached offer is dropped and read again.
+        if Z.PublicLFGMap then publicCall(Z.PublicLFGMap.Reset)end
+        if Z.db and Z.GroupFinderCatalog and Z.GroupFinderCatalog.SyncExtras()then Z.MarkDirty()end
         if Z.UI and Z.UI.frame and Z.UI.frame:IsShown() then Z.UI.Refresh() end
     elseif event=="ADDON_LOADED" then Z.CommunityMap.TryAttach();if Z.UI and Z.UI.frame and Z.UI.frame:IsShown() and Z.UI.OnAddonLoaded then Z.UI.OnAddonLoaded(...)end
     elseif event=="GET_ITEM_INFO_RECEIVED"or event=="ITEM_DATA_LOAD_RESULT"then if Z.Items then Z.Items.OnEvent(...)end
