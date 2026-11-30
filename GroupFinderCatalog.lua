@@ -407,6 +407,10 @@ function C.StartSearch(activities, roles, note, minutes)
     if current and not C.IsSearch(current) then
         return nil, 'Close your group before you look for one.'
     end
+    -- A search ends as soon as the player is in a group (ActivityParty.SyncLive), so it is not started in one.
+    if A.GroupState().total > 1 then
+        return nil, 'Leave your group before you look for one.'
+    end
     roles = type(roles) == 'table' and roles or {}
     local tank, healer, dd = roles.TANK and 1 or 0, roles.HEALER and 1 or 0, roles.DAMAGER and 1 or 0
     if tank + healer + dd == 0 then

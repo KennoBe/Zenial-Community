@@ -1371,6 +1371,7 @@ DE["Start search"]="Suche starten"
 DE["List view"]="Listenansicht"
 DE["Tile view"]="Kachelansicht"
 DE["Close your group before you look for one."]="Schließe zuerst deine Gruppe, bevor du eine suchst."
+DE["Leave your group before you look for one."]="Verlasse zuerst deine Gruppe, bevor du eine suchst."
 DE["Choose at least one role."]="Wähle mindestens eine Rolle."
 -- Public group search of the game inside the group finder (UXFinderPublic.lua).
 DE["Public"]="Öffentlich"
