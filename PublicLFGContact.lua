@@ -66,6 +66,40 @@ function X.Initialize()
     end
     contacts = kept
     root.characters[Z.storageKey] = { contacts = contacts }
+    X.ExpireOthers(root, now)
+end
+
+-- The records of the other characters lose entries without contact for 180 days; an entry without a time gets the
+-- current one, so it can expire 180 days from now at the earliest. A character without entries left is removed.
+-- The current character is not touched. Runs at loading, never in combat.
+X.EXPIRE_AFTER = 180 * 86400
+function X.ExpireOthers(root, now)
+    if A.Call(InCombatLockdown) == true then
+        return
+    end
+    local cutoff = now - X.EXPIRE_AFTER
+    for key, record in pairs(root.characters) do
+        if key ~= Z.storageKey and type(record) == 'table' and type(record.contacts) == 'table' then
+            local kept = {}
+            for _, entry in ipairs(record.contacts) do
+                if type(entry) == 'table' then
+                    if not L.Int(entry.at, 1, 4102444800) then
+                        entry.at = now
+                    end
+                    if entry.at >= cutoff then
+                        kept[#kept + 1] = entry
+                    end
+                else
+                    kept[#kept + 1] = entry
+                end
+            end
+            if #kept == 0 then
+                root.characters[key] = nil
+            else
+                record.contacts = kept
+            end
+        end
+    end
 end
 
 -- The entry of a row: by the id of its party, otherwise by its leader.
