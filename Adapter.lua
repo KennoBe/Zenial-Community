@@ -520,3 +520,26 @@ end
 function A.MoneyPlain(copper) copper=math.floor(tonumber(copper) or 0); return math.floor(copper/10000).."g "..math.floor(copper%10000/100).."s "..(copper%100)..(A.Call(GetLocale)=="deDE"and"k"or"c") end
 -- All callers feed FontStrings, so coin icons are used when the client returns a string; otherwise plain text.
 function A.MoneyText(copper) copper=math.floor(tonumber(copper) or 0); local coins=A.Call(GetCoinTextureString,copper); return type(coins)=="string"and coins~=""and coins or A.MoneyPlain(copper) end
+local function number(v)return A.Safe(v)and type(v)=='number'and v==v and v>=0 and v<1e12 and math.floor(v)or nil end
+local function text(v)return A.Safe(v)and type(v)=='string'and#v<=1024 and v or nil end
+-- Native localized format matcher, including positional placeholders and %%.
+function A.MatchFormat(format,message)
+    if not text(format)or not text(message)then return end
+    local parts,captures={},{};local i,arg=1,0
+    while i<=#format do
+        local c=format:sub(i,i)
+        if c=='%'then
+            if format:sub(i+1,i+1)=='%'then parts[#parts+1]='%%';i=i+2
+            else
+                local rest=format:sub(i);local token,index,kind=rest:match('^(%%(%d+)%$([sd]))')
+                if not token then token,kind=rest:match('^(%%([sd]))');arg=arg+1;index=arg end
+                if not token then return end
+                parts[#parts+1]=kind=='d'and'(%d+)'or'(.-)';captures[#captures+1]={kind=kind,index=tonumber(index)};i=i+#token
+            end
+        else parts[#parts+1]=c:gsub('([%^%$%(%)%%%.%[%]%*%+%-%?])','%%%1');i=i+1 end
+    end
+    local values={message:match('^'..table.concat(parts)..'$')};if#values==0 then return end
+    local numeric,strings={},{ }
+    for n,info in ipairs(captures)do if info.kind=='d'then numeric[info.index]=number(tonumber(values[n]))else strings[info.index]=values[n]end end
+    return numeric,strings
+end

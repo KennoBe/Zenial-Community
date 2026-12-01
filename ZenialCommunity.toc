@@ -33,6 +33,7 @@ Locale.lua
 PvPHelp.lua
 PvPDeathDetection.lua
 Rivalry.lua
+RealmTicker.lua
 History.lua
 UIState.lua
 Notifications.lua

@@ -137,27 +137,8 @@ function R.Sample(deferLevel)
     end
     R.Prune()
 end
--- Native localized format matcher, including positional placeholders and %%.
-local function matchFormat(format,message)
-    if not text(format)or not text(message)then return end
-    local parts,captures={},{};local i,arg=1,0
-    while i<=#format do
-        local c=format:sub(i,i)
-        if c=='%'then
-            if format:sub(i+1,i+1)=='%'then parts[#parts+1]='%%';i=i+2
-            else
-                local rest=format:sub(i);local token,index,kind=rest:match('^(%%(%d+)%$([sd]))')
-                if not token then token,kind=rest:match('^(%%([sd]))');arg=arg+1;index=arg end
-                if not token then return end
-                parts[#parts+1]=kind=='d'and'(%d+)'or'(.-)';captures[#captures+1]={kind=kind,index=tonumber(index)};i=i+#token
-            end
-        else parts[#parts+1]=c:gsub('([%^%$%(%)%%%.%[%]%*%+%-%?])','%%%1');i=i+1 end
-    end
-    local values={message:match('^'..table.concat(parts)..'$')};if#values==0 then return end
-    local numeric,strings={},{ }
-    for n,info in ipairs(captures)do if info.kind=='d'then numeric[info.index]=number(tonumber(values[n]))else strings[info.index]=values[n]end end
-    return numeric,strings
-end
+-- Native localized format matcher (Adapter.lua).
+local matchFormat=A.MatchFormat
 local function firstNumber(values)
     local first;for index in pairs(values or{})do if not first or index<first then first=index end end
     return first and values[first]

@@ -570,6 +570,7 @@ local function initializeGameplayModules(d)
     Z.ExpireFinder(A.Now())
     if Z.PvPHelp then Z.PvPHelp.Initialize(ZenialCommunityDB,Z.storageKey)end
     if Z.Rivalry then Z.Rivalry.Initialize()end
+    if Z.RealmTicker then Z.RealmTicker.Initialize()end
 end
 
 -- Step 6: directory, transport, mesh, map and scheduled-group modules.
@@ -718,6 +719,7 @@ register("ITEM_DATA_LOAD_RESULT")
 register("ADDON_ACTION_BLOCKED");register("ADDON_ACTION_FORBIDDEN")
 register("CHAT_MSG_SAY");register("CHAT_MSG_YELL")
 register("CHAT_MSG_WHISPER");register("CHAT_MSG_WHISPER_INFORM")
+register("CHAT_MSG_LOOT")
 frame:SetScript("OnEvent",function(_,event,...)
     local publicLFG=PUBLIC_LFG_EVENTS[event]
     if publicLFG then
@@ -751,6 +753,7 @@ frame:SetScript("OnEvent",function(_,event,...)
     elseif event=="PLAYER_LEVEL_UP" then
         local level=...
         if Z.Events and A.Safe(level)and type(level)=="number"then pcall(Z.Events.Emit,"community","community.player.level_up",{level=level})end
+        if Z.RealmTicker and A.Safe(level)then Z.RealmTicker.OnLevel(level)end
         if Z.RefreshIdentity() then Z.Publish() end
         -- A new level can change which activities the group search offers; only the cached offer is dropped and read again.
         if Z.PublicLFGMap then publicCall(Z.PublicLFGMap.Reset)end
@@ -792,6 +795,7 @@ frame:SetScript("OnEvent",function(_,event,...)
         if blockedAddon=="ZenialCommunity"and type(blockedCall)=="string"then Z.lastBlockedCall=blockedCall:sub(1,80)end
         if Z.PublicLFG then publicCall(Z.PublicLFG.OnBlocked)end
         if Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnBlocked)end
+    elseif event=="CHAT_MSG_LOOT"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnLoot((...))end
     elseif event=="CHAT_MSG_SAY"or event=="CHAT_MSG_YELL"then if Z.CrossFaction then pcall(Z.CrossFaction.OnChat,event,...)end
     elseif Z.UI and Z.UI.frame and Z.UI.frame:IsShown() then Z.UI.Refresh() end
 end)
@@ -844,6 +848,7 @@ local quarterSteps={
     {"RecipeSearch",function()if Z.RecipeSearch then Z.RecipeSearch.Tick()end end},
     {"CraftOrders",function()if Z.CraftOrders then Z.CraftOrders.Tick()end end},
     {"PvPHelp",function()if Z.PvPHelp then Z.PvPHelp.Tick()end end},
+    {"RealmTicker",function()if Z.RealmTicker then Z.RealmTicker.Tick()end end},
     {"Items",function()if Z.Items then Z.Items.Tick()end end},
     {"PublicLFG",function()if Z.PublicLFG then publicCall(Z.PublicLFG.Tick)end end},
     {"Discovery",function()A.DiscoveryTick(false)end},
