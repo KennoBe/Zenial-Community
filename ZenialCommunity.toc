@@ -34,6 +34,7 @@ Locale.lua
 PvPHelp.lua
 PvPDeathDetection.lua
 Rivalry.lua
+RealmTickerBosses.lua
 RealmTicker.lua
 History.lua
 UIState.lua
