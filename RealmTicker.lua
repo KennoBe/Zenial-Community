@@ -3,11 +3,12 @@
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local K={QUALITY_MIN=4,OWN_MAX=4,OWN_WINDOW=300,SAME_ITEM_GAP=10,GRATS_OWN_MAX=8,
     QUEUE_MAX=8,ENTRY_MAX_AGE=300,ITEM_WAIT=10,SHOW_GAP=12,SEEN_MAX=64,OWN_KEEP=8,
-    GRATS_BATCH=8,GRATS_GAP=30,GRATS_NAMES=50,GRATS_FROM_MAX=200}
+    GRATS_BATCH=8,GRATS_GAP=30,GRATS_NAMES=50,GRATS_FROM_MAX=200,RECENT_MAX=16}
 Z.RealmTicker=K
 
 function K.Initialize()
     K.serial=0;K.own={};K.queue={};K.seen={};K.seenOrder={};K.recent={};K.shown={};K.active=false;K.nextShow=0
+    K.recentOrder={};K.nextItemRead=0;K.gratsSent={};K.gratsEvent=nil;K.gratsDue=nil;K.gratsShownAt=nil
 end
 K.Initialize()
 
@@ -41,16 +42,6 @@ function K.Token(kind,wire)
     local e=K.Decode(kind,wire);if not e then return"?"end
     if kind=="TE"then return e.id end
     return L.Identity(e.target)..":"..e.id
-end
-
--- TE/TG from the public mesh only: the record must be the statement of the validated mesh origin about its own
--- session and time (like the guild name, Network3 receiveGuild). Accepted records never mark the window dirty.
-function K.Receive(sender,kind,wire,context)
-    local data=K.Decode(kind,wire)
-    if not context or not data or context.session~=data.session or context.at~=data.at or L.Identity(context.origin)~=L.Identity(sender)then return false end
-    K.inbox=K.inbox or{};K.inbox[#K.inbox+1]={kind=kind,sender=sender,data=data}
-    while#K.inbox>K.QUEUE_MAX do table.remove(K.inbox,1)end
-    return true,false
 end
 
 -- Same gate as the public profile; the player's own switch comes last.
@@ -95,7 +86,123 @@ function K.OnLevel(level)
     if A.Safe(level)and L.Int(level,1,100)and L.Int(max,1,100)and level==max then return K.Report("M",level)end
     return false
 end
--- Idle without pending work: no clock, no API call.
+
+-- Receiving side. Value of an event with the receiver's own item data; nil means it is never shown.
+function K.Score(entry,quality,bindType)
+    if entry.type=="M"then return 60 end
+    if entry.type~="L"or not L.Int(quality,0,20)or quality<K.QUALITY_MIN then return nil end
+    if quality>=5 then return 100 end
+    if entry.ctx=="W"then return 50 end
+    return bindType==2 and 40 or 20
+end
+-- The more cards in the last hour, the higher the value an event needs.
+function K.MinScore(shown)return shown<=3 and 20 or shown<=5 and 40 or shown<=7 and 50 or 100 end
+-- Value before any item data: a full queue keeps the more promising events.
+local function provisional(e)return e.type=="M"and 60 or e.type=="L"and e.ctx=="W"and 50 or 20 end
+local function receiveEvent(sender,e)
+    if Z.ui and Z.ui.ticker==false then return end
+    local key=L.Identity(sender)..":"..e.session..":"..e.id
+    if K.seen[key]then return end
+    K.seen[key]=true;K.seenOrder[#K.seenOrder+1]=key
+    while#K.seenOrder>K.SEEN_MAX do K.seen[table.remove(K.seenOrder,1)]=nil end
+    local q=K.queue
+    q[#q+1]={key=key,origin=sender,session=e.session,id=e.id,type=e.type,value=e.value,ctx=e.ctx,mapID=e.mapID,classFile=e.classFile,at=e.at,clock=A.Clock(),first=provisional(e)}
+    -- Full: the lowest provisional value goes, on a tie the oldest (the queue is in arrival order).
+    if#q>K.QUEUE_MAX then local drop=1;for i=2,#q do if q[i].first<q[drop].first then drop=i end end;table.remove(q,drop)end
+    K.active=true
+end
+-- A congratulation for one of the player's own events of this session; each player counts once.
+local function receiveGrats(sender,g)
+    if L.Identity(g.target)~=L.Identity(Z.me and Z.me.target)or g.targetSession~=Z.session then return end
+    local own;for _,o in ipairs(K.own)do if o.id==g.id then own=o;break end end
+    local who=L.Identity(sender)
+    if not own or not who or own.from[who]or own.fromCount>=K.GRATS_FROM_MAX then return end
+    own.from[who]=true;own.fromCount=own.fromCount+1;own.count=own.count+1
+    if#own.names<K.GRATS_NAMES then own.names[#own.names+1]=sender end
+    K.gratsEvent=own;K.gratsDue=K.gratsDue or math.max(A.Clock()+K.GRATS_BATCH,(K.gratsShownAt or-K.GRATS_GAP)+K.GRATS_GAP);K.active=true
+end
+-- TE/TG from the public mesh only: the record must be the statement of the validated mesh origin about its own
+-- session and time (like the guild name, Network3 receiveGuild). Accepted records never mark the window dirty.
+function K.Receive(sender,kind,wire,context)
+    local data=K.Decode(kind,wire)
+    if not context or not data or context.session~=data.session or context.at~=data.at or L.Identity(context.origin)~=L.Identity(sender)then return false end
+    if kind=="TE"then receiveEvent(sender,data)else receiveGrats(sender,data)end
+    return true,false
+end
+
+-- Name, link, quality and bind type (14th value) of an item; only these four are checked for secret values.
+local function readItem(fn,id)local name,link,quality,_,_,_,_,_,_,_,_,_,_,bindType=fn(id);return name,link,quality,bindType end
+local function itemInfo(id)
+    local fn=C_Item and C_Item.GetItemInfo or GetItemInfo
+    if type(fn)~="function"then return nil end
+    return A.Call(readItem,fn,id)
+end
+-- At most every 0.5 s and only for waiting entries without a value. A missing item is requested once and dropped
+-- after ITEM_WAIT seconds; an item below epic here is dropped at once.
+local function rateWaiting(clock)
+    if clock<K.nextItemRead then return end
+    K.nextItemRead=clock+.5
+    local q=K.queue
+    for i=#q,1,-1 do local e=q[i]
+        if e.score==nil then
+            if e.type=="L"then
+                local name,link,quality,bindType=itemInfo(e.value)
+                if L.Int(quality,0,20)and type(link)=="string"then
+                    e.link,e.name=link,type(name)=="string"and name or nil;e.score=K.Score(e,quality,bindType)
+                    if not e.score then table.remove(q,i)end
+                else
+                    if not e.requested then e.requested=true;if C_Item and type(C_Item.RequestLoadItemDataByID)=="function"then pcall(C_Item.RequestLoadItemDataByID,e.value)end end
+                    if clock-e.clock>=K.ITEM_WAIT then table.remove(q,i)end
+                end
+            else e.score=K.Score(e);if not e.score then table.remove(q,i)end end
+        end
+    end
+end
+-- Cards of the last hour; older times are dropped.
+local function shownLastHour(clock)
+    local list,w=K.shown,0
+    for i=1,#list do if clock-list[i]<3600 then w=w+1;list[w]=list[i]end end
+    for i=#list,w+1,-1 do list[i]=nil end
+    return w
+end
+-- 0.25 s step of Main.lua. Idle without pending work: no clock, no API call.
 function K.Tick()
     if not K.active then return end
+    local clock=A.Clock()
+    if K.gratsDue and clock>=K.gratsDue then
+        local own=K.gratsEvent;K.gratsShownAt,K.gratsDue=clock,nil
+        local show=Z.UI and Z.UI.ShowTickerGrats;if show and own then show(own)end
+    end
+    local q=K.queue
+    if#q==0 then K.active=K.gratsDue~=nil;return end
+    local now=A.Now()
+    for i=#q,1,-1 do if now-q[i].at>K.ENTRY_MAX_AGE then table.remove(q,i)end end
+    local _,instanceType=A.Call(GetInstanceInfo)
+    if instanceType=="pvp"or instanceType=="arena"then for i=#q,1,-1 do q[i]=nil end;return end
+    if A.Call(InCombatLockdown)==true or clock<K.nextShow then return end
+    rateWaiting(clock)
+    -- The highest value first (on a tie the oldest); below the threshold of the hour it is dropped.
+    local limit,best=K.MinScore(shownLastHour(clock))
+    repeat
+        best=nil;for i,e in ipairs(q)do if e.score and(not best or e.score>q[best].score)then best=i end end
+        if not best then return end
+        if q[best].score<limit then table.remove(q,best);best=nil end
+    until best
+    local entry=table.remove(q,best)
+    K.recent[entry.key]=entry;K.recentOrder[#K.recentOrder+1]=entry.key
+    while#K.recentOrder>K.RECENT_MAX do K.recent[table.remove(K.recentOrder,1)]=nil end
+    K.shown[#K.shown+1]=clock;K.nextShow=clock+K.SHOW_GAP
+    local show=Z.UI and Z.UI.ShowTicker;if show then show(entry)end
+end
+-- Click on a card: one congratulation per event, at most GRATS_OWN_MAX within OWN_WINDOW seconds.
+function K.Congratulate(key)
+    local entry=type(key)=="string"and K.recent[key]
+    if not entry or entry.congratulated or not K.Sharing()or not session(Z.session)then return false end
+    local clock,list,w=A.Clock(),K.gratsSent,0
+    for i=1,#list do if clock-list[i]<K.OWN_WINDOW then w=w+1;list[w]=list[i]end end
+    for i=#list,w+1,-1 do list[i]=nil end
+    if w>=K.GRATS_OWN_MAX then return false end
+    local wire=K.PackGrats({session=Z.session,at=A.Now(),target=entry.origin,targetSession=entry.session,id=entry.id})
+    if not send("TG",wire,4)then return false end
+    entry.congratulated=true;list[#list+1]=clock;return true
 end
