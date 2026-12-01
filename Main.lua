@@ -571,6 +571,7 @@ local function initializeGameplayModules(d)
     if Z.PvPHelp then Z.PvPHelp.Initialize(ZenialCommunityDB,Z.storageKey)end
     if Z.Rivalry then Z.Rivalry.Initialize()end
     if Z.RealmTicker then Z.RealmTicker.Initialize()end
+    if Z.ChannelBeacon then Z.ChannelBeacon.Initialize()end
 end
 
 -- Step 6: directory, transport, mesh, map and scheduled-group modules.
@@ -749,6 +750,7 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then pcall(Z.CrossFactionPresence.OnBNet,prefix,payload,sender)
         else Z.BattleNetTransport.Receive(prefix,payload,"BNET",sender)end end
     elseif event:match("^BN_")or event:match("^CLUB_")or event=="INITIAL_CLUBS_LOADED"or event=="PLAYER_ENTERING_WORLD"then
+        if event=="PLAYER_ENTERING_WORLD"and Z.ChannelBeacon then Z.ChannelBeacon.OnEnteringWorld()end
         if Z.db then if event=="PLAYER_ENTERING_WORLD"and Z.SocialDiary then Z.SocialDiary.OnEvent(event)end;Z.CommunityDirectory.OnEvent(event);if event=="BN_DISCONNECTED"then Z.BattleNetTransport.ResetBattleNet("disconnect")end end
     elseif event=="PLAYER_LEVEL_UP" then
         local level=...
@@ -870,6 +872,7 @@ local function tickSecond()
     if Z.Social and Z.Social.GuildTick then Z.Social.GuildTick()end
     if Z.UI and Z.UI.RefreshTimed then Z.UI.RefreshTimed(A.Clock())end
     if Z.CrossFaction then pcall(function()Z.CrossFaction.Tick()end)end
+    if Z.ChannelBeacon then pcall(Z.ChannelBeacon.Tick)end
 end
 
 -- Every 5 s: identity, location and expiry housekeeping.
