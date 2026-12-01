@@ -56,7 +56,6 @@ function LN.Enabled()
         and LN.registered and b and b.registered and b.jobs and LN.stats and true or false
 end
 local function me()return Z.me and L.Identity(Z.me.target)end
--- The switch "detect ZENIAL players automatically": off means no whisper probe for any candidate, whatever its source.
 
 -- ===== Sending: own frame budget below every mesh and private priority =====
 -- Frame: L1|<message>|<part>|<total>|<KIND>|<chunk>. A message's frames leave in order; messages with the same
