@@ -79,7 +79,7 @@ function U.CreateSettings(helpers)
     U.settingsDisplayFrame:SetSize(856, 414)
     U.profileDisplayFrame = U.settingsDisplayFrame
     -- The plate also carries the account-wide cross-faction section below the appearance controls.
-    plate(U.profileDisplayFrame, 0, 0, 850, 390)
+    plate(U.profileDisplayFrame, 0, 0, 850, 330)
     heading(U.profileDisplayFrame, 'APPEARANCE', 16, -14, 400)
     label(U.profileDisplayFrame, tr('Fenster: 1060 × 690 Standard · mindestens 900 × 610'), 16, -40, 600, 'GameFontHighlight')
     button(U.profileDisplayFrame, tr('Standardgröße'), 16, -70, 170, function()
@@ -124,13 +124,11 @@ function U.CreateSettings(helpers)
         heading(U.profileDisplayFrame, 'Cross-faction', 16, -128, 400)
         option('enabled', 'Enable cross-faction chat (/z, /zy)', -148)
         note('Messages sent with /z are visible to everyone nearby as coded words. Only players with ZENIAL Community can read them.', -176)
-        option('discovery', 'Detect ZENIAL players automatically', -208)
-        note('Sends an invisible addon signal to your group, guild, target and nearby players. No chat message is sent.', -236)
-        option('chatIcons', 'Show ZENIAL icons in chat', -268)
-        option('targetIcon', 'Show ZENIAL icon on target', -296)
-        note('No icon does not mean a player has no ZENIAL addon. It only means no signal has been received yet.', -324)
+        option('chatIcons', 'Show ZENIAL icons in chat', -208)
+        option('targetIcon', 'Show ZENIAL icon on target', -236)
+        note('No icon does not mean a player has no ZENIAL addon. It only means no signal has been received yet.', -264)
         -- Only offered once the Battle.net signal is released; evaluated whenever the view is shown.
-        option('bnetDiscovery', 'Detect ZENIAL players through Battle.net', -356)
+        option('bnetDiscovery', 'Detect ZENIAL players through Battle.net', -296)
         function U.RefreshCrossFactionSettings()
             local XF = Z.CrossFaction
             if not (XF and XF.Settings) then

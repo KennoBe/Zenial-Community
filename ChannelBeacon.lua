@@ -16,17 +16,11 @@ end
 CB.Initialize()
 function CB.OnEnteringWorld()CB.enteredAt=A.Clock()end
 function CB.State()return CB.state end
--- Follows the existing switch "detect ZENIAL players automatically"; no switch of its own.
-function CB.Wanted()
-    local XF=Z.CrossFaction
-    return Z.db and Z.db.consent and XF and XF.Settings().discovery==true or false
-end
--- The count of game channels is read as the number of returned values (A.Call passes on only five).
-local function serverChannelCount()return select("#",EnumerateServerChannels())end
-function CB.MinSlot()
-    local count=A.Call(serverChannelCount)
-    return math.max(CB.MIN_SLOT_FLOOR,(L.Int(count,0,100)and count or 0)+1)
-end
+-- Detection is always on; the channel only needs the consent to the exchange.
+function CB.Wanted()return Z.db and Z.db.consent and true or false end
+-- Fixed at 5. EnumerateServerChannels lists every possible game channel in Forever (13 seen in the game), not the
+-- joined ones. After the 45 s delay the game channels hold their slots already; the fillers only close gaps below 5.
+function CB.MinSlot()return CB.MIN_SLOT_FLOOR end
 local function slotOf(name)
     local id=A.Call(GetChannelName,name)
     return L.Int(id,1,100)and id or nil

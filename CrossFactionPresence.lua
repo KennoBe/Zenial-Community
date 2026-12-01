@@ -25,10 +25,6 @@ local replied,repliedCount,replyQueue,lastReply={},0,{}
 local registered,listening
 local hooked={}
 
-local function discovery()
-    local XF=Z.CrossFaction
-    return type(XF)=='table'and XF.Settings().discovery==true
-end
 local function bnetEnabled()
     local XF=Z.CrossFaction
     return N.BNET_UNLOCKED==true and type(XF)=='table'and XF.Settings().bnetDiscovery==true
@@ -142,8 +138,7 @@ local function accept(guid,sender,proto,caps,channel)
     if proto==N.PROTO then
         local confirmed=XF.Confirm(guid,{name=sender,proto=proto,caps=caps,xfChat=caps%2==1,source='addon',faction=f})
         -- A confirmed ZENIAL signal is a local-network candidate; the whisper handshake decides everything else.
-        -- only with the detection switched on: otherwise nobody is whispered because of a foreign greeting
-        if confirmed and discovery()and Z.LocalNetwork and Z.LocalNetwork.OnPresenceSignal then pcall(Z.LocalNetwork.OnPresenceSignal,sender,channel)end
+        if confirmed and Z.LocalNetwork and Z.LocalNetwork.OnPresenceSignal then pcall(Z.LocalNetwork.OnPresenceSignal,sender,channel)end
         return confirmed
     end
     XF.MarkIncompatible(guid,{name=sender,proto=proto,source='addon',faction=f})
@@ -165,7 +160,7 @@ local function sendReply(target)
     send('A','WHISPER',target)
 end
 local function maybeReply(kind,guid,sender,proto)
-    if(kind~='H'and kind~='P')or proto~=N.PROTO or not discovery()then return end
+    if(kind~='H'and kind~='P')or proto~=N.PROTO then return end
     local now=A.Clock()
     if kind=='H'then
         if replied[guid]then return end
@@ -259,7 +254,6 @@ end
 -- Only notes that a greeting is due; N.Tick sends it once the triggers have been quiet for RATE.bundle.
 -- A group change greets the group channel again only when someone new joined; the guild is greeted once per session.
 function N.Announce()
-    if not discovery()then return end
     if groupChannel()then
         local now=groupGuids()
         for guid in pairs(now)do if not(roster and roster[guid])then due.group=true;break end end
@@ -269,7 +263,6 @@ function N.Announce()
     if due.group or due.guild then dueAt=A.Clock()end
 end
 local function flushHello(now)
-    if not discovery()then dueAt=nil;due={};return end
     local blocked=false
     local function greet(kind,channel)
         if not due[kind]then return end
@@ -295,7 +288,7 @@ local function noteAwaiting(guid,now)
 end
 local function ping(guid,target)
     local XF=Z.CrossFaction
-    if type(XF)~='table'or not discovery()then return false end
+    if type(XF)~='table'then return false end
     local mine=ownGuid()
     if not mine or guid==mine then return false end
     local now=A.Clock()
@@ -384,7 +377,7 @@ function N.OnTarget()
         if guid then bnetPing(guid)end
         return
     end
-    if not discovery()or friend~=true then return end
+    if friend~=true then return end
     local guid=readableGuid(A.Call(UnitGUID,'target'))
     if not guid then return end
     local now=A.Clock()
@@ -430,7 +423,6 @@ end
 -- CHAT_MSG_WHISPER / CHAT_MSG_WHISPER_INFORM: arg2 is the conversation partner, arg12 his GUID.
 function N.OnWhisper(event,...)
     if event~='CHAT_MSG_WHISPER'and event~='CHAT_MSG_WHISPER_INFORM'then return end
-    if not discovery()then return end
     local _,sender,_,_,_,_,_,_,_,_,_,guid=...
     if not A.Safe(sender,guid)then return end
     sender,guid=cleanSender(sender),readableGuid(guid)
@@ -440,7 +432,6 @@ end
 -- ===== Beacon (c) =====
 function N.Beacon(chatType)
     if chatType~='SAY'and chatType~='YELL'then return end
-    if not discovery()then return end
     local now=A.Clock()
     if within(beaconAt[chatType],now,N.RATE.beacon)then return end
     beaconAt[chatType]=now
@@ -471,8 +462,7 @@ function N.Tick()
         if now-dueAt>=N.RATE.bundle then flushHello(now)end
     end
     if#replyQueue>0 then
-        if not discovery()then replyQueue={}
-        elseif not lastReply or now<lastReply or now-lastReply>=N.RATE.replyGap then sendReply(table.remove(replyQueue,1).target)end
+        if not lastReply or now<lastReply or now-lastReply>=N.RATE.replyGap then sendReply(table.remove(replyQueue,1).target)end
     end
     local XF=Z.CrossFaction
     for guid,at in pairs(N.awaiting)do

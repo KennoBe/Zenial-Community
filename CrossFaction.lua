@@ -4,8 +4,9 @@ local Z,A=ZenialCommunity,ZenialCommunity.Adapter
 local P=Z.CrossFactionProtocol
 local R=Z.CrossFactionRegistry
 local XF={API_VERSION=1,ICON_PATH='Interface\\AddOns\\ZenialCommunity\\Media\\Icon.tga',attempts={},sending=nil};Z.CrossFaction=XF
-local DEFAULTS={enabled=true,chatIcons=true,targetIcon=true,discovery=true,bnetDiscovery=false}
-local NAMES={'enabled','chatIcons','targetIcon','discovery','bnetDiscovery'}
+-- Detecting ZENIAL players is always on since 6.14.0-alpha.3 (owner's decision); it has no switch any more.
+local DEFAULTS={enabled=true,chatIcons=true,targetIcon=true,bnetDiscovery=false}
+local NAMES={'enabled','chatIcons','targetIcon','bnetDiscovery'}
 local MAX_ATTEMPTS,MAX_RESULTS=8,64
 local messageCounter,attemptCounter,sendTimes
 local asm,pending,results,order,listeners,messageSeq=nil,{},{},{},{},0
@@ -23,6 +24,7 @@ function XF.Settings()
     for _,name in ipairs(NAMES)do
         if type(s[name])~='boolean'then s[name]=DEFAULTS[name]end
     end
+    s.discovery=nil -- value of the removed switch, so that nothing of it stays in the saved file
     return s
 end
 function XF.SetSetting(name,value)

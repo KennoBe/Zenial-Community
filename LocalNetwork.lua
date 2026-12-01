@@ -57,7 +57,6 @@ function LN.Enabled()
 end
 local function me()return Z.me and L.Identity(Z.me.target)end
 -- The switch "detect ZENIAL players automatically": off means no whisper probe for any candidate, whatever its source.
-local function detection()local XF=Z.CrossFaction;return type(XF)=="table"and XF.Settings().discovery==true end
 
 -- ===== Sending: own frame budget below every mesh and private priority =====
 -- Frame: L1|<message>|<part>|<total>|<KIND>|<chunk>. A message's frames leave in order; messages with the same
@@ -221,7 +220,7 @@ local function reportedByMesh(key)
 end
 -- A candidate is only a name to try: nothing is trusted or shown before the whisper handshake succeeds.
 function LN.Candidate(name,source)
-    if not LN.Enabled()or not detection()then return false end
+    if not LN.Enabled()then return false end
     local id,target=L.Identity(name)
     if not id or type(target)~="string"or not target:find(" ",1,true)then trace("candidate_identity",source);return false end
     if id==me()then return false end
@@ -270,8 +269,6 @@ local function savedBlocked(id,target)
 end
 function LN.SeedSaved(clock)
     if not LN.Enabled()or type(Z.account)~="table"or clock<LN.nextSeed then return end
-    local XF=Z.CrossFaction
-    if type(XF)~="table"or XF.Settings().discovery~=true then return end
     -- The mesh state is settled once the lounge members had their chance to build routes.
     local D=Z.CommunityDirectory;local joined=D and D.Status and D.Status().joined or 0
     if clock-(LN.startedAt or clock)<((joined or 0)>0 and LN.MESH_GRACE or 5)then return end
@@ -309,7 +306,7 @@ local function probeTick(clock)
     for id,untilAt in pairs(LN.failed)do if clock>=untilAt then LN.failed[id]=nil end end
     for id,row in pairs(LN.candidates)do if clock-row.at>LN.CANDIDATE_TTL or route(id)then LN.candidates[id]=nil end end
     local window=LN.probeWindow;while window[1]and clock-window[1]>=60 do table.remove(window,1)end
-    if not next(LN.candidates)or clock<LN.nextProbe or not detection()then return end
+    if not next(LN.candidates)or clock<LN.nextProbe then return end
     if#window>=LN.PROBES_PER_MINUTE then stat("probeBudget");return end
     if LN.DirectCount()>=LN.MAX_DIRECT then stat("directLimit");return end
     if#b.jobs>=16 then stat("deferred");return end

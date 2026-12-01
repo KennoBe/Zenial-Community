@@ -126,12 +126,9 @@ function S.ConnectionRows()
     elseif bn=="appearOffline"then add("Battle.net",nil,bnRow,"warn",tr("Appearing offline"))
     elseif bn=="disconnected"then add("Battle.net",nil,bnRow,"bad",tr("Disconnected"))
     else add("Battle.net",nil,bnRow,"idle",tr("Unknown"))end
-    local XF=Z.CrossFaction;local settings=XF and XF.Settings and XF.Settings()
-    local detection=not(type(settings)=="table"and settings.discovery==false)
     local function contacts(label,name,none)
         local row=part(name)
         if(row.online or 0)>0 then add(label,"Presence, profile",row,"ok",tr("Connected"))
-        elseif not detection then add(label,"Presence, profile",row,"bad",tr("Detection off"))
         else add(label,"Presence, profile",row,"idle",tr(none))end
     end
     contacts("Guild","guild",A.Call(IsInGuild)==true and"Nobody reachable"or"No guild")
