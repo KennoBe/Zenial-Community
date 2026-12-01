@@ -77,10 +77,15 @@ end
 -- Same gate as the public profile; the player's own switch comes last.
 function K.Sharing()
     local db=Z.db
-    return db and db.consent and db.autoDiscovery and db.visible and(Z.ui and Z.ui.tickerShare)~=false and true or false
+    return db and db.consent and db.visible and(Z.ui and Z.ui.tickerShare)~=false and true or false
 end
--- The one place that sends ticker records.
-local function send(kind,wire,priority)return Z.Network3 and Z.Network3.QueuePublic(kind,wire,priority)end
+-- The one place that sends ticker records: the public mesh (which keeps its own autoDiscovery gate) and the hidden
+-- channel. Accepted when either path takes it; a record that arrives over both shows once (see receiveEvent).
+local function send(kind,wire,priority)
+    local mesh=Z.Network3 and Z.Network3.QueuePublic(kind,wire,priority)
+    local channel=Z.ChannelBeacon and Z.ChannelBeacon.Publish(kind,wire)
+    return mesh or channel or nil
+end
 -- extra (R/W only): {leader=, size=, members=}; members are the other ZENIAL players of the group.
 -- Keys of received events and of boss kill groups already handled (bounded list, see receiveEvent).
 local function remember(key)

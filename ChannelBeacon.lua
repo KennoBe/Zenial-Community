@@ -142,6 +142,17 @@ local function onHello(sender,f)
     elseif CB.answerAt then CB.answersHeard=CB.answersHeard+1 end
     return true
 end
+-- Realm ticker records (TE event, TG congratulation): the same wire as in the mesh. The server-reported sender is the
+-- origin; RealmTicker.Receive decides like for the mesh, and a record that came both ways shows once.
+function CB.Publish(kind,wire)
+    if(kind~="TE"and kind~="TG")or type(wire)~="string"then return false end
+    return CB.Send(Z.Network3.Pack({kind,wire}))
+end
+local function onTicker(sender,kind,wire)
+    local K=Z.RealmTicker;local e=K and K.Decode(kind,wire)
+    if not e then return false end
+    return K.Receive(sender,kind,wire,{origin=sender,session=e.session,at=e.at,channel=true})and true or false
+end
 -- CHAT_MSG_ADDON with the channel prefix. Foreign or invalid lines are dropped before anything is parsed; then the
 -- limits per sender and in total. The sender is the name the server reports, never a name inside the message.
 function CB.OnAddon(prefix,text,distribution,sender,_,_,localID,name)
@@ -161,6 +172,7 @@ function CB.OnAddon(prefix,text,distribution,sender,_,_,localID,name)
     CB.lastRx=A.Now();CB.stats.received=CB.stats.received+1
     local f=Z.Network3.Unpack(text);if not f then return false end
     if f[1]=="H"then return onHello(target,f)end
+    if(f[1]=="TE"or f[1]=="TG")and#f==2 then return onTicker(target,f[1],f[2])end
     return false
 end
 -- For the connection overview: state, slot, players heard within HEARD_WINDOW seconds, last receive and send.
