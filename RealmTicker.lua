@@ -85,7 +85,8 @@ local function send(kind,wire,priority)return Z.Network3 and Z.Network3.QueuePub
 function K.Report(kind,value,link,extra)
     if not K.Sharing()then return false,"off"end
     local clock=A.Clock();local recent=0
-    for _,o in ipairs(K.own)do if clock-o.clock<K.OWN_WINDOW then recent=recent+1 end end
+    -- Shared boss kills of other reporters are not sent by the player and do not count here.
+    for _,o in ipairs(K.own)do if not o.shared and clock-o.clock<K.OWN_WINDOW then recent=recent+1 end end
     if recent>=K.OWN_MAX then return false,"limit"end
     for _,o in ipairs(K.own)do if o.type==kind and o.value==value and clock-o.clock<K.SAME_ITEM_GAP then return false,"duplicate"end end
     if not session(Z.session)then return false,"network"end
@@ -196,8 +197,15 @@ function K.OnLevel(level)
 end
 
 -- Receiving side. Value of an event with the receiver's own item data; nil means it is never shown.
+-- The encounter of a raid boss report must be a raid boss here too; a world boss may be unknown ("a world boss").
+local function bossRow(kind,value)
+    local data=Z.RealmTickerBosses;local row=data and data.encounters[value]
+    return row and row.kind==kind and row or nil
+end
 function K.Score(entry,quality,bindType)
     if entry.type=="M"then return 60 end
+    if entry.type=="W"then return K.SCORE_WORLD end
+    if entry.type=="R"then return bossRow("R",entry.value)and K.SCORE_RAID or nil end
     if entry.type~="L"or not L.Int(quality,0,20)or quality<K.QUALITY_MIN then return nil end
     if quality>=5 then return 100 end
     if entry.ctx=="W"then return 50 end
@@ -206,23 +214,76 @@ end
 -- The more cards in the last hour, the higher the value an event needs.
 function K.MinScore(shown)return shown<=3 and 20 or shown<=5 and 40 or shown<=7 and 50 or 100 end
 -- Value before any item data: a full queue keeps the more promising events.
-local function provisional(e)return e.type=="M"and 60 or e.type=="L"and e.ctx=="W"and 50 or 20 end
+local function provisional(e)return e.type=="M"and 60 or e.type=="W"and K.SCORE_WORLD or e.type=="R"and K.SCORE_RAID or e.type=="L"and e.ctx=="W"and 50 or 20 end
+-- Boss name in the client's language (German on a German client, otherwise English).
+function K.BossName(kind,value)
+    local row=bossRow(kind,value)
+    if not row then return Z.T("a world boss")end
+    return A.Call(GetLocale)=="deDE"and row.de or row.en
+end
+-- Raid name for a raid boss, the zone of the report for a world boss (like a find).
+local function placeName(kind,value,mapID)
+    if kind=="R"then
+        local row=bossRow("R",value);local map=row and Z.RealmTickerBosses.maps[row.map]
+        if not map then return""end
+        return A.Call(GetLocale)=="deDE"and map.de or map.en
+    end
+    if not L.Int(mapID,1,1000000)then return""end
+    local info=A.Call(C_Map and C_Map.GetMapInfo,mapID)
+    return A.PublicTable(info)and L.Text(info.name,64)and info.name or""
+end
+local function remember(key)
+    K.seen[key]=true;K.seenOrder[#K.seenOrder+1]=key
+    while#K.seenOrder>K.SEEN_MAX do K.seen[table.remove(K.seenOrder,1)]=nil end
+end
+-- One card per group: the same boss, the same leader (or the reporter without a leader) within one 15-minute window.
+local function groupKey(sender,e)
+    return e.type..":"..e.value..":"..(L.Identity(e.leader)or L.Identity(sender))..":"..math.floor(e.at/K.GROUP_MERGE)
+end
+local function namesMe(e)
+    local me=L.Identity(Z.me and Z.me.target)
+    for _,name in ipairs(e.members or{})do if L.Identity(name)==me then return true end end
+    return false
+end
+-- A boss kill that names the player: it becomes a shared own event of the reporter, so the player counts the
+-- congratulations to it. No report and no card of its own.
+local function receiveShared(sender,e)
+    for _,o in ipairs(K.own)do if o.shared and o.id==e.id and o.originSession==e.session and L.Identity(o.origin)==L.Identity(sender)then return end end
+    table.insert(K.own,1,{id=e.id,origin=sender,originSession=e.session,shared=true,type=e.type,value=e.value,members=e.members,leader=e.leader,size=e.size,
+        count=0,names={},from={},fromCount=0,clock=A.Clock(),at=e.at})
+    for i=#K.own,K.OWN_KEEP+1,-1 do K.own[i]=nil end
+    remember(groupKey(sender,e))
+end
 local function receiveEvent(sender,e)
+    local boss=isBoss(e.type)
+    if boss and namesMe(e)then return receiveShared(sender,e)end
     if Z.ui and Z.ui.ticker==false then return end
     local key=L.Identity(sender)..":"..e.session..":"..e.id
     if K.seen[key]then return end
-    K.seen[key]=true;K.seenOrder[#K.seenOrder+1]=key
-    while#K.seenOrder>K.SEEN_MAX do K.seen[table.remove(K.seenOrder,1)]=nil end
+    remember(key)
     local q=K.queue
-    q[#q+1]={key=key,origin=sender,session=e.session,id=e.id,type=e.type,value=e.value,ctx=e.ctx,mapID=e.mapID,classFile=e.classFile,at=e.at,clock=A.Clock(),first=provisional(e)}
+    local entry={key=key,origin=sender,session=e.session,id=e.id,type=e.type,value=e.value,ctx=e.ctx,mapID=e.mapID,classFile=e.classFile,at=e.at,clock=A.Clock(),first=provisional(e)}
+    if boss then
+        local group=groupKey(sender,e)
+        if K.seen[group]then return end
+        remember(group)
+        entry.leader,entry.size,entry.members=e.leader,e.size,e.members
+        entry.bossName,entry.placeName=K.BossName(e.type,e.value),placeName(e.type,e.value,e.mapID)
+    end
+    q[#q+1]=entry
     -- Full: the lowest provisional value goes, on a tie the oldest (the queue is in arrival order).
     if#q>K.QUEUE_MAX then local drop=1;for i=2,#q do if q[i].first<q[drop].first then drop=i end end;table.remove(q,drop)end
     K.active=true
 end
--- A congratulation for one of the player's own events of this session; each player counts once.
+-- A congratulation for one of the player's own events of this session, or for a shared boss kill of the reporter
+-- (matched by the reporter's name, session and event number); each player counts once.
 local function receiveGrats(sender,g)
-    if L.Identity(g.target)~=L.Identity(Z.me and Z.me.target)or g.targetSession~=Z.session then return end
-    local own;for _,o in ipairs(K.own)do if o.id==g.id then own=o;break end end
+    local target=L.Identity(g.target)
+    local mine=target==L.Identity(Z.me and Z.me.target)and g.targetSession==Z.session
+    local own
+    for _,o in ipairs(K.own)do
+        if o.id==g.id and(o.shared and target==L.Identity(o.origin)and g.targetSession==o.originSession or not o.shared and mine)then own=o;break end
+    end
     local who=L.Identity(sender)
     if not own or not who or own.from[who]or own.fromCount>=K.GRATS_FROM_MAX then return end
     own.from[who]=true;own.fromCount=own.fromCount+1;own.count=own.count+1

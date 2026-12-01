@@ -392,12 +392,30 @@ function U.ShowTicker(entry)
     local name = entry.origin or ''
     local hex = T and T.ClassColorHex and type(entry.classFile) == 'string' and entry.classFile ~= '' and T.ClassColorHex(entry.classFile)
     local lines = { hex and '|cff' .. hex .. name .. '|r' or name }
-    local what, zone = tickerWhat(entry.type, entry.value, entry.link), tickerZone(entry.mapID)
-    if what ~= '' then
-        lines[#lines + 1] = what
-    end
-    if zone ~= '' then
-        lines[#lines + 1] = zone
+    if entry.type == 'R' or entry.type == 'W' then
+        -- Boss kill: the reporter and the first other ZENIAL player of the group, the rest counted; then the raid
+        -- or zone and the group size.
+        local members = type(entry.members) == 'table' and entry.members or {}
+        local boss = entry.bossName or ''
+        if members[1] then
+            lines[1] = lines[1] .. ', ' .. members[1]
+        end
+        lines[2] = #members == 0 and Z.T('defeats %s', boss) or #members == 1 and Z.T('defeat %s', boss) or Z.T('and %d more defeat %s', #members - 1, boss)
+        local place = entry.placeName or ''
+        if L.Int(entry.size, 2, 40) then
+            place = (place ~= '' and place .. ' · ' or '') .. Z.T('%d players', entry.size)
+        end
+        if place ~= '' then
+            lines[#lines + 1] = place
+        end
+    else
+        local what, zone = tickerWhat(entry.type, entry.value, entry.link), tickerZone(entry.mapID)
+        if what ~= '' then
+            lines[#lines + 1] = what
+        end
+        if zone ~= '' then
+            lines[#lines + 1] = zone
+        end
     end
     lines[#lines + 1] = tr('Click to congratulate')
     f.text:SetText(table.concat(lines, '\n'))
@@ -421,7 +439,16 @@ function U.ShowTickerGrats(own)
     end
     local names = type(own.names) == 'table' and own.names or {}
     local lines = { own.count == 1 and Z.T('%s congratulates you', names[1] or '') or Z.T('%d players congratulate you', own.count) }
-    local what = tickerWhat(own.type, own.value, own.link)
+    local what
+    if own.type == 'R' or own.type == 'W' then
+        -- Boss kill: the congratulations go to everyone named when it was shared or named other players.
+        if own.shared or (type(own.members) == 'table' and own.members[1]) then
+            lines[1] = own.count == 1 and Z.T('%s congratulates you all', names[1] or '') or Z.T('%d players congratulate you all', own.count)
+        end
+        what = Z.RealmTicker and Z.RealmTicker.BossName(own.type, own.value) or ''
+    else
+        what = tickerWhat(own.type, own.value, own.link)
+    end
     if what ~= '' then
         lines[#lines + 1] = what
     end
