@@ -3,7 +3,7 @@ local N={SESSION_FUTURE=10,PREFIX=L.PREFIX3,FRAME_BYTES=180,MAX_JOBS=256,MAX_QUE
 Z.Network3=N
 
 local function count(t)local n=0;for _ in pairs(t or{})do n=n+1 end;return n end
-local PUBLIC={P=true,B=true,RX=true,PC=true,PU=true,PX=true,MP=true,PD=true,GN=true}
+local PUBLIC={P=true,B=true,RX=true,PC=true,PU=true,PX=true,MP=true,PD=true,GN=true,TE=true,TG=true}
 local DIRECT={RQ=true,RR=true,RB=true,OC=true,OO=true,OS=true,OQ=true,OA=true,AV=true,SH=true,SA=true,SQ=true,SS=true,SK=true,SP=true,SX=true}
 local function allowedKind(channel,kind)return channel=="PUBLIC"and PUBLIC[kind]or channel=="WHISPER"and DIRECT[kind]or false end
 local function trace(reason,...)
@@ -361,6 +361,7 @@ function N.ProcessComplete(sender,channel,kind,wire)
     if kind=="MP"then return Z.CommunityMap and Z.CommunityMap.Receive(sender,wire,N.meshContext)or false end
     if kind=="PD"then return Z.CommunityMap and Z.CommunityMap.ReceiveDeath(sender,wire,N.meshContext)or false end
     if kind=="GN"then return receiveGuild(sender,wire)end
+    if kind=="TE"or kind=="TG"then if Z.RealmTicker then return Z.RealmTicker.Receive(sender,kind,wire,N.meshContext)end;return false end
     if kind=="RX"then
         local f=fields(wire);local key=Z.ResolvePeerKey and Z.ResolvePeerKey(sender);local peer=key and Z.db.peers[key];local revision=f and tonumber(f[3]);if not f or#f~=3 or(f[1]~="G"and f[1]~="Q"and f[1]~="M")or not L.Text(f[2],32)or not L.Int(revision,0,2147483646)or not peer or not peer.cap30 or not N.IsOnline(key)or revision<(peer.publicAppliedRev or-1)then return false end
         local data=peer.data;if data then if f[1]=="G"and data.group and data.group.id==f[2]then data.group=nil elseif f[1]=="Q"and data.quest and data.quest.id==f[2]then data.quest=nil elseif f[1]=="M"then for i=#(data.market or{}),1,-1 do if data.market[i].id==f[2]then table.remove(data.market,i)end end end end

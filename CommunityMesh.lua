@@ -8,8 +8,8 @@ if scheduled then Z.ScheduledMesh=M elseif optional then Z.QuestMesh=M else Z.Co
 local function queueData(route,_,payload,private,dedupe,priority,...)
     return B.QueueData(route,protocol,payload,private,dedupe,optional and 5 or priority,...)
 end
-local PUBLIC=scheduled and{SE=true}or optional and{QH=true}or{P=true,B=true,RX=true,PC=true,PU=true,PX=true,MP=true,PD=true,GN=true}
-local TRANSIENT={MP=true,PD=true,GN=true} -- optional short-lived kinds: never inventoried, never durable, own batch frames
+local PUBLIC=scheduled and{SE=true}or optional and{QH=true}or{P=true,B=true,RX=true,PC=true,PU=true,PX=true,MP=true,PD=true,GN=true,TE=true,TG=true}
+local TRANSIENT={MP=true,PD=true,GN=true,TE=true,TG=true} -- optional short-lived kinds: never inventoried, never durable, own batch frames
 local function enabled()return B.Enabled()and Z.db.autoDiscovery end
 local function hash(value)
     local n=5381;for i=1,#value do n=(n*48271+value:byte(i))%2147483647 end
@@ -29,18 +29,21 @@ local function family(kind)return(kind=="PC"or kind=="PU"or kind=="PX")and"PV"or
 -- RX one retraction per closed group, quest or offer within 24 h (receivers keep only the last 32 per player);
 -- PV (PC, PU, PX share one call id) one call at a time, 12 calls within 20 minutes is not reached by a player.
 local SOFT={B=true,RX=true,PC=true,PU=true,PX=true}
-local ORIGIN_LIMIT={PD=8,RX=32,PV=12}
+local ORIGIN_LIMIT={PD=8,RX=32,PV=12,TE=4,TG=8}
 -- Limits over all origins per group, so that invented origins cannot push out presence and bundles (16000 records in
 -- total): short-lived markers (MP, PD, GN) 2048, which is two per player for about 1000 players online and lives
 -- 5 to 10 minutes; retractions (RX) 4096, a few per active player and day; PvP calls (PC, PU, PX) 1024, one call per
 -- player at a time. Together 7168, so at least 8832 places stay for P and B.
-local GROUP_LIMIT={T=2048,RX=4096,PV=1024}
-local KIND_GROUP={MP="T",PD="T",GN="T",RX="RX",PC="PV",PU="PV",PX="PV"}
+-- Realm ticker events and congratulations (TE, TG) share their own group TK of 512, so they never push out positions
+-- or death markers; P and B keep at least 8320 places.
+local GROUP_LIMIT={T=2048,RX=4096,PV=1024,TK=512}
+local KIND_GROUP={MP="T",PD="T",GN="T",RX="RX",PC="PV",PU="PV",PX="PV",TE="TK",TG="TK"}
 local function token(row)
     local suffix=""
     if row.kind=="RX"then local f=Z.Network3.Unpack(row.wire);suffix=f and(f[1]..":"..f[2])or"?"
     elseif row.kind=="PC"or row.kind=="PU"or row.kind=="PX"then local f=Z.Network3.Unpack(row.wire);suffix=f and f[1]or"?"
-    elseif row.kind=="PD"then local f=Z.Network3.Unpack(row.wire);suffix=f and f[3]or"?" end -- one record per death, not per sender
+    elseif row.kind=="PD"then local f=Z.Network3.Unpack(row.wire);suffix=f and f[3]or"?" -- one record per death, not per sender
+    elseif row.kind=="TE"or row.kind=="TG"then suffix=Z.RealmTicker and Z.RealmTicker.Token(row.kind,row.wire)or"?" end
     if scheduled then local f=Z.Network3.Unpack(row.wire);suffix=f and f[5]or"?"end
     return L.Identity(row.origin).."/"..family(row.kind).."/"..suffix
 end
@@ -92,6 +95,9 @@ local function validate(row,now)
     if row.kind=="GN"then
         local guild=Z.Network3.DecodeGuild(row.wire)
         return guild and guild.session==row.session and guild.at==row.at or false
+    end
+    if row.kind=="TE"or row.kind=="TG"then
+        local e=Z.RealmTicker and Z.RealmTicker.Decode(row.kind,row.wire);return e and e.session==row.session and e.at==row.at or false
     end
     if row.kind=="B"then
         local s=L.Decode(row.wire,A.Now());return s and s.kind=="S3"and s.generation==row.session and s.faction==Z.me.faction
@@ -178,7 +184,7 @@ local function enqueue(id,source)
     local row=M.records[id];if not row then return false end
     -- The guild name is never urgent: it ranks below the other optional kinds, so that it only travels when no
     -- position or death marker waits for the same neighbour (one optional kind per frame, see flush).
-    local priority=optional and 5 or row.kind=="GN"and 3 or TRANSIENT[row.kind]and 5 or row.kind=="P"and 70 or row.kind=="B"and row.seq<=2 and 10 or 80
+    local priority=optional and 5 or row.kind=="GN"and 3 or row.kind=="TG"and 4 or TRANSIENT[row.kind]and 5 or row.kind=="P"and 70 or row.kind=="B"and row.seq<=2 and 10 or 80
     local old=M.pending[id]
     if old then M.pendingBytes=M.pendingBytes-#old.row.wire;M.pending[id]=nil;M.pendingCount=M.pendingCount-1 end
     while M.pendingCount>=M.MAX_PENDING or M.pendingBytes+#row.wire>M.MAX_PENDING_BYTES do
@@ -281,6 +287,10 @@ function M.Publish(kind,wire)
     if kind=="GN"then
         local guild=Z.Network3.DecodeGuild(wire);if not guild then return nil end
         row.at=guild.at
+    end
+    if kind=="TE"or kind=="TG"then
+        local e=Z.RealmTicker and Z.RealmTicker.Decode(kind,wire);if not e then return nil end
+        row.at=e.at
     end
     if M.Accept(row,nil,true)then M.stats.published=M.stats.published+1;return"mesh."..row.seq end
 end

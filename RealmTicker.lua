@@ -43,6 +43,16 @@ function K.Token(kind,wire)
     return L.Identity(e.target)..":"..e.id
 end
 
+-- TE/TG from the public mesh only: the record must be the statement of the validated mesh origin about its own
+-- session and time (like the guild name, Network3 receiveGuild). Accepted records never mark the window dirty.
+function K.Receive(sender,kind,wire,context)
+    local data=K.Decode(kind,wire)
+    if not context or not data or context.session~=data.session or context.at~=data.at or L.Identity(context.origin)~=L.Identity(sender)then return false end
+    K.inbox=K.inbox or{};K.inbox[#K.inbox+1]={kind=kind,sender=sender,data=data}
+    while#K.inbox>K.QUEUE_MAX do table.remove(K.inbox,1)end
+    return true,false
+end
+
 -- Same gate as the public profile; the player's own switch comes last.
 function K.Sharing()
     local db=Z.db
