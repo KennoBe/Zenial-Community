@@ -773,7 +773,9 @@ frame:SetScript("OnEvent",function(_,event,...)
     elseif event=="CHAT_MSG_ADDON" then
         -- The presence prefix never reaches A.Receive; a secret or non-string prefix goes the old way.
         local prefix=...
-        if Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then pcall(Z.CrossFactionPresence.OnAddon,...)
+        -- The hidden channel (ChannelBeacon.lua) keeps its own prefix; its lines never reach A.Receive.
+        if Z.ChannelBeacon and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.ChannelBeacon.PREFIX then pcall(Z.ChannelBeacon.OnAddon,...)
+        elseif Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then pcall(Z.CrossFactionPresence.OnAddon,...)
         elseif Z.db then A.Receive(...) end
     elseif event=="SKILL_LINES_CHANGED"or event=="SPELLS_CHANGED"or event:match("^TRADE_SKILL_")then if Z.ProfessionScan then Z.ProfessionScan.OnEvent(event,...)end
     elseif event=="PLAYER_DEAD"or event=="PLAYER_ALIVE"or event=="PLAYER_UNGHOST"or event=="PLAYER_FLAGS_CHANGED"then if Z.PvPHelp then Z.PvPHelp.OnEvent(event,...)end

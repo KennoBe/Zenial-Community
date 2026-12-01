@@ -211,7 +211,7 @@ function LN.OnConnected(r,fresh)
 end
 
 -- ===== Discovery candidates =====
-local SOURCE_PRIORITY={group=90,gateway_group=85,known=75,guild=70,gateway_guild=65,whisper=60,target=60,gateway_contact=50,gateway=20,saved=15}
+local SOURCE_PRIORITY={group=90,gateway_group=85,known=75,guild=70,gateway_guild=65,whisper=60,target=60,gateway_contact=50,channel_mesh=35,channel=30,gateway=20,saved=15}
 LN.SOURCE_PRIORITY=SOURCE_PRIORITY
 local function reportedByMesh(key)
     local peer=key and Z.db.peers[key];local source=LN.sources[key]

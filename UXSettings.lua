@@ -154,9 +154,9 @@ function U.CreateSettings(helpers)
     U.settingsPrivacyFrame:SetPoint('TOPLEFT', 0, -42)
     U.settingsPrivacyFrame:SetSize(856, 414)
     U.profileNetworkFrame = U.settingsPrivacyFrame
-    plate(U.profileNetworkFrame, 0, 0, 548, 268)
-    plate(U.profileNetworkFrame, 562, 0, 288, 348)
-    plate(U.profileNetworkFrame, 0, 280, 548, 68)
+    plate(U.profileNetworkFrame, 0, 0, 548, 280)
+    plate(U.profileNetworkFrame, 562, 0, 288, 360)
+    plate(U.profileNetworkFrame, 0, 292, 548, 68)
     heading(U.profileNetworkFrame, 'Connection', 16, -14, 290)
     U.networkSetupButton = button(U.profileNetworkFrame, 'Community connection', 322, -8, 210, function()
         Z.NetworkSetup.Show()
@@ -164,7 +164,7 @@ function U.CreateSettings(helpers)
     U.profileNetworkText = label(U.profileNetworkFrame, '', 16, -40, 516, 'GameFontHighlight')
     U.profileNetworkText:SetFontObject('GameFontHighlightSmall')
     U.profileNetworkText:SetHeight(16)
-    -- Connection table: one row per kind of connection.
+    -- Connection table: one row per kind of connection (eight with the hidden channel).
     local columns = { { 'Connection', 16, 170 }, { 'Online', 190, 40 }, { 'Status', 234, 130 }, { 'Received', 368, 84 }, { 'Sent', 456, 80 } }
     for _, column in ipairs(columns) do
         local caption = label(U.profileNetworkFrame, K and K.Upper(tr(column[1])) or tr(column[1]), column[2], -62, column[3], 'GameFontHighlightSmall')
@@ -174,8 +174,8 @@ function U.CreateSettings(helpers)
         end
     end
     U.connectionRows = {}
-    for index = 1, 7 do
-        local y = -78 - (index - 1) * 26
+    for index = 1, 8 do
+        local y = -78 - (index - 1) * 25
         local row = {}
         row.name = label(U.profileNetworkFrame, '', 16, y, 170, 'GameFontHighlightSmall')
         row.shared = label(U.profileNetworkFrame, '', 16, y - 12, 170, 'GameFontHighlightSmall')
@@ -209,11 +209,11 @@ function U.CreateSettings(helpers)
         T.Tint(U.settingsVisibleNote, 'SetTextColor', 'dim')
     end
     heading(U.profileNetworkFrame, 'Privacy', 578, -14, 256)
-    heading(U.profileNetworkFrame, 'Diagnostics and backups', 16, -292, 380)
-    button(U.profileNetworkFrame, tr('Aktualisieren'), 16, -314, 140, function()
+    heading(U.profileNetworkFrame, 'Diagnostics and backups', 16, -304, 380)
+    button(U.profileNetworkFrame, tr('Aktualisieren'), 16, -326, 140, function()
         U.RefreshConnectionOverview()
     end)
-    U.profileDiagnosticButton = button(U.profileNetworkFrame, 'Technical details', 166, -314, 175, U.ShowDiagnostics)
+    U.profileDiagnosticButton = button(U.profileNetworkFrame, 'Technical details', 166, -326, 175, U.ShowDiagnostics)
 
     -- Integrations: Addon Manager, Companion, navigation shortcut, notification hints.
     U.settingsToolsFrame = CreateFrame('Frame', nil, p)

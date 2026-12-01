@@ -142,6 +142,15 @@ function S.ConnectionRows()
     local serve=part("serve")
     if(serve.online or 0)>0 then add("For other players","Presence",serve,"ok",tr("Answering"))
     else add("For other players","Presence",serve,"idle",tr("Nobody asking"))end
+    -- Hidden channel (ChannelBeacon.lua): players heard there within the last 10 minutes.
+    local CB=Z.ChannelBeacon
+    if CB and CB.Status then
+        local c=CB.Status();local row={online=c.heard,rx=c.rx,tx=c.tx}
+        if c.state=="joined"then add("Channel",nil,row,"ok",Z.T("Slot %d",c.slot or 0))
+        elseif c.state=="off"then add("Channel",nil,row,"idle",tr("Off"))
+        elseif c.state=="failed"then add("Channel",nil,row,"bad",tr("Not available"))
+        else add("Channel",nil,row,"idle",tr("Waiting"))end
+    end
     return rows
 end
 function S.UserSummary()
