@@ -721,6 +721,8 @@ register("ADDON_ACTION_BLOCKED");register("ADDON_ACTION_FORBIDDEN")
 register("CHAT_MSG_SAY");register("CHAT_MSG_YELL")
 register("CHAT_MSG_WHISPER");register("CHAT_MSG_WHISPER_INFORM")
 register("CHAT_MSG_LOOT")
+-- Realm ticker boss kills (RealmTicker.lua); all rare except the combat start.
+register("ENCOUNTER_END");register("BOSS_KILL");register("CHAT_MSG_COMBAT_HOSTILE_DEATH");register("PLAYER_REGEN_DISABLED")
 frame:SetScript("OnEvent",function(_,event,...)
     local publicLFG=PUBLIC_LFG_EVENTS[event]
     if publicLFG then
@@ -736,6 +738,8 @@ frame:SetScript("OnEvent",function(_,event,...)
     -- Whisper requests to the own open group (WhisperInbox.lua); the whisper still goes on to the presence handling below.
     if(event=="CHAT_MSG_WHISPER"or event=="GROUP_ROSTER_UPDATE")and Z.db and Z.WhisperInbox then pcall(Z.WhisperInbox.OnEvent,event,...)end
     if(event=="PLAYER_TARGET_CHANGED"or event=="PLAYER_REGEN_ENABLED")and Z.CrossFactionTargetBadge then pcall(Z.CrossFactionTargetBadge.Refresh)end
+    -- Realm ticker: a world boss as target is remembered for its death line; the target goes on to the handling below.
+    if event=="PLAYER_TARGET_CHANGED"and Z.db and Z.RealmTicker then pcall(Z.RealmTicker.OnTarget)end
     -- Presence messages (XF3-T06): greetings, pings to targets and whisper partners; a whisper event has no other consumer.
     local presence=Z.CrossFactionPresence
     if presence then
@@ -798,6 +802,9 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.PublicLFG then publicCall(Z.PublicLFG.OnBlocked)end
         if Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnBlocked)end
     elseif event=="CHAT_MSG_LOOT"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnLoot((...))end
+    elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnEncounter(event,...)end
+    elseif event=="CHAT_MSG_COMBAT_HOSTILE_DEATH"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnHostileDeath((...))end
+    elseif event=="PLAYER_REGEN_DISABLED"then if Z.RealmTicker then Z.RealmTicker.OnCombat()end
     elseif event=="CHAT_MSG_SAY"or event=="CHAT_MSG_YELL"then if Z.CrossFaction then pcall(Z.CrossFaction.OnChat,event,...)end
     elseif Z.UI and Z.UI.frame and Z.UI.frame:IsShown() then Z.UI.Refresh() end
 end)

@@ -3,12 +3,14 @@
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local K={QUALITY_MIN=4,OWN_MAX=4,OWN_WINDOW=300,SAME_ITEM_GAP=10,GRATS_OWN_MAX=8,
     QUEUE_MAX=8,ENTRY_MAX_AGE=300,ITEM_WAIT=10,SHOW_GAP=12,SEEN_MAX=64,OWN_KEEP=8,
-    GRATS_BATCH=8,GRATS_GAP=30,GRATS_NAMES=50,GRATS_FROM_MAX=200,RECENT_MAX=16}
+    GRATS_BATCH=8,GRATS_GAP=30,GRATS_NAMES=50,GRATS_FROM_MAX=200,RECENT_MAX=16,
+    SCORE_WORLD=70,SCORE_RAID=45,GROUP_MERGE=900,BOSS_TARGET_KEEP=600,BOSS_COMBAT_WINDOW=60,MEMBERS_MAX=8,MEMBERS_BYTES=400}
 Z.RealmTicker=K
 
 function K.Initialize()
     K.serial=0;K.own={};K.queue={};K.seen={};K.seenOrder={};K.recent={};K.shown={};K.active=false;K.nextShow=0
     K.recentOrder={};K.nextItemRead=0;K.gratsSent={};K.gratsEvent=nil;K.gratsDue=nil;K.gratsShownAt=nil
+    K.bossTarget=nil;K.lastCombat=nil
 end
 K.Initialize()
 
@@ -18,19 +20,47 @@ local function whole(v,min,max)v=type(v)=="string"and#v<=10 and v:match("^%d+$")
 local function stamp(v)local at=whole(v,1,4102444800);local now=A.Now();return at and at<=now+120 and now-at<=300 and at or nil end
 local function eventID(v)return type(v)=="string"and v:match("^%d%d?%d?%d?%d?%d?$")and whole(v,1,999999)and v or nil end
 
--- TE: session, at, event number, type (L find / M maximum level), value (item ID or level), place (W open world / I instance), map ID, class.
-function K.PackEvent(e)return Z.Network3.Pack({e.session,e.at,e.id,e.type,e.value,e.ctx,e.mapID or 0,e.classFile or""})end
+-- A name with given name and surname, as the congratulation target.
+local function fullName(v)return L.Text(v,49)and L.Identity(v)and v:find(" ",1,true)and true or false end
+local function isBoss(t)return t=="R"or t=="W"end
+-- TE: session, at, event number, type (L find / M maximum level / R raid boss / W world boss), value (item ID, level,
+-- encounter ID or NPC ID), place (W open world / I instance), map ID, class. R/W only: leader (empty without group),
+-- group size, the other ZENIAL players of the group (comma separated, at most 8).
+function K.PackEvent(e)
+    local f={e.session,e.at,e.id,e.type,e.value,e.ctx,e.mapID or 0,e.classFile or""}
+    if isBoss(e.type)then f[9]=e.leader or"";f[10]=e.size;f[11]=table.concat(e.members or{},",")end
+    return Z.Network3.Pack(f)
+end
+-- Field 11: empty or up to 8 full names, no name twice, at most 400 characters. nil when invalid.
+local function decodeMembers(v)
+    local out,seen={},{}
+    if v==""then return out end
+    if#v>K.MEMBERS_BYTES then return nil end
+    for name in(v..","):gmatch("([^,]*),")do
+        local key=fullName(name)and L.Identity(name)
+        if not key or seen[key]or#out>=K.MEMBERS_MAX then return nil end
+        seen[key]=true;out[#out+1]=name
+    end
+    return out
+end
 -- TG: session, at, finder, finder's session, event number.
 function K.PackGrats(g)return Z.Network3.Pack({g.session,g.at,g.target,g.targetSession,g.id})end
 function K.Decode(kind,wire)
     local f=Z.Network3 and Z.Network3.Unpack(wire);if not f then return nil end
     if kind=="TE"then
-        if#f~=8 then return nil end
-        local s,at,id,t,ctx,classFile=session(f[1]),stamp(f[2]),eventID(f[3]),f[4],f[6],f[8]
-        if not s or not at or not id or(t~="L"and t~="M")or(ctx~="W"and ctx~="I")then return nil end
-        local value,mapID=whole(f[5],1,t=="L"and 10000000 or 100),whole(f[7],0,1000000)
+        local t=f[4];local boss=isBoss(t)
+        if#f~=(boss and 11 or 8)then return nil end
+        local s,at,id,ctx,classFile=session(f[1]),stamp(f[2]),eventID(f[3]),f[6],f[8]
+        if not s or not at or not id or not(boss or t=="L"or t=="M")or(ctx~="W"and ctx~="I")then return nil end
+        local value,mapID=whole(f[5],1,t=="M"and 100 or 10000000),whole(f[7],0,1000000)
         if not value or not mapID or not(classFile==""or#classFile<=16 and classFile:match("^[A-Z_]+$"))then return nil end
-        return{session=s,at=at,id=id,type=t,value=value,ctx=ctx,mapID=mapID,classFile=classFile}
+        local e={session=s,at=at,id=id,type=t,value=value,ctx=ctx,mapID=mapID,classFile=classFile}
+        if boss then
+            local leader,size,members=f[9],whole(f[10],1,40),decodeMembers(f[11])
+            if not(leader==""or fullName(leader))or not size or not members then return nil end
+            e.leader,e.size,e.members=leader,size,members
+        end
+        return e
     elseif kind=="TG"then
         if#f~=5 then return nil end
         local s,at,target,targetSession,id=session(f[1]),stamp(f[2]),f[3],session(f[4]),eventID(f[5])
@@ -51,7 +81,8 @@ function K.Sharing()
 end
 -- The one place that sends ticker records.
 local function send(kind,wire,priority)return Z.Network3 and Z.Network3.QueuePublic(kind,wire,priority)end
-function K.Report(kind,value,link)
+-- extra (R/W only): {leader=, size=, members=}; members are the other ZENIAL players of the group.
+function K.Report(kind,value,link,extra)
     if not K.Sharing()then return false,"off"end
     local clock=A.Clock();local recent=0
     for _,o in ipairs(K.own)do if clock-o.clock<K.OWN_WINDOW then recent=recent+1 end end
@@ -59,12 +90,89 @@ function K.Report(kind,value,link)
     for _,o in ipairs(K.own)do if o.type==kind and o.value==value and clock-o.clock<K.SAME_ITEM_GAP then return false,"duplicate"end end
     if not session(Z.session)then return false,"network"end
     local id,now=tostring(K.serial+1),A.Now()
-    local wire=K.PackEvent({session=Z.session,at=now,id=id,type=kind,value=value,ctx=A.OpenWorld()and"W"or"I",mapID=A.CurrentMapID(),classFile=Z.me and Z.me.classFile or""})
-    if not send("TE",wire,5)then return false,"network"end
+    local e={session=Z.session,at=now,id=id,type=kind,value=value,ctx=A.OpenWorld()and"W"or"I",mapID=A.CurrentMapID(),classFile=Z.me and Z.me.classFile or""}
+    if isBoss(kind)then
+        extra=extra or{}
+        -- Without the reporter, no name twice, sorted, at most 8.
+        local me,seen,members=L.Identity(Z.me and Z.me.target),{},{}
+        for _,name in ipairs(extra.members or{})do local key=fullName(name)and L.Identity(name)
+            if key and key~=me and not seen[key]then seen[key]=true;members[#members+1]=name end end
+        table.sort(members,function(x,y)return L.Identity(x)<L.Identity(y)end)
+        for i=#members,K.MEMBERS_MAX+1,-1 do members[i]=nil end
+        e.leader=fullName(extra.leader)and extra.leader or"";e.size=L.Int(extra.size,1,40)and extra.size or 1;e.members=members
+    end
+    if not send("TE",K.PackEvent(e),5)then return false,"network"end
     K.serial=K.serial+1
-    table.insert(K.own,1,{id=id,type=kind,value=value,link=link,at=now,clock=clock,count=0,names={},from={},fromCount=0})
+    table.insert(K.own,1,{id=id,type=kind,value=value,link=link,at=now,clock=clock,count=0,names={},from={},fromCount=0,leader=e.leader,size=e.size,members=e.members})
     for i=#K.own,K.OWN_KEEP+1,-1 do K.own[i]=nil end
     return true
+end
+
+-- Boss kills (REALM-TICKER-BOSSES-DESIGN.md). Leader, group size and the other ZENIAL players of the group the client
+-- knows as online (sorted, without the player).
+function K.GroupInfo()
+    local total=A.Call(GetNumGroupMembers);total=L.Int(total,0,40)and total or 0
+    local units={}
+    if total>1 then
+        if A.Call(IsInRaid)==true then for i=1,total do units[#units+1]="raid"..i end
+        else units[1]="player";for i=1,math.min(4,total-1)do units[#units+1]="party"..i end end
+    end
+    local me=L.Identity(Z.me and Z.me.target);local leader,members,seen="",{},{}
+    for _,unit in ipairs(units)do
+        local key,name=A.UnitIdentity(unit)
+        if key and not seen[key]then
+            seen[key]=true
+            if leader==""and A.Call(UnitIsGroupLeader,unit)==true then leader=name end
+            local scope=key~=me and Z.me and L.ScopeKey(name,Z.me.realm,Z.me.faction)
+            if scope and Z.db and Z.db.peers[scope]and Z.IsOnline(scope)then members[#members+1]=name end
+        end
+    end
+    table.sort(members,function(x,y)return L.Identity(x)<L.Identity(y)end)
+    return leader,math.max(1,total),members
+end
+-- Of the player and the ZENIAL players of the group, the alphabetically first one reports.
+function K.IsReporter(members)
+    local me=L.Identity(Z.me and Z.me.target);if not me then return false end
+    for _,name in ipairs(members or{})do local other=L.Identity(name);if other and other<me then return false end end
+    return true
+end
+local function reportBoss(kind,value)
+    local leader,size,members=K.GroupInfo()
+    if not K.IsReporter(members)then return false,"other"end
+    return K.Report(kind,value,nil,{leader=leader,size=size,members=members})
+end
+-- ENCOUNTER_END (encounterID, name, difficultyID, groupSize, success) and BOSS_KILL (encounterID, name). A raid boss
+-- counts only inside a raid, a world boss only in the open world; the same kill from both events is one report.
+function K.OnEncounter(event,...)
+    if not K.Sharing()or not A.Safe(...)then return false end
+    local id=...
+    if event=="ENCOUNTER_END"and select(5,...)~=1 then return false end
+    local data=Z.RealmTickerBosses;local boss=L.Int(id,1,10000000)and data and data.encounters[id]
+    if not boss then return false end
+    local _,instanceType=A.Call(GetInstanceInfo)
+    if not(boss.kind=="R"and instanceType=="raid"or boss.kind=="W"and instanceType=="none")then return false end
+    return reportBoss(boss.kind,id)
+end
+-- Fallback for world bosses without an encounter event: a target the client classifies as world boss in the open
+-- world is remembered; its death line (the client's format string UNITDIESOTHER) during combat reports it.
+function K.OnTarget()
+    if A.Call(UnitClassification,"target")~="worldboss"or not A.OpenWorld()then return end
+    local name,guid=A.Call(UnitName,"target"),A.Call(UnitGUID,"target")
+    local npc=type(guid)=="string"and tonumber(guid:match("^Creature%-[^%-]*%-[^%-]*%-[^%-]*%-[^%-]*%-(%d+)%-"))
+    if not L.Text(name,64)or not L.Int(npc,1,10000000)then return end
+    K.bossTarget={name=name,npc=npc,at=A.Clock()}
+end
+function K.OnCombat()K.lastCombat=A.Clock()end
+function K.OnHostileDeath(message)
+    local boss=K.bossTarget;if not boss then return false end
+    local clock=A.Clock()
+    if clock-boss.at>K.BOSS_TARGET_KEEP then K.bossTarget=nil;return false end
+    if not K.lastCombat or clock-K.lastCombat>K.BOSS_COMBAT_WINDOW then return false end
+    local _,strings=A.MatchFormat(_G.UNITDIESOTHER,message)
+    if not strings or strings[1]~=boss.name then return false end
+    K.bossTarget=nil
+    local data=Z.RealmTickerBosses
+    return reportBoss("W",data and data.worldNpcs[boss.npc]or boss.npc)
 end
 
 -- CHAT_MSG_LOOT. Cheap rejection first (link, ID, quality); only an epic line is matched against the client's own
@@ -126,6 +234,8 @@ end
 function K.Receive(sender,kind,wire,context)
     local data=K.Decode(kind,wire)
     if not context or not data or context.session~=data.session or context.at~=data.at or L.Identity(context.origin)~=L.Identity(sender)then return false end
+    -- The reporter never names himself among the other players of the group.
+    for _,name in ipairs(data.members or{})do if L.Identity(name)==L.Identity(sender)then return false end end
     if kind=="TE"then receiveEvent(sender,data)else receiveGrats(sender,data)end
     return true,false
 end
