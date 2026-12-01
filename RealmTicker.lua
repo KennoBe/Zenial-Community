@@ -82,6 +82,15 @@ end
 -- The one place that sends ticker records.
 local function send(kind,wire,priority)return Z.Network3 and Z.Network3.QueuePublic(kind,wire,priority)end
 -- extra (R/W only): {leader=, size=, members=}; members are the other ZENIAL players of the group.
+-- Keys of received events and of boss kill groups already handled (bounded list, see receiveEvent).
+local function remember(key)
+    K.seen[key]=true;K.seenOrder[#K.seenOrder+1]=key
+    while#K.seenOrder>K.SEEN_MAX do K.seen[table.remove(K.seenOrder,1)]=nil end
+end
+-- One card per group: the same boss, the same leader (or the reporter without a leader) within one 15-minute window.
+local function groupKey(sender,e)
+    return e.type..":"..e.value..":"..(L.Identity(e.leader)or L.Identity(sender))..":"..math.floor(e.at/K.GROUP_MERGE)
+end
 function K.Report(kind,value,link,extra)
     if not K.Sharing()then return false,"off"end
     local clock=A.Clock();local recent=0
@@ -106,6 +115,8 @@ function K.Report(kind,value,link,extra)
     K.serial=K.serial+1
     table.insert(K.own,1,{id=id,type=kind,value=value,link=link,at=now,clock=clock,count=0,names={},from={},fromCount=0,leader=e.leader,size=e.size,members=e.members})
     for i=#K.own,K.OWN_KEEP+1,-1 do K.own[i]=nil end
+    -- Like a shared kill: another report of the same group shows the reporter no card.
+    if isBoss(kind)then remember(groupKey(Z.me and Z.me.target,e))end
     return true
 end
 
@@ -168,7 +179,8 @@ function K.OnHostileDeath(message)
     local boss=K.bossTarget;if not boss then return false end
     local clock=A.Clock()
     if clock-boss.at>K.BOSS_TARGET_KEEP then K.bossTarget=nil;return false end
-    if not K.lastCombat or clock-K.lastCombat>K.BOSS_COMBAT_WINDOW then return false end
+    -- In combat now (a long fight), or combat started or ended at most BOSS_COMBAT_WINDOW seconds ago.
+    if A.Call(UnitAffectingCombat,"player")~=true and(not K.lastCombat or clock-K.lastCombat>K.BOSS_COMBAT_WINDOW)then return false end
     local _,strings=A.MatchFormat(_G.UNITDIESOTHER,message)
     if not strings or strings[1]~=boss.name then return false end
     K.bossTarget=nil
@@ -231,14 +243,6 @@ local function placeName(kind,value,mapID)
     if not L.Int(mapID,1,1000000)then return""end
     local info=A.Call(C_Map and C_Map.GetMapInfo,mapID)
     return A.PublicTable(info)and L.Text(info.name,64)and info.name or""
-end
-local function remember(key)
-    K.seen[key]=true;K.seenOrder[#K.seenOrder+1]=key
-    while#K.seenOrder>K.SEEN_MAX do K.seen[table.remove(K.seenOrder,1)]=nil end
-end
--- One card per group: the same boss, the same leader (or the reporter without a leader) within one 15-minute window.
-local function groupKey(sender,e)
-    return e.type..":"..e.value..":"..(L.Identity(e.leader)or L.Identity(sender))..":"..math.floor(e.at/K.GROUP_MERGE)
 end
 local function namesMe(e)
     local me=L.Identity(Z.me and Z.me.target)

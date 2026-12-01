@@ -2,7 +2,8 @@
 -- (wago.tools DB2 export, enUS and deDE). Do not edit by hand. Regenerate: python _dev/tools/community_boss_data.py
 -- encounters: encounter id = { kind R raid boss / W world boss, instance map id, English and German name }.
 -- maps: instance map id of a raid = its English and German name.
--- worldNpcs: npc id of a world boss = encounter id. Empty: no table of this build gives the npc id of an encounter.
+-- worldNpcs: npc id of a world boss = encounter id, kept in the tool (no table of this build links them).
+-- World bosses are listed by encounter id in the tool: the game data puts them on raid maps of their own.
 ZenialCommunity.RealmTickerBosses = {
     build = '1.60.1.70938',
     encounters = {
@@ -65,15 +66,13 @@ ZenialCommunity.RealmTickerBosses = {
         [1119] = { kind = "R", map = 533, en = "Sapphiron", de = "Saphiron" },
         [1120] = { kind = "R", map = 533, en = "Thaddius", de = "Thaddius" },
         [1121] = { kind = "R", map = 533, en = "The Four Horsemen", de = "Die Vier Reiter" },
-        [3018] = { kind = "R", map = 409, en = "The Molten Core", de = "Der Geschmolzene Kern" },
-        [3026] = { kind = "R", map = 2789, en = "Lord Kazzak", de = "Lord Kazzak" },
-        [3027] = { kind = "R", map = 2791, en = "Azuregos", de = "Azuregos" },
-        [3061] = { kind = "W", map = 0, en = "No Longer in Use", de = "Nicht mehr verwendet" },
-        [3079] = { kind = "R", map = 2804, en = "Prince Thunderaan", de = "Prinz Donneraan" },
-        [3111] = { kind = "R", map = 2832, en = "Emeriss", de = "Emeriss" },
-        [3112] = { kind = "R", map = 2832, en = "Lethon", de = "Lethon" },
-        [3113] = { kind = "R", map = 2832, en = "Taerar", de = "Taerar" },
-        [3114] = { kind = "R", map = 2832, en = "Ysondre", de = "Ysondre" },
+        [3026] = { kind = "W", map = 2789, en = "Lord Kazzak", de = "Lord Kazzak" },
+        [3027] = { kind = "W", map = 2791, en = "Azuregos", de = "Azuregos" },
+        [3079] = { kind = "W", map = 2804, en = "Prince Thunderaan", de = "Prinz Donneraan" },
+        [3111] = { kind = "W", map = 2832, en = "Emeriss", de = "Emeriss" },
+        [3112] = { kind = "W", map = 2832, en = "Lethon", de = "Lethon" },
+        [3113] = { kind = "W", map = 2832, en = "Taerar", de = "Taerar" },
+        [3114] = { kind = "W", map = 2832, en = "Ysondre", de = "Ysondre" },
         [3185] = { kind = "R", map = 2856, en = "Balnazzar", de = "Balnazzar" },
         [3186] = { kind = "R", map = 2856, en = "Solistrasza", de = "Solistrasza" },
         [3187] = { kind = "R", map = 2856, en = "Beatrix", de = "Beatrix" },
@@ -91,11 +90,15 @@ ZenialCommunity.RealmTickerBosses = {
         [509] = { en = "Ruins of Ahn'Qiraj", de = "Ruinen von Ahn'Qiraj" },
         [531] = { en = "Ahn'Qiraj Temple", de = "Tempel von Ahn'Qiraj" },
         [533] = { en = "Naxxramas", de = "Naxxramas" },
-        [2789] = { en = "The Tainted Scar", de = "Faulende Narbe" },
-        [2791] = { en = "Storm Cliffs", de = "Sturmklippen" },
-        [2804] = { en = "The Crystal Vale", de = "Kristalltal" },
-        [2832] = { en = "Nightmare Grove", de = "Alptraumhain" },
         [2856] = { en = "Scarlet Enclave", de = "Scharlachrote Enklave" },
     },
-    worldNpcs = {},
+    worldNpcs = {
+        [6109] = 3027, -- Azuregos
+        [12397] = 3026, -- Lord Kazzak
+        [14435] = 3079, -- Prince Thunderaan
+        [14887] = 3114, -- Ysondre
+        [14888] = 3112, -- Lethon
+        [14889] = 3111, -- Emeriss
+        [14890] = 3113, -- Taerar
+    },
 }

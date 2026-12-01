@@ -740,6 +740,8 @@ frame:SetScript("OnEvent",function(_,event,...)
     if(event=="PLAYER_TARGET_CHANGED"or event=="PLAYER_REGEN_ENABLED")and Z.CrossFactionTargetBadge then pcall(Z.CrossFactionTargetBadge.Refresh)end
     -- Realm ticker: a world boss as target is remembered for its death line; the target goes on to the handling below.
     if event=="PLAYER_TARGET_CHANGED"and Z.db and Z.RealmTicker then pcall(Z.RealmTicker.OnTarget)end
+    -- The end of combat counts for the death line of a world boss too; the event goes on to the quest helper below.
+    if event=="PLAYER_REGEN_ENABLED"and Z.RealmTicker then Z.RealmTicker.OnCombat()end
     -- Presence messages (XF3-T06): greetings, pings to targets and whisper partners; a whisper event has no other consumer.
     local presence=Z.CrossFactionPresence
     if presence then
