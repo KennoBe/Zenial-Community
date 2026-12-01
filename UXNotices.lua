@@ -346,6 +346,95 @@ function U.NotifyPvPHelpEligible()
     f:Show()
     f.hideAt = A.Clock() + 8
 end
+-- Realm ticker (RealmTicker.lua): a find of another player and the congratulations for an own one.
+-- Neither card goes into the bell; only the congratulations play the notice sound.
+local function tickerWhat(kind, value, link)
+    if kind == 'M' then
+        return Z.T('Level %d reached', value)
+    end
+    if type(link) ~= 'string' and L.Int(value, 1, 10000000) then
+        -- Own find reported before the item was cached: look the link up now.
+        local _, cached = A.Call(C_Item and C_Item.GetItemInfo or GetItemInfo, value)
+        link = cached
+    end
+    return type(link) == 'string' and link or ''
+end
+local function tickerZone(mapID)
+    if not L.Int(mapID, 1, 1000000) then
+        return ''
+    end
+    local info = A.Call(C_Map and C_Map.GetMapInfo, mapID)
+    return A.PublicTable(info) and L.Text(info.name, 64) and info.name or ''
+end
+local function ensureTickerToast()
+    if U.tickerToast then
+        return U.tickerToast
+    end
+    local f = U.NewNotice('ZenialCommunityTickerNotice', 96)
+    U.tickerToast = f
+    f.skipHistory = true
+    f.heading:SetText(tr('Realm ticker'))
+    f:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
+    -- Left click congratulates; right click and the close button only dismiss.
+    f:SetScript('OnClick', function(self, mouseButton)
+        if mouseButton ~= 'RightButton' and self.entryKey and Z.RealmTicker then
+            Z.RealmTicker.Congratulate(self.entryKey)
+        end
+        self:Hide()
+    end)
+    return f
+end
+function U.ShowTicker(entry)
+    if type(entry) ~= 'table' then
+        return
+    end
+    local f = ensureTickerToast()
+    local name = entry.origin or ''
+    local hex = T and T.ClassColorHex and type(entry.classFile) == 'string' and entry.classFile ~= '' and T.ClassColorHex(entry.classFile)
+    local lines = { hex and '|cff' .. hex .. name .. '|r' or name }
+    local what, zone = tickerWhat(entry.type, entry.value, entry.link), tickerZone(entry.mapID)
+    if what ~= '' then
+        lines[#lines + 1] = what
+    end
+    if zone ~= '' then
+        lines[#lines + 1] = zone
+    end
+    lines[#lines + 1] = tr('Click to congratulate')
+    f.text:SetText(table.concat(lines, '\n'))
+    f.entryKey = entry.key
+    f.hideAt = A.Clock() + 8
+    f:Show()
+end
+function U.ShowTickerGrats(own)
+    if type(own) ~= 'table' or not L.Int(own.count, 1, 1000) then
+        return
+    end
+    local f = U.tickerGratsToast
+    if not f then
+        f = U.NewNotice('ZenialCommunityTickerGratsNotice', 96)
+        U.tickerGratsToast = f
+        f.skipHistory = true
+        f.heading:SetText(tr('Congratulations'))
+        f:SetScript('OnClick', function(self)
+            self:Hide()
+        end)
+    end
+    local names = type(own.names) == 'table' and own.names or {}
+    local lines = { own.count == 1 and Z.T('%s congratulates you', names[1] or '') or Z.T('%d players congratulate you', own.count) }
+    local what = tickerWhat(own.type, own.value, own.link)
+    if what ~= '' then
+        lines[#lines + 1] = what
+    end
+    if own.count >= 2 and names[1] then
+        local who = names[2] and names[1] .. ', ' .. names[2] or names[1]
+        lines[#lines + 1] = own.count > 2 and who .. ' ' .. Z.T('and %d more', own.count - 2) or who
+    end
+    f.text:SetText(table.concat(lines, '\n'))
+    local now = A.Clock()
+    f.hideAt = now + 10
+    f:Show()
+    playNoticeSound(now)
+end
 -- True when the entry's target still exists; read-only, so a failed link changes nothing.
 local function updateTarget(entry)
     local peer, id = entry.peer, entry.id
@@ -593,6 +682,16 @@ function U.TickNotices(now)
         f:Hide()
     end
     f = U.addonVersionToast
+    if f and f.hideAt and now >= f.hideAt and not f.hovered then
+        f.hideAt = nil
+        f:Hide()
+    end
+    f = U.tickerToast
+    if f and f.hideAt and now >= f.hideAt and not f.hovered then
+        f.hideAt = nil
+        f:Hide()
+    end
+    f = U.tickerGratsToast
     if f and f.hideAt and now >= f.hideAt and not f.hovered then
         f.hideAt = nil
         f:Hide()

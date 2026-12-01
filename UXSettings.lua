@@ -224,7 +224,7 @@ function U.CreateSettings(helpers)
     plate(U.settingsToolsFrame, 0, 0, 270, 112)
     plate(U.settingsToolsFrame, 282, 0, 568, 112)
     plate(U.settingsToolsFrame, 0, 124, 850, 44)
-    plate(U.settingsToolsFrame, 0, 180, 850, 96)
+    plate(U.settingsToolsFrame, 0, 180, 850, 148)
     heading(U.settingsToolsFrame, 'Addon Manager', 16, -14, 240)
     U.settingsAddon = button(U.settingsToolsFrame, tr('Open Addon Manager'), 16, -40, 238, function() U.Navigate('addons') end)
     U.settingsAddon:SetEnabled((U.addonAvailableCount or 0) > 0)
@@ -257,8 +257,21 @@ function U.CreateSettings(helpers)
         U.Message(tr(on and 'Notices for new groups of followed activities are on.' or 'Notices for new groups of followed activities are off. They stay in the bell.'))
     end)
     U.groupNoticesOption:SetChecked(not Z.ui or Z.ui.finderNotices ~= false)
-    label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -244, 800, 'GameFontHighlightSmall')
-    label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 16, -274, 800, 'GameFontHighlightSmall')
+    -- Realm ticker (RealmTicker.lua): cards about finds of others, and reporting the player's own.
+    U.tickerOption = checkbox(U.settingsToolsFrame, tr('Show the realm ticker'), 12, -240, 520, function(self)
+        if Z.ui then
+            Z.ui.ticker = self:GetChecked() == true
+        end
+    end)
+    U.tickerOption:SetChecked(not Z.ui or Z.ui.ticker ~= false)
+    U.tickerShareOption = checkbox(U.settingsToolsFrame, tr('Report my own finds and milestones'), 12, -266, 520, function(self)
+        if Z.ui then
+            Z.ui.tickerShare = self:GetChecked() == true
+        end
+    end)
+    U.tickerShareOption:SetChecked(not Z.ui or Z.ui.tickerShare ~= false)
+    label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
+    label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 16, -326, 800, 'GameFontHighlightSmall')
 
     -- History and categories (the categories button is added by CategorySettingsUI.lua at 430, -52).
     U.settingsDataFrame = CreateFrame('Frame', nil, p)
