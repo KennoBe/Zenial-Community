@@ -38,7 +38,7 @@ function C.Stop(reason)
     if Z.Events then Z.Events.Reset()end
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
     C.inventoryDirty=true;C.inventoryCollectedAt=nil;C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
-    C.communityParts=nil;C.v2=nil;C.digestDue=nil;C.digestPending=nil;C.questsCheckedAt=nil
+    C.communityParts=nil;C.v2=nil;C.digestDue=nil;C.digestPending=nil;C.questsCheckedAt=nil;C.portrait=nil
     if C.SetActive then C.SetActive(C.debugPixel==true)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0;C.positionSent=nil
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
@@ -68,6 +68,7 @@ function C.Initialize()
     s.eventTypes=type(s.eventTypes)=='table'and s.eventTypes or{}
     s.categories.map=s.categories.position -- Map texture references share the position opt-in.
     s.categories.mapcatalog=s.categories.position
+    s.categories.portrait=s.categories.character -- The model picture of the recap shares the character opt-in.
     s.categories.itemdetails=s.categories.inventory or s.categories.character
     s.transport='pixel' -- an old profile with the chat-log transport never starts it again
     C.settings=s;C.source=P.Source(Z.me.key);C.stats={sent=0,automatic=0};C.Stop()
@@ -90,7 +91,7 @@ function C.BeginSession()
     -- The caps of the link file read at loading count for every session of this load (CompanionLinkReader.lua).
     C.v2=Z.CompanionLink~=nil and Z.CompanionLink.Caps().digest==true
     C.communityParts=nil;C.questsCheckedAt=nil;C.digestCursor=1;C.digestPending=nil
-    C.chatRows={};C.chatCounter=0;C.chatDropped=0
+    C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.portrait=nil
     C.questPoints={}
     if C.Pixel and not C.debugPixel then C.Pixel.Stop();C.Pixel.packets=0 end
     C.cursor=1;C.state='unverified';C.reason='';C.running=true;C.nextSend=0;C.startedAt=A.Clock();C.blockedCall=nil
@@ -115,6 +116,7 @@ function C.SetExportEnabled(enabled)
         for _,topic in ipairs(C.TOPICS)do C.settings.categories[topic]=true end
         C.settings.categories.questareas=C.settings.questAreasEnabled==true
         C.settings.categories.events=C.settings.eventsEnabled==true
+        C.settings.categories.portrait=C.settings.categories.character
         C.settings.transport='pixel'
     end
     return C.Enable(enabled)
@@ -131,6 +133,7 @@ function C.SetCategory(topic,enabled)
         for _,related in ipairs({'map','mapcatalog'})do C.settings.categories[related]=enabled==true;C.jobs[related]=nil;C.latest[related]=nil;C.signatures[related]=nil;C.due[related]=0 end
         C.mapCatalogIDs=nil
     end
+    if topic=='character'then C.settings.categories.portrait=enabled==true;C.portrait=nil end
     if topic=='inventory'or topic=='character'then
         C.settings.categories.itemdetails=C.settings.categories.inventory or C.settings.categories.character
         C.jobs.itemdetails=nil;C.latest.itemdetails=nil;C.signatures.itemdetails=nil;C.due.itemdetails=0;C.itemDetailSent={}
@@ -171,6 +174,29 @@ function C.SendEvents(slots)
         end
     end
     return used
+end
+-- The model picture of the recap (RecapPortrait.lua, topic portrait): one line per phase {id, phase, x, y, w, h}, the
+-- rectangle in physical window pixels. It needs the identity and the consent of the session first (the Companion takes
+-- nothing before) and is shown in PORTRAIT_REPEAT passes in a row with one sequence, so a lost packet does not lose it.
+local PORTRAIT_REPEAT=3
+function C.SendPortrait(data)
+    if not C.running or not C.settings or C.settings.categories.portrait~=true or type(data)~='table'then C.portrait=nil;return false end
+    C.portrait={data=data,shown=0};return true
+end
+function C.PortraitSentAt()return C.portrait and C.portrait.sentAt or nil end
+-- Lines used in this pass (0 or 1), nil when sending stopped the export.
+function C.SendPortraitLine(clock)
+    local portrait=C.portrait
+    if not C.finished.identity or not C.finished.policy or portrait.shown>=PORTRAIT_REPEAT then return 0 end
+    if not portrait.line then
+        local ok,body=pcall(P.Json,{origin='timer',uptime=A.Clock(),data=portrait.data})
+        local lines=ok and P.Frames(C.source,C.session,C.sequence+1,'portrait',A.Now(),body)
+        if not lines or#lines~=1 then C.portrait=nil;return 0 end
+        C.sequence=C.sequence+1;portrait.line=lines[1]
+    end
+    if not C.SendLine(portrait.line,'timer')then return nil end
+    portrait.shown=portrait.shown+1;portrait.sentAt=portrait.sentAt or clock
+    return 1
 end
 -- Seconds between full inventories. The pixel stream is one-way and slow, so between two full
 -- comparisons only changes are sent; the full one repairs a lost change or a late receiver.
@@ -584,6 +610,10 @@ function C.Tick()
     if clock<C.nextSend then return end;C.nextSend=clock+.15
     C.Pixel.BeginBatch()
     local slots=3
+    -- The model picture of the recap (RecapPortrait.lua) goes before every other topic while its field is shown.
+    if C.portrait then
+        local sent=C.SendPortraitLine(clock);if sent==nil then return end;slots=slots-sent
+    end
     local used=C.SendEvents(slots);if not used then return end;slots=slots-used
     if C.v2 and slots>0 and clock>=(C.digestDue or 0)and C.finished.identity and C.finished.policy then
         -- Counted from the due time, so a line that waited for the send pace or a repeated policy does not shift the next ones.

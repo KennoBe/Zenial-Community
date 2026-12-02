@@ -231,10 +231,14 @@ function U.CreateSettings(helpers)
     button(U.settingsToolsFrame, tr('Zenial Deck'), 550, -40, 284, function() if Z.DeckUI then Z.DeckUI.Show() end end)
     U.settingsCompanionSummary = label(U.settingsToolsFrame, '', 298, -76, 330, 'GameFontHighlightSmall')
     U.settingsCompanionSummary:SetHeight(28)
-    -- The Companion reads the recap from the SavedVariables file, which the game writes on a reload.
+    -- The Companion reads the recap from the SavedVariables file, which the game writes on a reload. With the export
+    -- on and the character consent given, the model picture comes first and its field offers the reload (RecapPortrait.lua).
     U.settingsRecapSave = button(U.settingsToolsFrame, tr('Save for recap'), 640, -72, 194, function()
         if Z.Adapter.Call(InCombatLockdown) == true then
             U.Message(tr('Not possible in combat.'))
+            return
+        end
+        if Z.RecapPortrait and Z.RecapPortrait.Start() then
             return
         end
         ReloadUI()
