@@ -81,9 +81,16 @@ function K.Sharing()
 end
 -- The one place that sends ticker records: the public mesh (which keeps its own autoDiscovery gate) and the hidden
 -- channel. Accepted when either path takes it; a record that arrives over both shows once (see receiveEvent).
-local function send(kind,wire,priority)
+local function send(kind,wire,priority,e)
     local mesh=Z.Network3 and Z.Network3.QueuePublic(kind,wire,priority)
-    local channel=Z.ChannelBeacon and Z.ChannelBeacon.Publish(kind,wire)
+    local CB=Z.ChannelBeacon
+    local channel=CB and CB.Publish(kind,wire)
+    -- A boss kill with many long names can exceed one channel line: the channel gets it with names cut from the end.
+    if not channel and CB and CB.State()=="joined"and e and e.members and#e.members>0 then
+        local copy,names={},{};for k,v in pairs(e)do copy[k]=v end;for i,v in ipairs(e.members)do names[i]=v end
+        copy.members=names
+        while not channel and#names>0 do names[#names]=nil;channel=CB.Publish(kind,K.PackEvent(copy))end
+    end
     return mesh or channel or nil
 end
 -- extra (R/W only): {leader=, size=, members=}; members are the other ZENIAL players of the group.
@@ -116,7 +123,7 @@ function K.Report(kind,value,link,extra)
         for i=#members,K.MEMBERS_MAX+1,-1 do members[i]=nil end
         e.leader=fullName(extra.leader)and extra.leader or"";e.size=L.Int(extra.size,1,40)and extra.size or 1;e.members=members
     end
-    if not send("TE",K.PackEvent(e),5)then return false,"network"end
+    if not send("TE",K.PackEvent(e),5,e)then return false,"network"end
     K.serial=K.serial+1
     table.insert(K.own,1,{id=id,type=kind,value=value,link=link,at=now,clock=clock,count=0,names={},from={},fromCount=0,leader=e.leader,size=e.size,members=e.members})
     for i=#K.own,K.OWN_KEEP+1,-1 do K.own[i]=nil end
