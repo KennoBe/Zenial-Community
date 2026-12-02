@@ -29,7 +29,7 @@ function C.Stop(reason)
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
     C.inventoryDirty=true;C.inventoryCollectedAt=nil;C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
     if C.SetActive then C.SetActive(C.debugPixel==true)end
-    C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0
+    C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0;C.positionSent=nil
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
     changed()
 end
@@ -68,7 +68,7 @@ function C.BeginSession()
     C.settings.sessionSequence=(tonumber(C.settings.sessionSequence)or 0)%1000000000+1
     C.session=string.format('%.0f.%d.%.0f',A.Now(),C.settings.sessionSequence,math.floor(A.Clock()*1000))
     C.inventoryDirty=true;C.inventoryCollectedAt=nil
-    C.sequence=0;C.jobs={};C.latest={};C.inventoryParts=nil;C.finished={};C.signatures={};C.due={};C.stats={sent=0,automatic=0}
+    C.sequence=0;C.jobs={};C.latest={};C.inventoryParts=nil;C.finished={};C.signatures={};C.due={};C.positionRenewAt=0;C.positionSent=nil;C.stats={sent=0,automatic=0}
     C.itemDetailSent={}
     if Z.Events then Z.Events.Reset()end
     C.questScanDue=0;if C.QuestAreas then C.QuestAreas.Reset()end
@@ -326,6 +326,32 @@ function C.SendLine(line,origin)
     C.stats.sent=C.stats.sent+1;if origin=='timer'then C.stats.automatic=C.stats.automatic+1 end
     C.lastSend=A.Now();return true
 end
+-- Position goes to the Companion only when something visible changed, not every second. The group
+-- entries carry a read time that changes constantly, so the plain signature would always differ.
+-- Map coordinates are 0..1 fractions of the map: .0005 is about 1 to 2 yards on a zone map, below one
+-- step of a running character (about 1.75 yards per .25 s), so running arrives with every read
+-- while standing sends nothing. Facing: .06 rad is about 3.5 degrees.
+local MOVE_STEP,FACING_STEP,POSITION_RENEW=.0005,.06,4
+-- A renewal every 4 s keeps the Companion map under its 10 s "last known location" limit even when one packet is lost.
+local function positionSnapshot(data)
+    local group={};for _,m in ipairs(data.group or{})do group[m.key or m.target or'']={x=m.x,y=m.y}end
+    local i=data.instance
+    return{available=data.available,mapID=data.mapID,area=data.area,subzone=data.subzone,instanceID=i and i.id,x=data.x,y=data.y,facing=data.facing,facingAvailable=data.facingAvailable,group=group}
+end
+local function moved(a,b)return a==nil~=(b==nil)or a~=nil and math.abs(a-b)>=MOVE_STEP end
+local function positionChanged(data)
+    local last=C.positionSent;local now=positionSnapshot(data)
+    if not last then return true,now end
+    for _,key in ipairs({'available','mapID','area','subzone','instanceID','facingAvailable'})do if now[key]~=last[key]then return true,now end end
+    if moved(now.x,last.x)or moved(now.y,last.y)then return true,now end
+    if now.facing~=nil and last.facing~=nil then
+        local d=math.abs(now.facing-last.facing);if d>math.pi then d=2*math.pi-d end
+        if d>=FACING_STEP then return true,now end
+    end
+    for key,m in pairs(now.group)do local o=last.group[key];if not o or moved(m.x,o.x)or moved(m.y,o.y)then return true,now end end
+    for key in pairs(last.group)do if not now.group[key]then return true,now end end
+    return false,now
+end
 function C.Tick()
     if C.debugPixel then C.DebugTick();return end
     if not C.running or not C.settings or not C.settings.enabled then return end
@@ -342,7 +368,7 @@ function C.Tick()
     -- Big topics are stretched while fighting, so they do not add to the combat frame time.
     local fighting=A.Call(InCombatLockdown)==true
     for topic,interval in pairs(intervals)do
-        if topic=='identity'or topic=='policy'then interval=10 elseif topic=='position'then interval=.25 elseif topic=='heartbeat'then interval=2 end
+        if topic=='position'then interval=.25 elseif topic=='heartbeat'then interval=2 end
         if fighting and heavyTopics[topic]then interval=interval*3 end
         if clock>=(C.due[topic]or 0)and(topic=='identity'or topic=='policy'or topic=='heartbeat'or C.settings.categories[topic])then
             C.due[topic]=clock+interval
@@ -361,11 +387,16 @@ function C.Tick()
                 if topic=='inventory'and not skip then C.inventoryCollectedAt=clock;C.inventoryDirty=not ok or type(data)~='table'or data.available~=true end
                 if skip then
                 elseif ok and type(data)=='table'then
-                    local renew=topic=='position'and clock>=(C.positionRenewAt or 0)
+                    if topic=='position'then
+                        local changed,snapshot=positionChanged(data)
+                        if changed or clock>=(C.positionRenewAt or 0)then
+                            C.Queue(topic,data,true);C.positionSent=snapshot;C.positionRenewAt=clock+POSITION_RENEW
+                        end
+                    else
                     local prior=C.finished[topic]
                     local replay=topic~='inventory'and prior and clock-(prior.sentAt or 0)>=20
-                    C.Queue(topic,data,renew or topic=='identity'or replay or topic=='inventory'and not C.inventoryParts and C.finished.inventory and clock-C.finished.inventory.fullAt>=inventoryFullAfter())
-                    if renew then C.positionRenewAt=clock+1 end
+                    C.Queue(topic,data,topic=='identity'or replay or topic=='inventory'and not C.inventoryParts and C.finished.inventory and clock-C.finished.inventory.fullAt>=inventoryFullAfter())
+                    end
                 elseif not ok then C.reason='Data unavailable: '..topic end
             end
         end
