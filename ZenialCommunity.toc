@@ -38,6 +38,7 @@ Rivalry.lua
 RealmTickerBosses.lua
 RealmTicker.lua
 Recap.lua
+RecapWorld.lua
 History.lua
 UIState.lua
 Notifications.lua
