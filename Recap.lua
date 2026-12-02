@@ -43,6 +43,8 @@ end
 -- Starts the month block of the current month and the money baseline.
 function R.Initialize(root,key)
     R.months,R.lastMoney,R.key=nil,nil,nil
+    -- Companion topic "recap" (Companion.lua). CompanionTelemetry.lua loads after this file, so it is attached here.
+    if Z.CompanionTelemetry then Z.CompanionTelemetry.recap=R.Export end
     if Z.offlineOnly or type(root)~="table"or not L.Text(key,260)then return end
     local raw=root.recap
     local store={version=R.VERSION,characters={}}

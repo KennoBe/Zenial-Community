@@ -2,7 +2,7 @@
 local Z,A,L=ZenialCommunity,ZenialCommunity.Adapter,ZenialCommunity.Logic
 local P,T=Z.CompanionProtocol,Z.CompanionTelemetry
 local C={};Z.Companion=C
-C.TOPICS={'position','map','inventory','quests','character','community','materials','activities','private','groups','requests','notifications','chat','player','itemdetails','mapcatalog','questareas','progress','bindings','pvp','deckslots'}
+C.TOPICS={'position','map','inventory','quests','character','community','materials','activities','private','groups','requests','notifications','chat','player','itemdetails','mapcatalog','questareas','progress','bindings','pvp','deckslots','recap'}
 -- Seconds between two collections of a topic. Map, position, inventory and messages stay fast;
 -- quests within ten seconds; data that rarely changes is collected less often, because each
 -- collection builds and compares the whole topic.
@@ -13,6 +13,8 @@ intervals.itemdetails=1
 intervals.mapcatalog=.5;intervals.questareas=5
 intervals.progress=5
 intervals.bindings=10;intervals.pvp=2;intervals.deckslots=10
+-- The monthly recap changes slowly and is only needed when the recap page draws a card.
+intervals.recap=60
 local heavyTopics={community=true,materials=true,activities=true,private=true}
 local incomingEvents={'CHAT_MSG_PARTY','CHAT_MSG_PARTY_LEADER','CHAT_MSG_RAID','CHAT_MSG_RAID_LEADER','CHAT_MSG_RAID_WARNING','CHAT_MSG_INSTANCE_CHAT','CHAT_MSG_INSTANCE_CHAT_LEADER','CHAT_MSG_GUILD','CHAT_MSG_OFFICER','CHAT_MSG_WHISPER','CHAT_MSG_BN_WHISPER','CHAT_MSG_WHISPER_INFORM','CHAT_MSG_BN_WHISPER_INFORM'}
 local incomingSet={};for _,event in ipairs(incomingEvents)do incomingSet[event]=true end
