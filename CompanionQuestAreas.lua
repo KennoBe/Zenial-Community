@@ -8,6 +8,7 @@ local function state(value,reason)if B.state~=value or B.reason~=reason then B.s
 function B.Reset()
     if B.frame then pcall(B.frame.Hide,B.frame)end
     B.job=nil;B.cache={};B.signatures={};B.maps={};B.ids={};B.cursor=0;B.context=nil;B.mapID=0;B.nextCheck=0;B.failed=false;B.calls=0;B.maxStepMs=0;B.completed=0;B.state='off';B.reason=nil;B.phase='idle'
+    B.heldKey=nil;B.sent={};B.shown=nil;B.rotateAt=0
 end
 function B.Fail(reason)
     B.inCall=false;B.failed=true;B.job=nil;if B.frame then pcall(B.frame.Hide,B.frame)end;state('blocked',reason)
@@ -143,10 +144,23 @@ function B.Tick()
     end)
     if not ok then B.Fail(type(err)=='string'and err:match('([%w%-]+)$')or'native-api-error')end
 end
+-- The Companion keeps the entries it got only while context and map stay the same, and takes at most two per message.
+-- An entry it does not hold yet (new or changed) goes out at once, two at a time; otherwise the message keeps its
+-- entries and the next held entry takes their place at most every 20 s, so an unchanged state gives the same message.
+local ROTATE_EVERY=20
 function B.Read()
-    local entries=P.Array();local ready={}
+    local ready={}
     for _,id in ipairs(B.ids or{})do if B.cache[id]then ready[#ready+1]=B.cache[id]end end
-    if #ready>0 then B.cursor=(B.cursor or 0)%#ready+1;entries[1]=ready[B.cursor]end
+    local held=tostring(B.context)..'|'..tostring(B.mapID)
+    if B.heldKey~=held then B.heldKey=held;B.sent={};B.shown=nil end
+    local entries=P.Array();local now=A.Clock()
+    for _,entry in ipairs(ready)do if#entries<2 and B.sent[entry.questID]~=entry then entries[#entries+1]=entry end end
+    if#entries>0 then
+        for _,entry in ipairs(entries)do B.sent[entry.questID]=entry end
+        B.shown=entries;B.rotateAt=now+ROTATE_EVERY
+    elseif#ready>0 and(not B.shown or now>=(B.rotateAt or 0))then
+        B.cursor=(B.cursor or 0)%#ready+1;entries[1]=ready[B.cursor];B.shown=entries;B.rotateAt=now+ROTATE_EVERY
+    elseif#ready>0 then entries=B.shown end
     return{enabled=C.settings and C.settings.questAreasEnabled==true,state=B.state or'off',reason=B.reason,phase=B.phase,mapID=B.mapID or 0,context=B.context or'',questIDs=P.Array(B.ids),entries=entries,
         completed=B.completed or 0,total=#(B.ids or{}),calls=B.calls or 0,maxStepMs=math.floor((B.maxStepMs or 0)*1000)/1000,source='native-questpoi-raster'}
 end

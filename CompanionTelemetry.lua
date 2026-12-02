@@ -130,6 +130,8 @@ function T.character()
     return{available=true,equipment=equipment,stats=stats,armor=armor,money=number(A.Call(GetMoney)),weapons={minDamage=number(low),maxDamage=number(high),offMinDamage=number(offLow),offMaxDamage=number(offHigh),
         attackPower=number(base)and number(positive)and number(negative)and base+positive+negative or nil,speed=number(speed),offSpeed=number(offSpeed),crit=number(A.Call(GetCritChance))}}
 end
+-- Encoded size of every member row, taken from the size check below: the community parts are cut by it without encoding the rows again.
+T.rowBytes=setmetatable({},{__mode='k'})
 function T.community()
     local rows=P.Array();local now=A.Now();local count,bytes=0,0;local truncated=false
     local offers=P.Array();local offerBytes=0;local offersTruncated=false
@@ -155,7 +157,7 @@ function T.community()
             local legacy=peer and peer.location and peer.location.mapID==mapID and peer.location
             row.location={mapID=mapID,area=text(field(info,'name'))or legacy and text(legacy.area),subzone=not presence and legacy and text(legacy.subzone)or'',at=presence and number(presence.at)or legacy and number(legacy.at)}
             if presence and presence.instanceID and Z.DungeonData then row.position=nil;row.location={instanceID=presence.instanceID,area=Z.DungeonData.Name(presence.instanceID),entrance=Z.DungeonData.Entrance(presence.instanceID),at=presence.at}end
-            local size=#P.Json(row);if bytes+size>48000 or count>=1000 then truncated=true;break end
+            local size=#P.Json(row);T.rowBytes[row]=size;if bytes+size>48000 or count>=1000 then truncated=true;break end
             rows[#rows+1]=row;count=count+1;bytes=bytes+size+1
             local market=peer and peer.data and peer.data.market or{}
             for i=1,math.min(3,#market)do local offer=market[i]

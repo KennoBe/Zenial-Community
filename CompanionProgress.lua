@@ -243,7 +243,7 @@ function R.Initialize()
     if type(record)~='table'then record={startedAt=A.Now(),days={}};root.progress.characters[key]=record end
     if type(record.days)~='table'then return end
     if R.record==record then return end -- slash commands may initialize the addon again.
-    R.record=record;R.pending={};R.hints={};R.intents={};R.takes={};R.money=nil;R.level=nil;R.ranks=nil;R.skillDue=0;R.cursor=0;R.turn=false;R.active=false
+    R.record=record;R.pending={};R.hints={};R.intents={};R.takes={};R.money=nil;R.level=nil;R.ranks=nil;R.skillDue=0;R.cursor=0;R.olderKey=nil;R.olderDue=0;R.active=false
     R.xpFormats={}
     for key,format in pairs(_G)do
         if type(key)=='string'and key:match('^COMBATLOG_XPGAIN_')and not key:find('QUEST',1,true)and not key:find('UNNAMED',1,true)and text(format)then R.xpFormats[#R.xpFormats+1]=format end
@@ -276,12 +276,20 @@ function R.Export()
     if not R.record then return{available=false}end
     R.Sample();R.Flush()
     local keys={};local current=day();for key in pairs(R.record.days)do if key~=current then keys[#keys+1]=key end end;table.sort(keys,function(a,b)return a>b end)
-    local key=current
-    if R.turn and#keys>0 then R.cursor=R.cursor%#keys+1;key=keys[R.cursor]end
-    R.turn=not R.turn
-    local source=bucket(key);local row={}
-    for field,value in pairs(source)do row[field]=value end
-    row.professions=P.Array();for _,skill in ipairs(source.professions)do row.professions[#row.professions+1]={id=skill.id,name=skill.name,points=skill.points}end
-    return{available=true,version=1,startedAt=R.record.startedAt,entries=P.Array({row})}
+    -- The current day changes the message only with its revision; one older day stays with it and the next older
+    -- day takes its place at most once a minute (the Companion keeps every day it got, the higher revision wins).
+    local now=A.Clock()
+    if#keys==0 then R.olderKey=nil
+    elseif not R.olderKey or not R.record.days[R.olderKey]or R.olderKey==current or now>=(R.olderDue or 0)then
+        R.cursor=R.cursor%#keys+1;R.olderKey=keys[R.cursor];R.olderDue=now+60
+    end
+    local function copy(key)
+        local source=bucket(key);local row={}
+        for field,value in pairs(source)do row[field]=value end
+        row.professions=P.Array();for _,skill in ipairs(source.professions)do row.professions[#row.professions+1]={id=skill.id,name=skill.name,points=skill.points}end
+        return row
+    end
+    local entries=P.Array({copy(current)});if R.olderKey then entries[2]=copy(R.olderKey)end
+    return{available=true,version=1,startedAt=R.record.startedAt,entries=entries}
 end
 Z.CompanionTelemetry.progress=R.Export

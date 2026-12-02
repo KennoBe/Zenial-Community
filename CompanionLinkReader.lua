@@ -30,9 +30,14 @@ local function parse(t)
         for k,v in pairs(entry)do local check=FIELDS[k];if not check or not check(v)then return nil end;row[k]=v end
         chars[source]=row
     end
-    return{gen=t.gen,chars=chars}
+    local caps={};for cap in t.caps:gmatch('[^,]+')do caps[cap]=true end
+    return{gen=t.gen,chars=chars,caps=caps}
 end
 do local ok,file=pcall(parse,raw);K.file=ok and file or nil end
+-- What the Companion that wrote the file understands ("digest": COMPANION-STRIP-STEP2-DESIGN.md). It stays for the whole
+-- load session, also without an own character entry and after the first export session; no valid file: nothing.
+K.caps=K.file and K.file.caps or{}
+function K.Caps()return K.caps end
 raw=nil
 
 -- Called when an export session starts: only the first session after loading and only the own entry.

@@ -16,6 +16,14 @@ intervals.mapcatalog=.5;intervals.questareas=5
 intervals.progress=5
 intervals.bindings=10;intervals.pvp=2;intervals.deckslots=10
 local heavyTopics={community=true,materials=true,activities=true,private=true}
+-- Step 2 (COMPANION-STRIP-STEP2-DESIGN.md). With a Companion that names "digest" in its link file (v2) one line every
+-- ten seconds names the messages that still hold, an unchanged topic is sent again after 120 s instead of 20 s, and the
+-- community travels in parts and changes. Without it (v1) the export works as before.
+local DIGEST_EVERY,REPLAY_V1,REPLAY_V2,COMMUNITY_FULL_AFTER=10,20,120,600
+local NOT_HELD={position=true,heartbeat=true,events=true,digest=true,chat=true,inventory=true,identity=true,policy=true}
+-- Fields that change with every collection without a real change. The signature leaves them out; the message keeps them.
+local VOLATILE={inventory={'observedAt'},questareas={'calls','maxStepMs','phase'}}
+local VOLATILE_V2={quests={'objectivesObservedAt'}}
 local incomingEvents={'CHAT_MSG_PARTY','CHAT_MSG_PARTY_LEADER','CHAT_MSG_RAID','CHAT_MSG_RAID_LEADER','CHAT_MSG_RAID_WARNING','CHAT_MSG_INSTANCE_CHAT','CHAT_MSG_INSTANCE_CHAT_LEADER','CHAT_MSG_GUILD','CHAT_MSG_OFFICER','CHAT_MSG_WHISPER','CHAT_MSG_BN_WHISPER','CHAT_MSG_WHISPER_INFORM','CHAT_MSG_BN_WHISPER_INFORM'}
 local incomingSet={};for _,event in ipairs(incomingEvents)do incomingSet[event]=true end
 local defaultCategories={position=true,inventory=true,quests=true,character=true,community=true,activities=true}
@@ -30,6 +38,7 @@ function C.Stop(reason)
     if Z.Events then Z.Events.Reset()end
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
     C.inventoryDirty=true;C.inventoryCollectedAt=nil;C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
+    C.communityParts=nil;C.v2=nil;C.digestDue=nil;C.questsCheckedAt=nil
     if C.SetActive then C.SetActive(C.debugPixel==true)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0;C.positionSent=nil
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
@@ -78,10 +87,14 @@ function C.BeginSession()
     C.mapCatalogSkip=nil;C.mapCatalogFullAt=A.Clock()+600
     -- The Companion link file counts for the first session after loading only (CompanionLinkReader.lua).
     if Z.CompanionLink then Z.CompanionLink.Begin(C.source)end
+    -- The caps of the link file read at loading count for every session of this load (CompanionLinkReader.lua).
+    C.v2=Z.CompanionLink~=nil and Z.CompanionLink.Caps().digest==true
+    C.communityParts=nil;C.questsCheckedAt=nil;C.digestCursor=1
     C.chatRows={};C.chatCounter=0;C.chatDropped=0
     C.questPoints={}
     if C.Pixel and not C.debugPixel then C.Pixel.Stop();C.Pixel.packets=0 end
     C.cursor=1;C.state='unverified';C.reason='';C.running=true;C.nextSend=0;C.startedAt=A.Clock();C.blockedCall=nil
+    C.digestDue=C.startedAt+DIGEST_EVERY
     -- The topics fall due one after another, not all in the same tick (they repeat at their own pace from there).
     local slot=0
     for _,topic in ipairs(C.TOPICS)do if topic~='position'then C.due[topic]=C.startedAt+(slot%25)*.2;slot=slot+1 end end
@@ -113,6 +126,7 @@ function C.SetCategory(topic,enabled)
     C.settings.categories[topic]=enabled==true;C.jobs[topic]=nil;C.latest[topic]=nil;C.signatures[topic]=nil;C.due[topic]=0;C.due.policy=0
     if Z.CompanionLink then Z.CompanionLink.Forget()end
     if topic=='inventory'then C.inventoryParts=nil;C.finished.inventory=nil;C.inventoryDirty=true end
+    if topic=='community'then C.communityParts=nil;C.finished.community=nil end
     if topic=='position'then
         for _,related in ipairs({'map','mapcatalog'})do C.settings.categories[related]=enabled==true;C.jobs[related]=nil;C.latest[related]=nil;C.signatures[related]=nil;C.due[related]=0 end
         C.mapCatalogIDs=nil
@@ -161,21 +175,42 @@ end
 -- Seconds between full inventories. The pixel stream is one-way and slow, so between two full
 -- comparisons only changes are sent; the full one repairs a lost change or a late receiver.
 local function inventoryFullAfter()return 180 end
+-- v2 community signature: every member row without its read times (lastSeen in 300-s steps, coordinates to two
+-- decimals), encoded once per row; the rows' texts serve the change comparison as well. Same work as one encode.
+local function round2(v)if type(v)=='number'then return math.floor(v*100+.5)/100 end;return v end
+local function communitySignature(data)
+    local members,order={},{}
+    for i,row in ipairs(data.members)do
+        local copy={};for k,v in pairs(row)do copy[k]=v end
+        copy.profileObservedAt=nil;copy.questObservedAt=nil
+        if type(row.lastSeen)=='number'then copy.lastSeen=math.floor(row.lastSeen/300)*300 end
+        if type(row.position)=='table'then local p={};for k,v in pairs(row.position)do p[k]=v end;p.at=nil;p.x=round2(p.x);p.y=round2(p.y);copy.position=p end
+        if type(row.location)=='table'then local l={};for k,v in pairs(row.location)do l[k]=v end;l.at=nil;copy.location=l end
+        local json=P.Json(copy);order[i]=json;members[row.key]=json
+    end
+    local rest={};for k,v in pairs(data)do if k~='members'then rest[k]=v end end
+    if type(data.offers)=='table'then
+        local offers=P.Array();for i,o in ipairs(data.offers)do local c={};for k,v in pairs(o)do c[k]=v end;c.observedAt=nil;offers[i]=c end;rest.offers=offers
+    end
+    return P.Json(rest)..'|'..table.concat(order,','),members
+end
 function C.Queue(topic,data,force)
-    -- The read time changes every second, so with it every unchanged inventory would look new.
-    local pixelInventory=topic=='inventory';local observedAt=pixelInventory and data.observedAt
-    if pixelInventory then data.observedAt=nil end
-    local ok,signature=pcall(P.Json,data)
-    if pixelInventory then data.observedAt=observedAt end
+    -- Read times change with every collection, so with them every unchanged topic would look new (VOLATILE above).
+    local fields=VOLATILE[topic]or C.v2 and VOLATILE_V2[topic];local saved
+    if fields then saved={};for i,key in ipairs(fields)do saved[i]=data[key];data[key]=nil end end
+    local stable=C.v2 and topic=='community'and type(data.members)=='table'
+    local ok,signature,members
+    if stable then ok,signature,members=pcall(communitySignature,data)else ok,signature=pcall(P.Json,data)end
+    if fields then for i,key in ipairs(fields)do data[key]=saved[i]end end
     if not ok then
         -- A single restricted/oversized category must not stop position updates.
         -- Export an explicit unavailable state instead of a partial fake baseline.
         data={available=false,reason='restricted-or-excessive-export'}
         if topic=='inventory'then data.items=P.Array();data.replace=true end
-        signature=P.Json(data);C.reason='Export unavailable: '..topic;changed()
+        signature=P.Json(data);C.reason='Export unavailable: '..topic;changed();fields=nil;stable=false;members=nil
     end
-    -- `exact`: the signature is the encoding of exactly this data (not for inventory, policy and chat, whose data is changed or shared), so the envelope can reuse it.
-    if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now(),exact=not pixelInventory and topic~='policy'and topic~='chat'or nil};C.signatures[topic]=signature end
+    -- `exact`: the signature is the encoding of exactly this data (not with left-out fields, nor for policy and chat, whose data is changed or shared), so the envelope can reuse it.
+    if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now(),members=members,exact=not fields and not stable and topic~='policy'and topic~='chat'or nil};C.signatures[topic]=signature end
     return true
 end
 -- Pixel inventory: the stream is one-way and one lost line voids a whole message, so a full
@@ -224,18 +259,20 @@ local function inventoryChanges(data,prior,snapshot)
     compare(data.slots,prior.data.slots,function(row)return row.bag..':'..row.slot end,out.slots,out.slotsRemoved)
     return out
 end
-local function inventoryMessage(data,row,fields,repeated)
+-- One message of a topic sent in parts or changes (inventory; community with v2).
+local function partMessage(topic,data,row,fields,repeated)
     C.sequence=C.sequence+1
     -- A message that cannot be encoded or is too large drops this topic only; the export goes on.
     local ok,body=pcall(P.Json,{origin='timer',uptime=A.Clock(),data=data})
-    if not ok then C.sequence=C.sequence-1;C.reason='Payload could not be encoded: inventory';return nil end
-    local lines,reason=P.Frames(C.source,C.session,C.sequence,'inventory',row.observedAt,body)
-    if not lines then C.sequence=C.sequence-1;C.reason='Payload dropped: inventory ('..tostring(reason)..')';return nil end
-    -- A lost change blocks all later ones until the next full inventory, so it is shown twice.
+    if not ok then C.sequence=C.sequence-1;C.reason='Payload could not be encoded: '..topic;return nil end
+    local lines,reason=P.Frames(C.source,C.session,C.sequence,topic,row.observedAt,body)
+    if not lines then C.sequence=C.sequence-1;C.reason='Payload dropped: '..topic..' ('..tostring(reason)..')';return nil end
+    -- A lost change blocks all later ones until the next full message, so it is shown twice.
     if repeated and#lines>1 then for i=1,#lines do lines[#lines+1]=lines[i]end end
-    local job={lines=lines,next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=fields.fullAt,snapshot=fields.snapshot,partial=fields.partial}
-    C.jobs.inventory=job;return job
+    local job={lines=lines,next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=fields.fullAt,snapshot=fields.snapshot,partial=fields.partial,signature=row.signature,members=row.members}
+    C.jobs[topic]=job;return job
 end
+local function inventoryMessage(data,row,fields,repeated)return partMessage('inventory',data,row,fields,repeated)end
 -- First inventory of the session: when the link file names the inventory the Companion holds and the own bags give
 -- the same place code, one line {confirm,snapshot,slots} replaces the parts. It is shown three times with one sequence.
 -- Changes then build on the held inventory; the full inventory still follows after 180 s. Anything else: the parts.
@@ -270,6 +307,58 @@ local function inventoryJob()
     -- The age of the full inventory counts from the end of the cycle, so a slow cycle does not make it look old at once.
     return inventoryMessage(part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
 end
+-- v2 community like the inventory: a full community in parts of about 600 B of member rows (at most 64, else larger
+-- parts), all other fields in part 1 only; in between only the changed and removed members on top of the held one.
+-- The snapshot name comes from the stable signature. The Companion takes at most 400 members in parts.
+local COMMUNITY_PART_BYTES,COMMUNITY_MAX_PARTS,COMMUNITY_MAX_MEMBERS=600,64,400
+local function communityParts(data,snapshot)
+    local sizes,rowBytes={},T.rowBytes
+    for i,row in ipairs(data.members)do sizes[i]=rowBytes[row]or#P.Json(row)end
+    local parts,current,size
+    local limit=COMMUNITY_PART_BYTES
+    repeat
+        parts={};current={members=P.Array()};parts[1]=current;size=0
+        for i,row in ipairs(data.members)do
+            if size>0 and size+sizes[i]>limit then current={members=P.Array()};parts[#parts+1]=current;size=0 end
+            current.members[#current.members+1]=row;size=size+sizes[i]
+        end
+        limit=limit+300
+    until#parts<=COMMUNITY_MAX_PARTS
+    for index,part in ipairs(parts)do part.part=index;part.parts=#parts;part.snapshot=snapshot end
+    for k,v in pairs(data)do if k~='members'then parts[1][k]=v end end
+    return parts
+end
+local function communityChanges(row,prior,snapshot)
+    local out={baseSnapshot=prior.snapshot,snapshot=snapshot,members=P.Array(),removed=P.Array()}
+    for k,v in pairs(row.data)do if k~='members'then out[k]=v end end
+    local old=prior.members or{}
+    for _,member in ipairs(row.data.members)do if old[member.key]~=row.members[member.key]then out.members[#out.members+1]=member end end
+    for key in pairs(old)do if not row.members[key]then out.removed[#out.removed+1]=key end end
+    table.sort(out.removed)
+    return out
+end
+-- Whether the queued community goes in parts or changes: v2 with members (a community without members, an unavailable
+-- one or one over the Companion's limit goes as one message as before).
+local function communityInParts(row)
+    local data=row and row.data
+    return row~=nil and row.members~=nil and data.available~=false and#data.members>0 and#data.members<=COMMUNITY_MAX_MEMBERS
+end
+local function communityJob()
+    local cycle=C.communityParts
+    if not cycle then
+        local row=C.latest.community;C.latest.community=nil
+        local snapshot=P.Source(row.signature);local prior=C.finished.community
+        if prior and(not prior.snapshot or A.Clock()-prior.fullAt>=COMMUNITY_FULL_AFTER)then prior=nil end
+        if prior then
+            if prior.snapshot==snapshot then return nil end
+            return partMessage('community',communityChanges(row,prior,snapshot),row,{fullAt=prior.fullAt,snapshot=snapshot},true)
+        end
+        cycle={parts=communityParts(row.data,snapshot),index=1,row=row,snapshot=snapshot,fullAt=A.Clock()};C.communityParts=cycle
+    end
+    local part=cycle.parts[cycle.index];local last=cycle.index==#cycle.parts
+    if last then C.communityParts=nil else cycle.index=cycle.index+1 end
+    return partMessage('community',part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
+end
 -- The envelope of an ordinary topic is the signature (the encoding of its data) between fixed keys, which the
 -- encoder writes in sorted order: data, origin, uptime. The shortcut gives the same text without encoding the data twice.
 local function timerBody(row,data)
@@ -286,6 +375,7 @@ end
 function C.Job(topic)
     if C.jobs[topic]then return C.jobs[topic]end
     if topic=='inventory'then return inventoryJob()end
+    if topic=='community'and(C.communityParts or communityInParts(C.latest.community))then return communityJob()end
     local row=C.latest[topic];if not row then return nil end;C.latest[topic]=nil
     C.sequence=C.sequence+1
     local data=row.data
@@ -315,7 +405,44 @@ function C.Job(topic)
     if not ok then C.sequence=C.sequence-1;C.reason='Payload could not be encoded: '..topic;return nil end
     local lines,reason=P.Frames(C.source,C.session,C.sequence,topic,row.observedAt,body)
     if not lines then C.sequence=C.sequence-1;C.reason='Payload dropped: '..topic..' ('..tostring(reason)..')';return nil end
-    local job={lines=lines,next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=row.fullAt};C.jobs[topic]=job;return job
+    -- A large message loses a line more often: more than six lines are shown twice in the same pass, with one sequence.
+    if#lines>6 then for i=1,#lines do lines[#lines+1]=lines[i]end end
+    local job={lines=lines,next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=row.fullAt,signature=row.signature};C.jobs[topic]=job;return job
+end
+-- v2: one line every ten seconds, data={held="topic:sequence,..."}. It names every topic whose last complete, not
+-- partial message still equals the current state (same stable signature), so the Companion keeps it current without
+-- the whole message again. quests only when the objectives were read within the last ten seconds. When not all fit in
+-- one line, the next line starts with the first one left out.
+function C.DigestLine()
+    local held={}
+    local questsFresh=C.questsCheckedAt~=nil and A.Clock()-C.questsCheckedAt<=DIGEST_EVERY
+    local count=#C.TOPICS
+    for i=0,count-1 do
+        local topic=C.TOPICS[((C.digestCursor or 1)+i-1)%count+1];local done=C.finished[topic]
+        if not NOT_HELD[topic]and C.settings.categories[topic]and done and done.signature~=nil and done.signature==C.signatures[topic]and(topic~='quests'or questsFresh)then
+            held[#held+1]=topic..':'..done.sequence
+        end
+    end
+    C.sequence=C.sequence+1
+    -- The room of one line as P.Frames splits it; held is plain ASCII, so the body grows by exactly its length.
+    local at=A.Now()
+    local prefix=#table.concat({'ZC5','1',C.source,C.session,tostring(C.sequence),'digest',tostring(at)},'~')
+    local room=math.floor((P.MAX_LINE-prefix-#'~1024/1024~0000~')/4)*3-#P.Json({origin='timer',data={held=''}})
+    local fitted,size=0,-1
+    for i,entry in ipairs(held)do size=size+#entry+1;if size>room then break end;fitted=i end
+    local lines
+    while true do
+        local body=P.Json({origin='timer',data={held=table.concat(held,',',1,fitted)}})
+        lines=P.Frames(C.source,C.session,C.sequence,'digest',at,body)
+        if not lines or#lines==1 or fitted==0 then break end
+        fitted=fitted-1
+    end
+    if not lines or#lines~=1 then C.sequence=C.sequence-1;return nil end
+    if fitted<#held then
+        local first=held[fitted+1]:match('^(%a+):')
+        for index,topic in ipairs(C.TOPICS)do if topic==first then C.digestCursor=index end end
+    else C.digestCursor=1 end
+    return lines[1],table.concat(held,',',1,fitted)
 end
 local function choose()
     -- Identity must complete before any data. Thereafter reserve every other
@@ -340,7 +467,7 @@ local function choose()
     if C.bootstrapTurn%4==2 and(C.jobs.inventory or C.latest.inventory or C.inventoryParts)then return'inventory'end
     local order={'identity','policy','heartbeat'};for _,topic in ipairs(C.TOPICS)do if topic~='position'then order[#order+1]=topic end end
     for _=1,#order do local topic=order[C.cursor];C.cursor=C.cursor%#order+1
-        if C.jobs[topic]or C.latest[topic]or topic=='inventory'and C.inventoryParts then return topic end
+        if C.jobs[topic]or C.latest[topic]or topic=='inventory'and C.inventoryParts or topic=='community'and C.communityParts then return topic end
     end
     return'position'
 end
@@ -391,6 +518,10 @@ function C.Tick()
         if Z.QuestHelper.CanScan()then Z.QuestHelper.OnEvent('QUEST_LOG_UPDATE')end
     end
     C.state='unverified';C.reason='Pixel transport requires verification in the companion.'
+    -- v2: the quest objectives are read in the same tick as the digest, so it can name quests as current.
+    if C.v2 and clock>=(C.digestDue or 0)and C.questsPulledFor~=C.digestDue and C.settings.categories.quests then
+        C.questsPulledFor=C.digestDue;if(C.due.quests or 0)>clock then C.due.quests=clock end
+    end
     -- Big topics are stretched while fighting, so they do not add to the combat frame time.
     local fighting=A.Call(InCombatLockdown)==true
     for topic,interval in pairs(intervals)do
@@ -420,8 +551,12 @@ function C.Tick()
                         end
                     else
                     local prior=C.finished[topic]
-                    local replay=topic~='inventory'and prior and clock-(prior.sentAt or 0)>=20
+                    -- An unchanged topic is sent again as a new message after 20 s, with v2 after 120 s; the v2 community in parts after 10 min.
+                    local replay
+                    if topic=='community'and C.v2 and prior and prior.snapshot then replay=not C.communityParts and clock-prior.fullAt>=COMMUNITY_FULL_AFTER
+                    else replay=topic~='inventory'and prior and clock-(prior.sentAt or 0)>=(C.v2 and REPLAY_V2 or REPLAY_V1)end
                     C.Queue(topic,data,topic=='identity'or replay or topic=='inventory'and not C.inventoryParts and C.finished.inventory and clock-C.finished.inventory.fullAt>=inventoryFullAfter())
+                    if topic=='quests'then C.questsCheckedAt=data.objectivesAvailable==true and clock or nil end
                     end
                 elseif not ok then C.reason='Data unavailable: '..topic end
             end
@@ -431,13 +566,19 @@ function C.Tick()
     C.Pixel.BeginBatch()
     local slots=3
     local used=C.SendEvents(slots);if not used then return end;slots=slots-used
+    if C.v2 and slots>0 and clock>=(C.digestDue or 0)and C.finished.identity and C.finished.policy then
+        -- Counted from the due time, so a line that waited for the send pace or a repeated policy does not shift the next ones.
+        C.digestDue=C.digestDue+DIGEST_EVERY;if C.digestDue<=clock then C.digestDue=clock+DIGEST_EVERY end
+        local line=C.DigestLine()
+        if line then if not C.SendLine(line,'timer')then return end;slots=slots-1 end
+    end
     for _=1,slots do
         local topic=choose();local job=C.Job(topic);if not job then break end
         local line=job.lines[job.next]
         if not C.SendLine(line,'timer')then return end
         job.next=job.next+1
         if job.next>#job.lines then
-            if not job.partial then C.finished[topic]={data=job.data,sequence=job.sequence,fullAt=job.fullAt,sentAt=clock,snapshot=job.snapshot}end;C.jobs[topic]=nil
+            if not job.partial then C.finished[topic]={data=job.data,sequence=job.sequence,fullAt=job.fullAt,sentAt=clock,snapshot=job.snapshot,signature=job.signature,members=job.members}end;C.jobs[topic]=nil
             if topic=='identity'then
                 -- A receiver may start at any time. Every repeated identity is
                 -- immediately followed by a fresh consent policy, without a reply.
