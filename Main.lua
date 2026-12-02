@@ -652,9 +652,6 @@ SlashCmdList.ZENIALCOMMUNITY=function(text)
         end
         say(("ZENIAL finder art: %d client, %d DungeonJournal, %d neutral. DungeonJournal %s."):format(client,journal,missing,Z.DungeonJournalLink and Z.DungeonJournalLink.Available()and"found"or"not loaded"))
     elseif text=="resetpos" then Z.db.position=nil; if Z.UI and Z.UI.frame then Z.UI.frame:ClearAllPoints(); Z.UI.frame:SetPoint("CENTER") end
-    elseif text=="pvptest" then
-        local on=Z.PvPHelp and Z.PvPHelp.ToggleTestMode();local line="ZENIAL: PvP test mode "..(on and"on until /reload."or"off.")
-        if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then DEFAULT_CHAT_FRAME:AddMessage(line)else print(line)end
     elseif Z.UI then Z.UI.Toggle() end
 end
 -- Named by the TOC; clients without an addon compartment simply never call it.

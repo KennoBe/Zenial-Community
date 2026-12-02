@@ -631,7 +631,6 @@ function U.OpenPvpPreview()
         U.Message(err or tr('Hilferuf nicht verfügbar.'))
         return
     end
-    P.UseTestLocation()
     local d = P.store.lastDeath
     U.pvpPreviewLocation:SetText('|cffffd36bVORSCHAU|r\n' .. P.FormatLocation(d) .. '\nZeitpunkt: ' .. date('%H:%M', d.at))
     -- The detected PvP deaths (never the current target) that unlock the request; the helpers get them unless unchecked.

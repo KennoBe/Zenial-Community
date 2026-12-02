@@ -147,19 +147,11 @@ function P.CallState()
     if currentCall()then return false,"active","Es läuft bereits ein Hilferuf.",cooldownUntil end
     if cooldownUntil then return false,"cooldown","Ein neuer Hilferuf ist erst nach zehn Minuten möglich.",cooldownUntil end
     if not A.IsPvpFlagged()then return false,"unflagged",Z.T("You must be flagged for PvP to request help."),cooldownUntil end
-    if P.testMode then return true,nil,nil,cooldownUntil end
     if not P.RuleMet()then return false,"deaths",Z.T("Another %d death(s) needed before requesting help.",math.max(1,2-P.DeathCount())),cooldownUntil end
     if not P.store.lastDeath then return false,"no-location","Kein Todesort gespeichert.",cooldownUntil end;return true,nil,nil,cooldownUntil
 end
 function P.CanCall()
     local ok,_,text=P.CallState();if ok then return true end;return false,text
-end
--- Test aid: lifts only the two-deaths rule, until the next reload (a plain field, never saved).
--- The current position stands in for the place of death. All other limits still apply.
-function P.ToggleTestMode()P.testMode=not P.testMode or nil;refresh();return P.testMode==true end
-function P.UseTestLocation()
-    if not P.testMode then return end
-    local loc=A.PvpLocation(false);loc.at=A.Now();P.store.lastDeath=loc
 end
 function P.FormatLocation(v)
     if not v then return tr("Location unknown")end;local place=v.area~=""and v.area or tr("Area unknown");if v.subzone and v.subzone~=""and v.subzone~=v.area then place=place.." · "..v.subzone end
@@ -245,7 +237,7 @@ function P.KillLog()
 end
 function P.CreateCall(note,shareEnemy)
     local ok,err=P.CanCall();if not ok then return nil,err end;if not L.Text(note or"",96,true)then return nil,"Die Nachricht ist zu lang."end
-    P.UseTestLocation();local now=A.Now();local d=P.store.lastDeath;local o=cleanLocation(d);o.id=L.NextID(Z.db,now);o.rev=1;o.at=now;o.expires=now+CALL_LIFETIME;o.note=note or"";o.killLog=shareEnemy and P.KillLog()or nil;o.killRev=o.rev
+    local now=A.Now();local d=P.store.lastDeath;local o=cleanLocation(d);o.id=L.NextID(Z.db,now);o.rev=1;o.at=now;o.expires=now+CALL_LIFETIME;o.note=note or"";o.killLog=shareEnemy and P.KillLog()or nil;o.killRev=o.rev
     -- H1I (old clients) carries the proven killer of the latest death, never the current target.
     local k=o.killLog and o.killLog[1] and o.killLog[1].killer;o.enemy=k and cleanEnemy({name=k.name,class=L.ClassName("",k.classFile),level=k.level or 0,faction=""})or nil
     o.recipients={};o.responses={};P.store.own=o;P.store.deaths={};P.notified=nil;P.store.lastCallAt=now;remember(Z.me.key,o)
