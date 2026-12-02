@@ -10,7 +10,7 @@ Z.RealmTicker=K
 function K.Initialize()
     K.serial=0;K.own={};K.queue={};K.seen={};K.seenOrder={};K.recent={};K.shown={};K.active=false;K.nextShow=0
     K.recentOrder={};K.nextItemRead=0;K.gratsSent={};K.gratsEvent=nil;K.gratsDue=nil;K.gratsShownAt=nil
-    K.bossTarget=nil;K.lastCombat=nil
+    K.bossTarget=nil;K.lastCombat=nil;K.recapBoss=nil
 end
 K.Initialize()
 
@@ -125,6 +125,7 @@ function K.Report(kind,value,link,extra)
     end
     if not send("TE",K.PackEvent(e),5,e)then return false,"network"end
     K.serial=K.serial+1
+    if Z.Recap then Z.Recap.Add("tickerReports")end
     table.insert(K.own,1,{id=id,type=kind,value=value,link=link,at=now,clock=clock,count=0,names={},from={},fromCount=0,leader=e.leader,size=e.size,members=e.members})
     for i=#K.own,K.OWN_KEEP+1,-1 do K.own[i]=nil end
     -- Like a shared kill: another report of the same group shows the reporter no card.
@@ -167,14 +168,21 @@ local function reportBoss(kind,value)
 end
 -- ENCOUNTER_END (encounterID, name, difficultyID, groupSize, success) and BOSS_KILL (encounterID, name). A raid boss
 -- counts only inside a raid, a world boss only in the open world; the same kill from both events is one report.
+-- The monthly recap counts every raid boss kill of the player, shared or not and whoever reports it; the second event
+-- of the same kill is not counted again.
 function K.OnEncounter(event,...)
-    if not K.Sharing()or not A.Safe(...)then return false end
+    if not A.Safe(...)then return false end
     local id=...
     if event=="ENCOUNTER_END"and select(5,...)~=1 then return false end
     local data=Z.RealmTickerBosses;local boss=L.Int(id,1,10000000)and data and data.encounters[id]
     if not boss then return false end
     local _,instanceType=A.Call(GetInstanceInfo)
     if not(boss.kind=="R"and instanceType=="raid"or boss.kind=="W"and instanceType=="none")then return false end
+    if boss.kind=="R"and Z.Recap then
+        local clock=A.Clock();local last=K.recapBoss
+        if not last or last.id~=id or clock-last.clock>K.BOSS_COMBAT_WINDOW then K.recapBoss={id=id,clock=clock};Z.Recap.Add("raidBosses")end
+    end
+    if not K.Sharing()then return false end
     return reportBoss(boss.kind,id)
 end
 -- Fallback for world bosses without an encounter event: a target the client classifies as world boss in the open
@@ -202,14 +210,16 @@ end
 
 -- CHAT_MSG_LOOT. Cheap rejection first (link, ID, quality); only an epic line is matched against the client's own
 -- format strings for the player's loot. Quest rewards, purchases, crafting and trades use other format strings.
+-- The monthly recap counts the player's own epic finds before the sharing switch (Recap.lua).
 function K.OnLoot(message)
-    if not K.Sharing()then return end
     if not A.Safe(message)or type(message)~="string"then return end
     local id=tonumber(message:match("|Hitem:(%d+)"));if not L.Int(id,1,10000000)then return end
     local quality=A.Call(C_Item and C_Item.GetItemQualityByID,id);local _,link
     if not L.Int(quality,0,20)then _,link,quality=A.Call(C_Item and C_Item.GetItemInfo or GetItemInfo,id)end
     if not L.Int(quality,K.QUALITY_MIN,20)then return end
     if not(A.MatchFormat(_G.LOOT_ITEM_SELF_MULTIPLE,message)or A.MatchFormat(_G.LOOT_ITEM_SELF,message))then return end
+    if Z.Recap then Z.Recap.OnEpic(id,quality)end
+    if not K.Sharing()then return end
     if not link then _,link=A.Call(C_Item and C_Item.GetItemInfo or GetItemInfo,id)end
     return K.Report("L",id,type(link)=="string"and link or nil)
 end
@@ -303,6 +313,7 @@ local function receiveGrats(sender,g)
     local who=L.Identity(sender)
     if not own or not who or own.from[who]or own.fromCount>=K.GRATS_FROM_MAX then return end
     own.from[who]=true;own.fromCount=own.fromCount+1;own.count=own.count+1
+    if Z.Recap then Z.Recap.Add("tickerGrats")end
     if#own.names<K.GRATS_NAMES then own.names[#own.names+1]=sender end
     K.gratsEvent=own;K.gratsDue=K.gratsDue or math.max(A.Clock()+K.GRATS_BATCH,(K.gratsShownAt or-K.GRATS_GAP)+K.GRATS_GAP);K.active=true
 end

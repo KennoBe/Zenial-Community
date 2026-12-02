@@ -194,6 +194,8 @@ end
 function O.SamplePlayed(total,level)
     local c=own();if not c or not L.Int(total,0,2147483646)then return end
     c.played=total;c.playedLevel=L.Int(level,0,2147483646)and level or nil;c.playedAt=stamp();c.updatedAt=c.playedAt or c.updatedAt;changed()
+    -- The second value of TIME_PLAYED_MSG is the time at this level; the recap takes the character level.
+    if Z.Recap then Z.Recap.OnPlayed(total,A.Call(UnitLevel,"player"))end
 end
 -- Automatic played time. Only one request at a time; the chat frames that show
 -- TIME_PLAYED_MSG are unregistered while it is open and registered again after

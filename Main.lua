@@ -571,6 +571,7 @@ local function initializeGameplayModules(d)
     if Z.PvPHelp then Z.PvPHelp.Initialize(ZenialCommunityDB,Z.storageKey)end
     if Z.Rivalry then Z.Rivalry.Initialize()end
     if Z.RealmTicker then Z.RealmTicker.Initialize()end
+    if Z.Recap then Z.Recap.Initialize(ZenialCommunityDB,Z.storageKey)end
     if Z.ChannelBeacon then Z.ChannelBeacon.Initialize()end
 end
 
@@ -708,6 +709,7 @@ register("PLAYER_FLAGS_CHANGED")
 register("PLAYER_ALIVE")
 register("PLAYER_UNGHOST")
 register("ZONE_CHANGED_NEW_AREA")
+register("PLAYER_MONEY")
 register("ZONE_CHANGED")
 register("ZONE_CHANGED_INDOORS")
 register("PLAYER_TARGET_CHANGED")
@@ -751,6 +753,7 @@ frame:SetScript("OnEvent",function(_,event,...)
     end
     if event=="PLAYER_LOGIN" then if Z.LogProbe then pcall(Z.LogProbe.Register)end;Z.Initialize();if Z.CrossFaction then pcall(Z.CrossFaction.RegisterCommands)end
     elseif event:match("^QUEST_")or event=="PLAYER_REGEN_ENABLED"then if Z.db and Z.QuestHelper then Z.QuestHelper.OnEvent(event)end
+        if event=="QUEST_TURNED_IN"and Z.Recap then Z.Recap.Add("quests")end
     elseif event=="BN_CHAT_MSG_ADDON"then if Z.db then local prefix,payload,_,sender=...
         -- The presence prefix never reaches BattleNetTransport; a secret or non-string prefix goes the old way.
         if Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then pcall(Z.CrossFactionPresence.OnBNet,prefix,payload,sender)
@@ -758,10 +761,12 @@ frame:SetScript("OnEvent",function(_,event,...)
     elseif event:match("^BN_")or event:match("^CLUB_")or event=="INITIAL_CLUBS_LOADED"or event=="PLAYER_ENTERING_WORLD"then
         if event=="PLAYER_ENTERING_WORLD"and Z.ChannelBeacon then Z.ChannelBeacon.OnEnteringWorld()end
         if Z.db then if event=="PLAYER_ENTERING_WORLD"and Z.SocialDiary then Z.SocialDiary.OnEvent(event)end;Z.CommunityDirectory.OnEvent(event);if event=="BN_DISCONNECTED"then Z.BattleNetTransport.ResetBattleNet("disconnect")end end
+        if event=="PLAYER_ENTERING_WORLD"and Z.Recap then Z.Recap.OnInstance()end
     elseif event=="PLAYER_LEVEL_UP" then
         local level=...
         if Z.Events and A.Safe(level)and type(level)=="number"then pcall(Z.Events.Emit,"community","community.player.level_up",{level=level})end
         if Z.RealmTicker and A.Safe(level)then Z.RealmTicker.OnLevel(level)end
+        if Z.Recap then Z.Recap.OnLevel(level)end
         if Z.RefreshIdentity() then Z.Publish() end
         -- A new level can change which activities the group search offers; only the cached offer is dropped and read again.
         if Z.PublicLFGMap then publicCall(Z.PublicLFGMap.Reset)end
@@ -779,7 +784,10 @@ frame:SetScript("OnEvent",function(_,event,...)
         elseif Z.db then A.Receive(...) end
     elseif event=="SKILL_LINES_CHANGED"or event=="SPELLS_CHANGED"or event:match("^TRADE_SKILL_")then if Z.ProfessionScan then Z.ProfessionScan.OnEvent(event,...)end
     elseif event=="PLAYER_DEAD"or event=="PLAYER_ALIVE"or event=="PLAYER_UNGHOST"or event=="PLAYER_FLAGS_CHANGED"then if Z.PvPHelp then Z.PvPHelp.OnEvent(event,...)end
+        if event=="PLAYER_DEAD"and Z.Recap then Z.Recap.Add("deaths")end
     elseif event=="ZONE_CHANGED_NEW_AREA"or event=="ZONE_CHANGED"or event=="ZONE_CHANGED_INDOORS"then if Z.db and Z.SocialDiary and event=="ZONE_CHANGED_NEW_AREA"then Z.SocialDiary.OnEvent(event)end;Z.RefreshLocation(false)
+        if event=="ZONE_CHANGED_NEW_AREA"and Z.Recap then Z.Recap.OnInstance()end
+    elseif event=="PLAYER_MONEY"then if Z.Recap then Z.Recap.OnMoney()end
     elseif event=="PLAYER_TARGET_CHANGED"or event=="UPDATE_MOUSEOVER_UNIT"or event=="NAME_PLATE_UNIT_ADDED"or event=="NAME_PLATE_UNIT_REMOVED"then local unit=event=="PLAYER_TARGET_CHANGED"and"target"or event=="UPDATE_MOUSEOVER_UNIT"and"mouseover"or event=="NAME_PLATE_UNIT_ADDED"and...or nil;if Z.PvPDeath and unit and event~="NAME_PLATE_UNIT_REMOVED"then Z.PvPDeath.Observe(unit)end
     elseif event=="GROUP_ROSTER_UPDATE" then
         Z.CommunityMap.Refresh()
