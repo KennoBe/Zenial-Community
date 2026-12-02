@@ -229,8 +229,16 @@ function U.CreateSettings(helpers)
     heading(U.settingsToolsFrame, 'Companion', 298, -14, 350)
     button(U.settingsToolsFrame, tr('Open Companion'), 298, -40, 240, function() Z.Companion.Show() end)
     button(U.settingsToolsFrame, tr('Zenial Deck'), 550, -40, 284, function() if Z.DeckUI then Z.DeckUI.Show() end end)
-    U.settingsCompanionSummary = label(U.settingsToolsFrame, '', 298, -76, 536, 'GameFontHighlightSmall')
+    U.settingsCompanionSummary = label(U.settingsToolsFrame, '', 298, -76, 330, 'GameFontHighlightSmall')
     U.settingsCompanionSummary:SetHeight(28)
+    -- The Companion reads the recap from the SavedVariables file, which the game writes on a reload.
+    U.settingsRecapSave = button(U.settingsToolsFrame, tr('Save for recap'), 640, -72, 194, function()
+        if Z.Adapter.Call(InCombatLockdown) == true then
+            U.Message(tr('Not possible in combat.'))
+            return
+        end
+        ReloadUI()
+    end)
     U.settingsToolsFrame:HookScript('OnShow', U.RefreshSettingsCompanionSummary)
     U.homeAddonNavigationOption = checkbox(U.settingsToolsFrame, tr('Show Addon Manager in the left navigation'), 12, -134, 520, function(self)
         U.SetAddonManagerNavigation(self:GetChecked() == true)

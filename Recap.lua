@@ -1,6 +1,7 @@
 -- Monthly recap (RECAP-DESIGN.md): fixed counters per character and month, counted on game events only.
--- No timer and no OnUpdate. ZenialCommunityDB.recap keeps at most MONTHS_KEEP months per character; the
--- Companion topic "recap" passes the current and the previous month on unchanged.
+-- No timer and no OnUpdate. ZenialCommunityDB.recap keeps at most MONTHS_KEEP months per character, with the
+-- name, class and level the card shows. The Companion reads this table from the SavedVariables file; nothing
+-- of it goes over the pixel strip.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local R={MONTHS_KEEP=3,INSTANCE_GAP=14400,INSTANCE_SEEN_MAX=32,VERSION=1,MAX=1e12}
 Z.Recap=R
@@ -10,6 +11,10 @@ R.FIELDS={"firstAt","lastAt","playedStart","playedEnd","levelStart","levelEnd","
 local FIELD={};for _,field in ipairs(R.FIELDS)do FIELD[field]=true end
 
 local function number(v)return L.Int(v,0,R.MAX)and v or 0 end
+-- Name, class token and level of a character row, only when valid.
+local function validName(v)return L.Text(v,64)and v or nil end
+local function validClass(v)return type(v)=="string"and v~=""and #v<=16 and v:match("^[A-Z_]+$")and v or nil end
+local function validLevel(v)return L.Int(v,1,100)and v or nil end
 local function monthOf(at)local ok,month=pcall(date,"%Y-%m",at);return ok and type(month)=="string"and month:match("^%d%d%d%d%-%d%d$")and month or nil end
 -- The month "count" months before the given one, as "YYYY-MM".
 local function monthBefore(month,count)
@@ -42,9 +47,7 @@ end
 -- Loads and checks the store, keeps 3 months per character and drops characters without a month in that time.
 -- Starts the month block of the current month and the money baseline.
 function R.Initialize(root,key)
-    R.months,R.lastMoney,R.key=nil,nil,nil
-    -- Companion topic "recap" (Companion.lua). CompanionTelemetry.lua loads after this file, so it is attached here.
-    if Z.CompanionTelemetry then Z.CompanionTelemetry.recap=R.Export end
+    R.months,R.lastMoney,R.key,R.row=nil,nil,nil,nil
     if Z.offlineOnly or type(root)~="table"or not L.Text(key,260)then return end
     local raw=root.recap
     local store={version=R.VERSION,characters={}}
@@ -57,13 +60,17 @@ function R.Initialize(root,key)
                     if type(month)=="string"and month:match("^%d%d%d%d%-%d%d$")and type(block)=="table"then months[month]=cleanBlock(block)end
                 end
                 trim(months,current)
-                if next(months)then store.characters[name]={months=months}end
+                if next(months)then store.characters[name]={months=months,name=validName(row.name),classFile=validClass(row.classFile),level=validLevel(row.level)}end
             end
         end
     end
     root.recap=store
     store.characters[key]=store.characters[key]or{months={}}
-    R.months,R.key=store.characters[key].months,key
+    local row=store.characters[key]
+    R.months,R.key,R.row=row.months,key,row
+    -- The card's head: the display name and class of this character, its level now.
+    if Z.me then row.name=validName(Z.me.target)or row.name;row.classFile=validClass(Z.me.classFile)or row.classFile end
+    row.level=validLevel(A.Call(UnitLevel,"player"))or row.level
     local money=A.Call(GetMoney);R.lastMoney=L.Int(money,1,R.MAX)and money or nil
     R.Block()
 end
@@ -118,6 +125,7 @@ function R.OnLevel(level)
     if not A.Safe(level)or not L.Int(level,1,100)then return end
     local b,now=R.Block();if not b then return end
     b.levelEnd=level;touch(b,now)
+    if R.row then R.row.level=level end
 end
 local function itemLevel(id)
     local level=A.Call(C_Item and C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo,id)
@@ -152,22 +160,4 @@ function R.OnInstance()
     end
     seen[id]=now
     b.instances=math.min(R.MAX,(b.instances or 0)+1);touch(b,now)
-end
-
--- Companion topic "recap": the current and the previous month as stored, without instanceSeen.
-function R.Export()
-    local P=Z.CompanionProtocol
-    local months=R.months;local now=A.Now();local current=now>0 and monthOf(now)
-    if not months or not current or not Z.me then return{available=false}end
-    local list=P.Array()
-    for _,month in ipairs({current,monthBefore(current,1)})do
-        local b=months[month]
-        if b then
-            local row={month=month}
-            for _,field in ipairs(R.FIELDS)do if b[field]then row[field]=b[field]end end
-            list[#list+1]=row
-        end
-    end
-    local level=A.Call(UnitLevel,"player")
-    return{available=true,version=R.VERSION,character={name=Z.me.target or"",classFile=Z.me.classFile or"",level=L.Int(level,1,100)and level or 0},months=list}
 end
