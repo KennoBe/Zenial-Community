@@ -19,7 +19,7 @@ local heavyTopics={community=true,materials=true,activities=true,private=true}
 -- Step 2 (COMPANION-STRIP-STEP2-DESIGN.md). With a Companion that names "digest" in its link file (v2) one line every
 -- ten seconds names the messages that still hold, an unchanged topic is sent again after 120 s instead of 20 s, and the
 -- community travels in parts and changes. Without it (v1) the export works as before.
-local DIGEST_EVERY,REPLAY_V1,REPLAY_V2,COMMUNITY_FULL_AFTER,COMMUNITY_MAX_MEMBERS=10,20,120,600,400
+local DIGEST_EVERY,REPLAY_V1,REPLAY_V2,REPLAY_CHAT_V2,COMMUNITY_FULL_AFTER,COMMUNITY_MAX_MEMBERS=10,20,120,50,600,400
 local NOT_HELD={position=true,heartbeat=true,events=true,digest=true,chat=true,inventory=true,identity=true,policy=true}
 -- Fields that change with every collection without a real change. The signature leaves them out; the message keeps them.
 local VOLATILE={inventory={'observedAt'},questareas={'calls','maxStepMs','phase'}}
@@ -38,7 +38,7 @@ function C.Stop(reason)
     if Z.Events then Z.Events.Reset()end
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
     C.inventoryDirty=true;C.inventoryCollectedAt=nil;C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
-    C.communityParts=nil;C.v2=nil;C.digestDue=nil;C.questsCheckedAt=nil
+    C.communityParts=nil;C.v2=nil;C.digestDue=nil;C.digestPending=nil;C.questsCheckedAt=nil
     if C.SetActive then C.SetActive(C.debugPixel==true)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0;C.positionSent=nil
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
@@ -89,7 +89,7 @@ function C.BeginSession()
     if Z.CompanionLink then Z.CompanionLink.Begin(C.source)end
     -- The caps of the link file read at loading count for every session of this load (CompanionLinkReader.lua).
     C.v2=Z.CompanionLink~=nil and Z.CompanionLink.Caps().digest==true
-    C.communityParts=nil;C.questsCheckedAt=nil;C.digestCursor=1
+    C.communityParts=nil;C.questsCheckedAt=nil;C.digestCursor=1;C.digestPending=nil
     C.chatRows={};C.chatCounter=0;C.chatDropped=0
     C.questPoints={}
     if C.Pixel and not C.debugPixel then C.Pixel.Stop();C.Pixel.packets=0 end
@@ -413,11 +413,32 @@ function C.Job(topic)
     if#lines>6 then for i=1,#lines do lines[#lines+1]=lines[i]end end
     local job={lines=lines,next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=row.fullAt,signature=row.signature};C.jobs[topic]=job;return job
 end
--- v2: one line every ten seconds, data={held="topic:sequence,..."}. It names every topic whose last complete, not
--- partial message still equals the current state (same stable signature), so the Companion keeps it current without
--- the whole message again. quests only when the objectives were read within the last ten seconds. When not all fit in
--- one line, the next line starts with the first one left out.
-function C.DigestLine()
+-- v2: every ten seconds one line data={held="topic:sequence,..."}, a second one (own sequence) when the first could not
+-- take every entry. It names every topic whose last complete, not partial message still equals the current state (same
+-- stable signature), so the Companion keeps it current without the whole message again. quests only when the
+-- objectives were read within the last ten seconds. When not all fit in two lines, the next time starts with the first
+-- one left out.
+local DIGEST_LINES=2
+-- One line from held[from] on: the line, the last entry it took and its held text.
+local function digestLine(held,from)
+    C.sequence=C.sequence+1
+    -- The room of one line as P.Frames splits it; held is plain ASCII, so the body grows by exactly its length.
+    local at=A.Now()
+    local prefix=#table.concat({'ZC5','1',C.source,C.session,tostring(C.sequence),'digest',tostring(at)},'~')
+    local room=math.floor((P.MAX_LINE-prefix-#'~1024/1024~0000~')/4)*3-#P.Json({origin='timer',data={held=''}})
+    local last,size=from-1,-1
+    for i=from,#held do size=size+#held[i]+1;if size>room then break end;last=i end
+    local lines,text
+    while true do
+        text=table.concat(held,',',from,last)
+        lines=P.Frames(C.source,C.session,C.sequence,'digest',at,P.Json({origin='timer',data={held=text}}))
+        if not lines or#lines==1 or last<from then break end
+        last=last-1
+    end
+    if not lines or#lines~=1 then C.sequence=C.sequence-1;return nil end
+    return lines[1],last,text
+end
+function C.DigestLines()
     local held={}
     local questsFresh=C.questsCheckedAt~=nil and A.Clock()-C.questsCheckedAt<=DIGEST_EVERY
     local count=#C.TOPICS
@@ -427,26 +448,19 @@ function C.DigestLine()
             held[#held+1]=topic..':'..done.sequence
         end
     end
-    C.sequence=C.sequence+1
-    -- The room of one line as P.Frames splits it; held is plain ASCII, so the body grows by exactly its length.
-    local at=A.Now()
-    local prefix=#table.concat({'ZC5','1',C.source,C.session,tostring(C.sequence),'digest',tostring(at)},'~')
-    local room=math.floor((P.MAX_LINE-prefix-#'~1024/1024~0000~')/4)*3-#P.Json({origin='timer',data={held=''}})
-    local fitted,size=0,-1
-    for i,entry in ipairs(held)do size=size+#entry+1;if size>room then break end;fitted=i end
-    local lines
-    while true do
-        local body=P.Json({origin='timer',data={held=table.concat(held,',',1,fitted)}})
-        lines=P.Frames(C.source,C.session,C.sequence,'digest',at,body)
-        if not lines or#lines==1 or fitted==0 then break end
-        fitted=fitted-1
+    local out,from={},1
+    for _=1,DIGEST_LINES do
+        local line,last,text=digestLine(held,from)
+        if not line then break end
+        out[#out+1]={line=line,held=text};from=last+1
+        if from>#held then break end
     end
-    if not lines or#lines~=1 then C.sequence=C.sequence-1;return nil end
-    if fitted<#held then
-        local first=held[fitted+1]:match('^(%a+):')
+    C.digestCursor=1
+    if from<=#held then
+        local first=held[from]:match('^(%a+):')
         for index,topic in ipairs(C.TOPICS)do if topic==first then C.digestCursor=index end end
-    else C.digestCursor=1 end
-    return lines[1],table.concat(held,',',1,fitted)
+    end
+    return out
 end
 local function choose()
     -- Identity must complete before any data. Thereafter reserve every other
@@ -555,10 +569,11 @@ function C.Tick()
                         end
                     else
                     local prior=C.finished[topic]
-                    -- An unchanged topic is sent again as a new message after 20 s, with v2 after 120 s; the v2 community in parts after 10 min.
+                    -- An unchanged topic is sent again as a new message after 20 s, with v2 after 120 s (chat, which the digest does not
+                    -- keep current and the Companion greys after 60 s: 50 s); the v2 community in parts after 10 min.
                     local replay
                     if topic=='community'and C.v2 and prior and prior.snapshot then replay=not C.communityParts and clock-prior.fullAt>=COMMUNITY_FULL_AFTER
-                    else replay=topic~='inventory'and prior and clock-(prior.sentAt or 0)>=(C.v2 and REPLAY_V2 or REPLAY_V1)end
+                    else replay=topic~='inventory'and prior and clock-(prior.sentAt or 0)>=(C.v2 and(topic=='chat'and REPLAY_CHAT_V2 or REPLAY_V2)or REPLAY_V1)end
                     C.Queue(topic,data,topic=='identity'or replay or topic=='inventory'and not C.inventoryParts and C.finished.inventory and clock-C.finished.inventory.fullAt>=inventoryFullAfter())
                     if topic=='quests'then C.questsCheckedAt=data.objectivesAvailable==true and clock or nil end
                     end
@@ -573,8 +588,11 @@ function C.Tick()
     if C.v2 and slots>0 and clock>=(C.digestDue or 0)and C.finished.identity and C.finished.policy then
         -- Counted from the due time, so a line that waited for the send pace or a repeated policy does not shift the next ones.
         C.digestDue=C.digestDue+DIGEST_EVERY;if C.digestDue<=clock then C.digestDue=clock+DIGEST_EVERY end
-        local line=C.DigestLine()
-        if line then if not C.SendLine(line,'timer')then return end;slots=slots-1 end
+        C.digestPending=C.DigestLines()
+    end
+    -- The digest lines of this due time go first; a second one waits for the next pass when no slot is left.
+    while C.digestPending and C.digestPending[1]and slots>0 do
+        if not C.SendLine(table.remove(C.digestPending,1).line,'timer')then return end;slots=slots-1
     end
     for _=1,slots do
         local topic=choose();local job=C.Job(topic);if not job then break end

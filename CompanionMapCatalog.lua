@@ -47,12 +47,12 @@ function T.mapcatalog()
         id=C.mapCatalogIDs[index]
         while id and known(id)do
             index=index%#C.mapCatalogIDs+1
-            if index==1 then C.mapCatalogCursor=1;C.mapCatalogDue=now+90;return nil end
+            if index==1 then C.mapCatalogCursor=1;C.mapCatalogDue=now+(C.v2 and 600 or 90);return nil end
             id=C.mapCatalogIDs[index]
         end
         if not id then return nil end
         C.mapCatalogCursor=index%#C.mapCatalogIDs+1
-        if C.mapCatalogCursor==1 then C.mapCatalogDue=now+90 end
+        if C.mapCatalogCursor==1 then C.mapCatalogDue=now+(C.v2 and 600 or 90) end
     end
     local art=T.MapArt(id);if not art.available then return nil end
     local info=A.Call(C_Map and C_Map.GetMapInfo,id)

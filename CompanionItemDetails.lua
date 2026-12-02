@@ -73,6 +73,8 @@ local function references(C)
     if#refs>0 then C.itemDetailSent=C.itemDetailSent or{};for key in pairs(C.itemDetailSent)do if not active[key]then C.itemDetailSent[key]=nil end end end
     return cache
 end
+-- A finished, unchanged description is sent again after a minute; with v2 (COMPANION-STRIP-STEP2-DESIGN.md) after ten.
+local function rereadAfter(C)return C.v2 and 600 or 60 end
 function T.itemdetails()
     local C=Z.Companion
     if C.jobs.itemdetails or C.latest.itemdetails then return nil end
@@ -85,12 +87,12 @@ function T.itemdetails()
         local previous=C.itemDetailSent[ref.key]
         local signature=ref.signature
         if(not previous or previous.signature~=signature or now>=previous.due)and not slotChanged(ref)then
-            -- A new entry the Companion already holds (link file) counts as sent; it is read again after a minute as usual.
+            -- A new entry the Companion already holds (link file) counts as sent; it is read again when a finished one is.
             if not previous and link and link.ItemKnown(ref.key,signature)then
-                C.itemDetailSent[ref.key]={signature=signature,due=now+60,complete=true}
+                C.itemDetailSent[ref.key]={signature=signature,due=now+rereadAfter(C),complete=true}
             else
                 C.itemDetailCursor=index%#refs+1
-                local row=collect(ref);C.itemDetailSent[ref.key]={signature=signature,due=now+(row.complete and 60 or 8),complete=row.complete==true}
+                local row=collect(ref);C.itemDetailSent[ref.key]={signature=signature,due=now+(row.complete and rereadAfter(C)or 8),complete=row.complete==true}
                 if link then link.ItemSent(ref.key)end
                 return{entries=P.Array({row}),bootstrap=not previous or previous.signature~=signature}
             end
