@@ -6,7 +6,9 @@ C.TOPICS={'position','map','inventory','quests','character','community','materia
 -- Seconds between two collections of a topic. Map, position, inventory and messages stay fast;
 -- quests within ten seconds; data that rarely changes is collected less often, because each
 -- collection builds and compares the whole topic.
-local intervals={identity=60,position=1,inventory=5,quests=10,character=10,community=30,materials=15,activities=30,private=60,heartbeat=5,policy=60}
+-- Identity and policy every 20 s: the companion drops every topic of a session until it has seen its identity,
+-- so a companion started after the login waits at most this long (longer only when that line is lost).
+local intervals={identity=20,position=1,inventory=5,quests=10,character=10,community=30,materials=15,activities=30,private=60,heartbeat=5,policy=20}
 for _,topic in ipairs({'groups','requests','notifications','chat','player'})do intervals[topic]=5 end
 intervals.map=5
 intervals.itemdetails=1
