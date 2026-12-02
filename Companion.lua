@@ -19,7 +19,7 @@ local heavyTopics={community=true,materials=true,activities=true,private=true}
 -- Step 2 (COMPANION-STRIP-STEP2-DESIGN.md). With a Companion that names "digest" in its link file (v2) one line every
 -- ten seconds names the messages that still hold, an unchanged topic is sent again after 120 s instead of 20 s, and the
 -- community travels in parts and changes. Without it (v1) the export works as before.
-local DIGEST_EVERY,REPLAY_V1,REPLAY_V2,COMMUNITY_FULL_AFTER=10,20,120,600
+local DIGEST_EVERY,REPLAY_V1,REPLAY_V2,COMMUNITY_FULL_AFTER,COMMUNITY_MAX_MEMBERS=10,20,120,600,400
 local NOT_HELD={position=true,heartbeat=true,events=true,digest=true,chat=true,inventory=true,identity=true,policy=true}
 -- Fields that change with every collection without a real change. The signature leaves them out; the message keeps them.
 local VOLATILE={inventory={'observedAt'},questareas={'calls','maxStepMs','phase'}}
@@ -199,6 +199,10 @@ function C.Queue(topic,data,force)
     local fields=VOLATILE[topic]or C.v2 and VOLATILE_V2[topic];local saved
     if fields then saved={};for i,key in ipairs(fields)do saved[i]=data[key];data[key]=nil end end
     local stable=C.v2 and topic=='community'and type(data.members)=='table'
+    -- The Companion takes at most 400 members in parts and changes: the first 400 in the usual key order, marked as cut.
+    if stable and#data.members>COMMUNITY_MAX_MEMBERS then
+        local kept=P.Array();for i=1,COMMUNITY_MAX_MEMBERS do kept[i]=data.members[i]end;data.members=kept;data.truncated=true
+    end
     local ok,signature,members
     if stable then ok,signature,members=pcall(communitySignature,data)else ok,signature=pcall(P.Json,data)end
     if fields then for i,key in ipairs(fields)do data[key]=saved[i]end end
@@ -310,7 +314,7 @@ end
 -- v2 community like the inventory: a full community in parts of about 600 B of member rows (at most 64, else larger
 -- parts), all other fields in part 1 only; in between only the changed and removed members on top of the held one.
 -- The snapshot name comes from the stable signature. The Companion takes at most 400 members in parts.
-local COMMUNITY_PART_BYTES,COMMUNITY_MAX_PARTS,COMMUNITY_MAX_MEMBERS=600,64,400
+local COMMUNITY_PART_BYTES,COMMUNITY_MAX_PARTS=600,64
 local function communityParts(data,snapshot)
     local sizes,rowBytes={},T.rowBytes
     for i,row in ipairs(data.members)do sizes[i]=rowBytes[row]or#P.Json(row)end
@@ -337,11 +341,11 @@ local function communityChanges(row,prior,snapshot)
     table.sort(out.removed)
     return out
 end
--- Whether the queued community goes in parts or changes: v2 with members (a community without members, an unavailable
--- one or one over the Companion's limit goes as one message as before).
+-- Whether the queued community goes in parts or changes: v2 with members (a community without members or an
+-- unavailable one goes as one message as before; C.Queue keeps at most 400 members).
 local function communityInParts(row)
     local data=row and row.data
-    return row~=nil and row.members~=nil and data.available~=false and#data.members>0 and#data.members<=COMMUNITY_MAX_MEMBERS
+    return row~=nil and row.members~=nil and data.available~=false and#data.members>0
 end
 local function communityJob()
     local cycle=C.communityParts
