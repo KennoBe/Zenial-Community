@@ -4,7 +4,8 @@
 -- field's rectangle in physical window pixels; the Companion takes its pictures of that rectangle and cuts the model
 -- free. Then the field offers the reload; the X closes it without one. OnUpdate runs only while the field is shown.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
-local P={MAX_W=640,MAX_H=960,PREPARE=.6,HOLD=.9,DONE_HOLD=.5,WAIT_MAX=10}
+-- PREPARE gives the model time to load its gear textures; HOLD leaves the Companion room for a second pair of shots.
+local P={MAX_W=640,MAX_H=960,PREPARE=1.5,HOLD=1.5,DONE_HOLD=.5,WAIT_MAX=10}
 Z.RecapPortrait=P
 local function tr(text)return Z.T and Z.T(text)or text end
 
@@ -124,6 +125,13 @@ function P.Start()
     canvas:Show();P.panel:Show()
     canvas:SetScript("OnUpdate",step)
     return true
+end
+-- "Save for recap" (settings button and /zenial rueckblick): not in combat; the model picture first when possible, else
+-- the reload at once. say: shows a short message to the player.
+function P.Save(say)
+    if A.Call(InCombatLockdown)==true then if say then say(tr("Not possible in combat."))end;return end
+    if P.Start()then return end
+    ReloadUI()
 end
 -- Closing the field: the capture stops, nothing is sent any more.
 function P.Stop()

@@ -234,14 +234,7 @@ function U.CreateSettings(helpers)
     -- The Companion reads the recap from the SavedVariables file, which the game writes on a reload. With the export
     -- on and the character consent given, the model picture comes first and its field offers the reload (RecapPortrait.lua).
     U.settingsRecapSave = button(U.settingsToolsFrame, tr('Save for recap'), 640, -72, 194, function()
-        if Z.Adapter.Call(InCombatLockdown) == true then
-            U.Message(tr('Not possible in combat.'))
-            return
-        end
-        if Z.RecapPortrait and Z.RecapPortrait.Start() then
-            return
-        end
-        ReloadUI()
+        Z.RecapPortrait.Save(U.Message)
     end)
     U.settingsToolsFrame:HookScript('OnShow', U.RefreshSettingsCompanionSummary)
     U.homeAddonNavigationOption = checkbox(U.settingsToolsFrame, tr('Show Addon Manager in the left navigation'), 12, -134, 520, function(self)

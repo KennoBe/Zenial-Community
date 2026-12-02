@@ -631,6 +631,8 @@ SlashCmdList.ZENIALCOMMUNITY=function(text)
     elseif text=="debug on"then Z.Companion.SetDebugPixel(true)
     elseif text=="debug off"then Z.Companion.SetDebugPixel(false)
     elseif text=="companion"then Z.Companion.Show()
+    elseif text=="rueckblick"or text=="rückblick"or text=="recap"then
+        if Z.RecapPortrait then Z.RecapPortrait.Save(function(line)if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then DEFAULT_CHAT_FRAME:AddMessage("ZENIAL: "..line)else print(line)end end)end
     elseif text=="diary"or text=="tagebuch"then if Z.UI and Z.UI.OpenSocialDiaryForUnit then Z.UI.OpenSocialDiaryForUnit("target")end
     elseif text=="rivalry"or text=="rivalen"then if Z.UI and Z.UI.OpenRivalry then Z.UI.OpenRivalry()end
     elseif text=="pvp"then if Z.UI and Z.UI.OpenPvPHelp then Z.UI.OpenPvPHelp()end
