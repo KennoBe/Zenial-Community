@@ -72,6 +72,11 @@ local function cleanList(raw,spec,rawNames)
     return out,names
 end
 local STAY_KINDS={party=true,raid=true,pvp=true}
+-- The last honor reading of a character row: level, honor in that level and the size of the level.
+local function cleanHonor(v)
+    if type(v)~="table"or not L.Int(v.level,1,10000)or not L.Int(v.honor,0,R.MAX)or not L.Int(v.max,0,R.MAX)then return nil end
+    return{level=v.level,honor=v.honor,max=v.max}
+end
 local function cleanStay(v)
     if type(v)~="table"or not L.Int(v.id,1,ID_MAX)or not STAY_KINDS[v.k]then return nil end
     return{id=v.id,k=v.k,t=L.Int(v.t,1,TIME_MAX)and v.t or nil,run=v.run==true or nil,done=v.done==true or nil}
@@ -166,9 +171,11 @@ end
 R.startHooks,R.settleHooks={},{}
 -- Loads and checks the store, keeps 3 months per character and drops characters without a month in that time.
 -- Version 1 blocks are taken over; the store is version 2 afterwards. Starts the block of the current month.
+-- The last readings of gold, honor and honorable kills are kept in the character row (_money, _honor, _hk), so the
+-- first reading after a crash counts what the lost session had counted; after a normal logout the difference is 0.
 function R.Initialize(root,key)
-    R.months,R.lastMoney,R.key,R.row,R.current,R.live=nil,nil,nil,nil,nil,false
-    R.afkFrom,R.flightFrom=nil,nil
+    R.months,R.lastMoney,R.key,R.row,R.current,R.live,R.monthCache=nil,nil,nil,nil,nil,false,nil
+    R.afkFrom,R.flightFrom,R.honorLast,R.lastKills=nil,nil,nil,nil
     if Z.offlineOnly or type(root)~="table"or not L.Text(key,260)then return end
     local raw=root.recap
     local store={version=R.VERSION,characters={}}
@@ -183,7 +190,8 @@ function R.Initialize(root,key)
                 trim(months,current)
                 if next(months)then
                     store.characters[name]={months=months,name=validName(row.name),classFile=validClass(row.classFile),level=validLevel(row.level),
-                        _encSeen=row._encSeen==true or nil}
+                        _encSeen=row._encSeen==true or nil,_money=L.Int(row._money,1,R.MAX)and row._money or nil,
+                        _hk=L.Int(row._hk,0,R.MAX)and row._hk or nil,_honor=cleanHonor(row._honor)}
                 end
             end
         end
@@ -195,8 +203,10 @@ function R.Initialize(root,key)
     -- The card's head: the display name and class of this character, its level now.
     if Z.me then row.name=validName(Z.me.target)or row.name;row.classFile=validClass(Z.me.classFile)or row.classFile end
     row.level=validLevel(A.Call(UnitLevel,"player"))or row.level
-    local money=A.Call(GetMoney);R.lastMoney=L.Int(money,1,R.MAX)and money or nil
     R.Block()
+    -- The first readings compare against the kept ones (honor and kills are read when the world is entered).
+    R.lastMoney=row._money;R.honorLast=row._honor;R.lastKills=row._hk
+    R.OnMoney()
     -- The world was entered before the store was ready.
     if R.pendingEnter then R.pendingEnter=nil;R.OnEnteringWorld(R.pendingLogin==true)end
 end
@@ -245,12 +255,23 @@ local function settleNight(b,now)
     end
     b._nightFrom=now
 end
+-- The month of "now" without date() on every event: recomputed at most every 60 s and at local midnight (a month
+-- always ends at midnight), or when the clock went back.
+local function currentMonth(now)
+    local c=R.monthCache
+    if c and now>=c.from and now<c.till then return c.month end
+    local t=clockOf(now);if not t or type(t.year)~="number"or type(t.month)~="number"then return nil end
+    local month=string.format("%04d-%02d",t.year,t.month)
+    local untilMidnight=86400-(t.hour*3600+t.min*60+t.sec)
+    R.monthCache={month=month,from=now,till=now+math.max(1,math.min(60,untilMidnight))}
+    return month
+end
 -- Block of the current month; created with its start values when the month begins. The running session moves into
 -- the new block; the old one gets what was running until now.
 function R.Block()
     local months=R.months;if not months then return nil end
     local now=A.Now();if now<1 then return nil end
-    local month=monthOf(now);if not month then return nil end
+    local month=currentMonth(now);if not month then return nil end
     local b=months[month]
     if b then R.current=month;return b,now end
     b={firstAt=now,lastAt=now}
@@ -348,6 +369,7 @@ function R.OnMoney()
     local money=A.Call(GetMoney)
     if not L.Int(money,1,R.MAX)then R.lastMoney=nil;return end
     local last=R.lastMoney;R.lastMoney=money
+    if R.row then R.row._money=money end
     if not last or money==last then return end
     if money>last then R.Add("moneyIn",money-last)else R.Add("moneyOut",last-money)end
 end
@@ -387,7 +409,7 @@ end
 -- a new run starts when no run of this instance is open or a boss of the open run falls again (the instance was
 -- reset); the same boss again in the same stay is the same kill. A ghost run after a wipe or a short trip outside keeps
 -- the open run. At most RUNS_PER_DAY runs per calendar
--- day. Until this character has seen an ENCOUNTER_END in a dungeon (row._encSeen), a run counts at the entry instead:
+-- day. Until this character has seen an ENCOUNTER_END in a dungeon or raid (row._encSeen), a run counts at the entry instead:
 -- alive on entering and the same instance not counted for INSTANCE_GAP seconds. Dungeons count in instances and the
 -- dungeons list, raids in instances only. A stay (block._stay) lasts from entering an instance until leaving it.
 local function instanceInfo()local name,kind,_,_,_,_,_,id=GetInstanceInfo();return kind,id,name end
@@ -439,7 +461,8 @@ function R.OnEncounter(event,encounter,_,_,_,success)
     local b,now=R.Block();if not b then return end
     local stay=b._stay
     if not stay or stay.id~=instance then stay={id=instance,k=kind,t=now};b._stay=stay end
-    if kind=="party"and R.row then R.row._encSeen=true end
+    -- Any boss event proves that the client delivers ENCOUNTER_END; from then on only boss kills count runs.
+    if R.row then R.row._encSeen=true end
     local run=b._run
     if run and run.id==instance then
         if run.b[encounter]then
@@ -557,6 +580,7 @@ function R.OnHonor()
     if(b.honorLevelStart or 0)==0 then b.honorLevelStart=level end
     b.honorLevelEnd=level
     local last=R.honorLast;R.honorLast={level=level,honor=honor,max=max}
+    if R.row then R.row._honor=R.honorLast end
     local gain=0
     if last then
         if level==last.level then gain=honor>last.honor and honor-last.honor or 0
@@ -569,9 +593,10 @@ function R.OnHonorKills()
     local kills=A.Call(GetPVPLifetimeStats)
     if not L.Int(kills,0,R.MAX)then return end
     local last=R.lastKills;R.lastKills=kills
+    if R.row then R.row._hk=kills end
     if last and kills>last then R.Add("honorKills",kills-last)end
 end
-R.startHooks[#R.startHooks+1]=function()R.honorLast,R.lastKills=nil,nil;R.OnHonor();R.OnHonorKills()end
+R.startHooks[#R.startHooks+1]=function()R.OnHonor();R.OnHonorKills()end
 -- Rivalry (Rivalry.lua) reports each own PvP kill and death with its context (W open world, B battleground) and, for
 -- a death, the name of the killer.
 function R.OnPvP(kind,ctx,name)

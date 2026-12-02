@@ -53,13 +53,21 @@ local function settleFriends(b,now)
     end
 end
 R.settleHooks[#R.settleHooks+1]=function(b,now)settleZone(b,now);settleFriends(b,now)end
--- ZONE_CHANGED_NEW_AREA, PLAYER_ENTERING_WORLD and the session start.
+-- Battlegrounds and arenas give no group time: the group of the place is a random one.
+local function inPvP()local _,kind=A.Call(GetInstanceInfo);return kind=="pvp"or kind=="arena"end
+-- ZONE_CHANGED_NEW_AREA, PLAYER_ENTERING_WORLD and the session start. Entering a battleground or an arena settles the
+-- group time and ends it; leaving reads the group again.
 function W.OnZone()
     if not R.live then return end
     local b,now=R.Block();if not b then return end
     settleZone(b,now);settleFriends(b,now)
     local id,name=currentZone()
     W.zone=id and{id=id,name=name,from=now}or nil
+    local pvp=inPvP()
+    if pvp and not W.pvp then W.party={}end
+    local left=W.pvp and not pvp
+    W.pvp=pvp
+    if left then W.OnRoster()end
 end
 
 -- Fellow players of the group by display name (like Z.me.target); companions and the player are left out.
@@ -78,9 +86,9 @@ local function members()
     end
     return out
 end
--- GROUP_ROSTER_UPDATE: the time so far is settled, then the current group is read.
+-- GROUP_ROSTER_UPDATE: the time so far is settled, then the current group is read; nothing in a battleground or arena.
 function W.OnRoster()
-    if not R.live then return end
+    if not R.live or W.pvp then return end
     local b,now=R.Block();if not b then return end
     settleFriends(b,now)
     local party={}
@@ -161,7 +169,7 @@ function W.OnLoot()
 end
 
 R.startHooks[#R.startHooks+1]=function()
-    W.zone,W.party,W.xp,W.lastKill,W.gather,W.looted=nil,{},readXP(),nil,nil,nil
+    W.zone,W.party,W.xp,W.lastKill,W.gather,W.looted,W.pvp=nil,{},readXP(),nil,nil,nil,nil
     W.fighting=A.Call(InCombatLockdown)==true
     W.OnZone();W.OnRoster()
 end
