@@ -815,6 +815,8 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnBlocked)end
     elseif event=="CHAT_MSG_LOOT"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnLoot((...))end
     elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnEncounter(event,...)end
+        -- Dungeon runs and dungeon bosses of the monthly recap (Recap.lua).
+        if Z.Recap then Z.Recap.OnEncounter(event,...)end
     elseif event=="CHAT_MSG_COMBAT_HOSTILE_DEATH"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnHostileDeath((...))end
     elseif event=="PLAYER_REGEN_DISABLED"then if Z.RealmTicker then Z.RealmTicker.OnCombat()end
     elseif event=="CHAT_MSG_SAY"or event=="CHAT_MSG_YELL"then if Z.CrossFaction then pcall(Z.CrossFaction.OnChat,event,...)end
