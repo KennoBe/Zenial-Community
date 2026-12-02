@@ -300,8 +300,8 @@ local function record(p,kind,ctx,area,sub,at,map)
         for _,s in pairs(R.settled or{})do if not moved[s]and R.char.rivals[s.key]==p then moved[s]=true;s.index=s.index-1 end end
     end
     if kind=="K"or kind=="D"then p.outcome=kind end
-    -- The monthly recap counts PvP kills and deaths (Recap.lua).
-    if Z.Recap then if kind=="K"then Z.Recap.Add("pvpKills")elseif kind=="D"then Z.Recap.Add("pvpDeaths")end end
+    -- The monthly recap counts PvP kills and deaths by context, a death with the killer's name (Recap.lua).
+    if Z.Recap then Z.Recap.OnPvP(kind,ctx,p.name)end
     invalidate()
 end
 -- One plain marker per event, by priority: nemesis, rival, revenge, first meeting.
@@ -356,7 +356,7 @@ local function upgrade(s)
     p.events[s.index]=(e:gsub("^(%d+):A","%1:K"))
     p.assists=p.assists-1;p.kills=p.kills+1;p.outcome="K"
     c.totals.assists=math.max(0,c.totals.assists-1);c.totals.kills=c.totals.kills+1
-    if Z.Recap then Z.Recap.Add("pvpKills")end
+    if Z.Recap then Z.Recap.OnPvP("K",e:match("^%d+:A(%a)"))end
     s.kind="K";invalidate()
     notify("K",p,s.key,tagFor(p,s.key,"K",false,false),"A")
 end
@@ -621,7 +621,7 @@ local function recapDeath(events,snap,myGUID)
         end
     end
     -- A death whose killer cannot be named (a pet's blow, an unreadable name) still counts for the totals.
-    if not named then c.totals.deaths=c.totals.deaths+1;c.totals.unknownDeaths=c.totals.unknownDeaths+1;if Z.Recap then Z.Recap.Add("pvpDeaths")end;invalidate()end
+    if not named then c.totals.deaths=c.totals.deaths+1;c.totals.unknownDeaths=c.totals.unknownDeaths+1;if Z.Recap then Z.Recap.OnPvP("D",ctx)end;invalidate()end
     local involved=0
     for _,class in ipairs(order)do
         if class~=killer and involved<R.MAX_INVOLVED then

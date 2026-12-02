@@ -166,10 +166,17 @@ local function reportBoss(kind,value)
     if not K.IsReporter(members)then return false,"other"end
     return K.Report(kind,value,nil,{leader=leader,size=size,members=members})
 end
+-- The monthly recap counts every raid boss (raidBosses) and world boss (worldBosses) kill of the player, shared or not
+-- and whoever reports it; the second event of the same kill is not counted again.
+local function recapBoss(kind,value)
+    if not Z.Recap then return end
+    local clock=A.Clock();local last=K.recapBoss;local key=kind..":"..tostring(value)
+    if last and last.key==key and clock-last.clock<=K.BOSS_COMBAT_WINDOW then return end
+    K.recapBoss={key=key,clock=clock}
+    Z.Recap.Add(kind=="R"and"raidBosses"or"worldBosses")
+end
 -- ENCOUNTER_END (encounterID, name, difficultyID, groupSize, success) and BOSS_KILL (encounterID, name). A raid boss
 -- counts only inside a raid, a world boss only in the open world; the same kill from both events is one report.
--- The monthly recap counts every raid boss kill of the player, shared or not and whoever reports it; the second event
--- of the same kill is not counted again.
 function K.OnEncounter(event,...)
     if not A.Safe(...)then return false end
     local id=...
@@ -178,10 +185,7 @@ function K.OnEncounter(event,...)
     if not boss then return false end
     local _,instanceType=A.Call(GetInstanceInfo)
     if not(boss.kind=="R"and instanceType=="raid"or boss.kind=="W"and instanceType=="none")then return false end
-    if boss.kind=="R"and Z.Recap then
-        local clock=A.Clock();local last=K.recapBoss
-        if not last or last.id~=id or clock-last.clock>K.BOSS_COMBAT_WINDOW then K.recapBoss={id=id,clock=clock};Z.Recap.Add("raidBosses")end
-    end
+    recapBoss(boss.kind,id)
     if not K.Sharing()then return false end
     return reportBoss(boss.kind,id)
 end
@@ -204,8 +208,9 @@ function K.OnHostileDeath(message)
     local _,strings=A.MatchFormat(_G.UNITDIESOTHER,message)
     if not strings or strings[1]~=boss.name then return false end
     K.bossTarget=nil
-    local data=Z.RealmTickerBosses
-    return reportBoss("W",data and data.worldNpcs[boss.npc]or boss.npc)
+    local data=Z.RealmTickerBosses;local value=data and data.worldNpcs[boss.npc]or boss.npc
+    recapBoss("W",value)
+    return reportBoss("W",value)
 end
 
 -- CHAT_MSG_LOOT. Cheap rejection first (link, ID, quality); only an epic line is matched against the client's own

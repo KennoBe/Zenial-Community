@@ -541,6 +541,77 @@ function R.OnSpell(unit,_,spell)
     if R.OnGatherSpell then R.OnGatherSpell(spell)end
 end
 
+-- PvP. Honor: the gain against the last reading of this load (the first reading is only the baseline); a new honor
+-- level adds the rest of the old level. Honorable kills: the rise of the client's lifetime count.
+local function npcOf(guid)
+    guid=public(guid);if type(guid)~="string"then return nil end
+    local kind,id=guid:match("^(%a+)%-[^%-]*%-[^%-]*%-[^%-]*%-[^%-]*%-(%d+)%-")
+    id=tonumber(id)
+    return(kind=="Creature"or kind=="Vehicle")and L.Int(id,1,ID_MAX)and id or nil
+end
+R.NpcID=npcOf
+function R.OnHonor()
+    local level,honor,max=A.Call(UnitHonorLevel,"player"),A.Call(UnitHonor,"player"),A.Call(UnitHonorMax,"player")
+    if not L.Int(level,1,10000)or not L.Int(honor,0,R.MAX)or not L.Int(max,0,R.MAX)then return end
+    local b,now=R.Block();if not b then return end
+    if(b.honorLevelStart or 0)==0 then b.honorLevelStart=level end
+    b.honorLevelEnd=level
+    local last=R.honorLast;R.honorLast={level=level,honor=honor,max=max}
+    local gain=0
+    if last then
+        if level==last.level then gain=honor>last.honor and honor-last.honor or 0
+        elseif level>last.level then gain=math.max(0,last.max-last.honor)+honor end
+    end
+    if gain>0 then add(b,"honor",gain)end
+    touch(b,now)
+end
+function R.OnHonorKills()
+    local kills=A.Call(GetPVPLifetimeStats)
+    if not L.Int(kills,0,R.MAX)then return end
+    local last=R.lastKills;R.lastKills=kills
+    if last and kills>last then R.Add("honorKills",kills-last)end
+end
+R.startHooks[#R.startHooks+1]=function()R.honorLast,R.lastKills=nil,nil;R.OnHonor();R.OnHonorKills()end
+-- Rivalry (Rivalry.lua) reports each own PvP kill and death with its context (W open world, B battleground) and, for
+-- a death, the name of the killer.
+function R.OnPvP(kind,ctx,name)
+    if kind=="K"then
+        R.Add("pvpKills")
+        if ctx=="W"then R.Add("pvpWorldKills")elseif ctx=="B"then R.Add("pvpBgKills")end
+    elseif kind=="D"then
+        R.Add("pvpDeaths")
+        if ctx=="W"then R.Add("pvpWorldDeaths")elseif ctx=="B"then R.Add("pvpBgDeaths")end
+        name=public(name);if L.Text(name,64)then R.Bump("rivals",name,1)end
+    end
+end
+-- The fresh Death Recap of an own death (PvPDeathDetection.lua); the first entry is the fatal one. Falling and
+-- drowning count as their own deaths, an NPC as killer goes to the killers list.
+function R.OnDeathRecap(events)
+    if not R.months or not A.PublicTable(events)then return end
+    local e=events[1];if not A.PublicTable(e)then return end
+    if public(e.event)=="ENVIRONMENTAL_DAMAGE"then
+        local kind=public(e.environmentalType);kind=type(kind)=="string"and kind:upper()or nil
+        if kind=="FALLING"then R.Add("fallDeaths")elseif kind=="DROWNING"then R.Add("drownDeaths")end
+        return
+    end
+    if public(e.hideCaster)==true then return end
+    local npc=npcOf(e.sourceGUID);if not npc then return end
+    R.Bump("killers",npc,1,public(e.sourceName))
+end
+-- Battlegrounds: each stay in a pvp instance once (Recap.OnInstance); the result at the end of the match, at most one
+-- per stay: GetBattlefieldWinner() (0 Horde, 1 Alliance) against the player's faction token.
+function R.OnBattlegroundEnter(b,now)add(b,"battlegrounds",1);touch(b,now)end
+local FACTION_SIDE={Horde=0,Alliance=1}
+function R.OnBattlefield()
+    local peek=R.Peek();local stay=peek and peek._stay
+    if not stay or stay.k~="pvp"or stay.done then return end
+    local winner=A.Call(GetBattlefieldWinner);if winner~=0 and winner~=1 then return end
+    local side=FACTION_SIDE[A.Call(UnitFactionGroup,"player")or""];if not side then return end
+    local b,now=R.Block();if not b or b._stay~=stay then return end
+    stay.done=true
+    add(b,winner==side and"bgWins"or"bgLosses",1);touch(b,now)
+end
+
 -- The recap's own events, registered while the file loads (Forever protects event registration afterwards). Each
 -- event has a list of handlers; they stay idle until the store is ready, and an error never leaves the handler.
 R.handlers={}
@@ -587,3 +658,6 @@ local function registerEvents()
     hook("RepairAllItems",R.OnRepair)
 end
 registerEvents()
+R.Listen("HONOR_XP_UPDATE",R.OnHonor)
+R.Listen("PLAYER_PVP_KILLS_CHANGED",R.OnHonorKills)
+R.Listen("UPDATE_BATTLEFIELD_STATUS",R.OnBattlefield)

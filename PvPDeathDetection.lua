@@ -197,6 +197,8 @@ function D.Tick()
         end
         if store then store.recapSig=sig end
         local myGUID=public(A.Call(UnitGUID,"player"))
+        -- The monthly recap: falling, drowning and NPC killers (Recap.lua); its errors never reach the rules below.
+        if Z.Recap then local done,problem=pcall(Z.Recap.OnDeathRecap,events);if not done then fail("recap",problem)end end
         -- The private rivalry history also keeps deaths in battlegrounds; its errors never reach the help rules.
         if Z.Rivalry then local done,problem=pcall(Z.Rivalry.OnRecapDeath,events,p.snapshot,myGUID);if not done then fail("rivalry",problem)end end
         D.Announce(p.snapshot,D.Classify(events[1],myGUID).cause)
