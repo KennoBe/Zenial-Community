@@ -75,6 +75,9 @@ function C.BeginSession()
     if Z.Events then Z.Events.Reset()end
     C.questScanDue=0;if C.QuestAreas then C.QuestAreas.Reset()end
     C.mapCatalogIDs=nil;C.mapCatalogCursor=nil;C.mapCatalogDue=nil;C.mapCatalogEssential=nil;C.mapCatalogEssentialMap=nil;C.mapCatalogEssentialDue=0
+    C.mapCatalogSkip=nil;C.mapCatalogFullAt=A.Clock()+600
+    -- The Companion link file counts for the first session after loading only (CompanionLinkReader.lua).
+    if Z.CompanionLink then Z.CompanionLink.Begin(C.source)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0
     C.questPoints={}
     if C.Pixel and not C.debugPixel then C.Pixel.Stop();C.Pixel.packets=0 end
@@ -108,6 +111,7 @@ function C.SetCategory(topic,enabled)
     if topic=='questareas'then C.settings.questAreasEnabled=enabled==true;if C.QuestAreas then C.QuestAreas.Reset()end end
     if topic=='events'then C.settings.eventsEnabled=enabled==true;if Z.Events then Z.Events.Clear()end end
     C.settings.categories[topic]=enabled==true;C.jobs[topic]=nil;C.latest[topic]=nil;C.signatures[topic]=nil;C.due[topic]=0;C.due.policy=0
+    if Z.CompanionLink then Z.CompanionLink.Forget()end
     if topic=='inventory'then C.inventoryParts=nil;C.finished.inventory=nil;C.inventoryDirty=true end
     if topic=='position'then
         for _,related in ipairs({'map','mapcatalog'})do C.settings.categories[related]=enabled==true;C.jobs[related]=nil;C.latest[related]=nil;C.signatures[related]=nil;C.due[related]=0 end
@@ -177,7 +181,9 @@ end
 -- Pixel inventory: the stream is one-way and one lost line voids a whole message, so a full
 -- inventory travels as small parts the receiver can collect across passes. The snapshot name is
 -- derived from the content: a receiver that already holds it only has to confirm it.
-local INVENTORY_PART_BYTES=1500
+-- Small parts (about six lines) survive a lost packet more often; the Companion takes at most 64 parts, so a
+-- large inventory gets larger parts instead of more.
+local INVENTORY_PART_BYTES,INVENTORY_MAX_PARTS=600,64
 -- Inventory rows never change after the read, so a row is encoded once for sizes and comparisons.
 local rowJsonCache=setmetatable({},{__mode='k'})
 local function rowJson(row)
@@ -185,15 +191,19 @@ local function rowJson(row)
     return json
 end
 local function inventoryParts(data,snapshot)
-    local parts={};local current,size
+    local parts,current,size
+    local limit=INVENTORY_PART_BYTES
     local function open()current={items=P.Array(),slots=P.Array()};parts[#parts+1]=current;size=0 end
     local function add(list,row)
-        local bytes=#rowJson(row);if size>0 and size+bytes>INVENTORY_PART_BYTES then open()end
+        local bytes=#rowJson(row);if size>0 and size+bytes>limit then open()end
         current[list][#current[list]+1]=row;size=size+bytes
     end
-    open()
-    for _,row in ipairs(data.items or{})do add('items',row)end
-    for _,row in ipairs(data.slots or{})do add('slots',row)end
+    repeat
+        parts={};open()
+        for _,row in ipairs(data.items or{})do add('items',row)end
+        for _,row in ipairs(data.slots or{})do add('slots',row)end
+        limit=limit+300
+    until#parts<=INVENTORY_MAX_PARTS
     for index,part in ipairs(parts)do
         part.replace=false;part.snapshot=snapshot;part.part=index;part.parts=#parts
         part.available=data.available;part.observedAt=data.observedAt;part.scope=data.scope
@@ -226,6 +236,20 @@ local function inventoryMessage(data,row,fields,repeated)
     local job={lines=lines,next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=fields.fullAt,snapshot=fields.snapshot,partial=fields.partial}
     C.jobs.inventory=job;return job
 end
+-- First inventory of the session: when the link file names the inventory the Companion holds and the own bags give
+-- the same place code, one line {confirm,snapshot,slots} replaces the parts. It is shown three times with one sequence.
+-- Changes then build on the held inventory; the full inventory still follows after 180 s. Anything else: the parts.
+local function inventoryConfirm(row)
+    local link=Z.CompanionLink;if not link then return nil end
+    local inv,slots=link.TakeInventory()
+    if not inv or link.Slots(row.data)~=slots then return nil end
+    C.sequence=C.sequence+1
+    local ok,body=pcall(P.Json,{origin='timer',data={confirm=true,snapshot=inv,slots=slots}})
+    local lines=ok and P.Frames(C.source,C.session,C.sequence,'inventory',row.observedAt,body)
+    if not lines or#lines~=1 then C.sequence=C.sequence-1;return nil end
+    local job={lines={lines[1],lines[1],lines[1]},next=1,at=A.Clock(),data=row.data,sequence=C.sequence,fullAt=A.Clock(),snapshot=inv}
+    C.jobs.inventory=job;return job
+end
 local function inventoryJob()
     local cycle=C.inventoryParts
     if not cycle then
@@ -237,14 +261,14 @@ local function inventoryJob()
             if prior.snapshot==snapshot then return nil end
             return inventoryMessage(inventoryChanges(row.data,prior,snapshot),row,{fullAt=prior.fullAt,snapshot=snapshot},true)
         end
-        cycle={parts=inventoryParts(row.data,snapshot),index=1,pass=1,row=row,snapshot=snapshot,fullAt=A.Clock()};C.inventoryParts=cycle
+        local confirmed=inventoryConfirm(row);if confirmed then return confirmed end
+        cycle={parts=inventoryParts(row.data,snapshot),index=1,row=row,snapshot=snapshot,fullAt=A.Clock()};C.inventoryParts=cycle
     end
-    local part=cycle.parts[cycle.index];local last=cycle.pass==2 and cycle.index==#cycle.parts
-    if cycle.index<#cycle.parts then cycle.index=cycle.index+1
-    elseif cycle.pass==1 then cycle.pass=2;cycle.index=1
-    else C.inventoryParts=nil end
+    -- One pass; every part shows its lines twice in the same message, like a change, instead of a second pass.
+    local part=cycle.parts[cycle.index];local last=cycle.index==#cycle.parts
+    if last then C.inventoryParts=nil else cycle.index=cycle.index+1 end
     -- The age of the full inventory counts from the end of the cycle, so a slow cycle does not make it look old at once.
-    return inventoryMessage(part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last})
+    return inventoryMessage(part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
 end
 -- The envelope of an ordinary topic is the signature (the encoding of its data) between fixed keys, which the
 -- encoder writes in sorted order: data, origin, uptime. The shortcut gives the same text without encoding the data twice.

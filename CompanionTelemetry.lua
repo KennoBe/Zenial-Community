@@ -36,7 +36,8 @@ function T.identity()
     local me=A.Identity();if not me then return{available=false}end
     local version,build,_,interface=A.Call(GetBuildInfo)
     return{available=true,key=me.key,target=me.target,realm=me.realm,faction=me.faction,classFile=me.classFile,class=me.class,level=me.level,guid=me.guid,
-        clientFlavor='forever',build=text(build),interface=number(interface),clientVersion=text(version),addonVersion=Z.ADDON_VERSION,locale=text(A.Call(GetLocale))}
+        clientFlavor='forever',build=text(build),interface=number(interface),clientVersion=text(version),addonVersion=Z.ADDON_VERSION,locale=text(A.Call(GetLocale)),
+        linkGen=Z.CompanionLink and Z.CompanionLink.Gen()} -- only when this session used the Companion link file
 end
 local function point(unit,mapID)
     local p=A.Call(C_Map and C_Map.GetPlayerMapPosition,mapID,unit);if not A.PublicTable(p)then return nil end

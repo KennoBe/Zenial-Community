@@ -79,15 +79,21 @@ function T.itemdetails()
     local refs=references(C).refs
     if#refs==0 then return{entries=P.Array()}end
     C.itemDetailSent=C.itemDetailSent or{};local now=A.Clock()
-    local cursor=C.itemDetailCursor or 1
+    local cursor=C.itemDetailCursor or 1;local link=Z.CompanionLink
     for i=0,#refs-1 do
         local index=(cursor+i-1)%#refs+1;local ref=refs[index]
         local previous=C.itemDetailSent[ref.key]
         local signature=ref.signature
         if(not previous or previous.signature~=signature or now>=previous.due)and not slotChanged(ref)then
-            C.itemDetailCursor=index%#refs+1
-            local row=collect(ref);C.itemDetailSent[ref.key]={signature=signature,due=now+(row.complete and 60 or 8),complete=row.complete==true}
-            return{entries=P.Array({row}),bootstrap=not previous or previous.signature~=signature}
+            -- A new entry the Companion already holds (link file) counts as sent; it is read again after a minute as usual.
+            if not previous and link and link.ItemKnown(ref.key,signature)then
+                C.itemDetailSent[ref.key]={signature=signature,due=now+60,complete=true}
+            else
+                C.itemDetailCursor=index%#refs+1
+                local row=collect(ref);C.itemDetailSent[ref.key]={signature=signature,due=now+(row.complete and 60 or 8),complete=row.complete==true}
+                if link then link.ItemSent(ref.key)end
+                return{entries=P.Array({row}),bootstrap=not previous or previous.signature~=signature}
+            end
         end
     end
     return nil

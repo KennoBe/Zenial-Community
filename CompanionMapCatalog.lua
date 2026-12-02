@@ -20,9 +20,17 @@ function T.mapcatalog()
     end
     local now=A.Clock();local dungeon=Z.DungeonData and Z.DungeonData.Current();local current=dungeon and Z.DungeonData.MapID(dungeon.id)or A.CurrentMapID()
     if C.mapCatalogEssentialMap~=current then C.mapCatalogEssential=nil;C.mapCatalogEssentialDue=0;C.mapCatalogEssentialMap=current end
+    -- Maps the Companion already holds for this client build (link file) are left out, except in a full pass every
+    -- ten minutes, which repairs a catalog the Companion lost.
+    local link=Z.CompanionLink
+    if C.mapCatalogSkip==nil then C.mapCatalogSkip=link~=nil and link.HasMaps()end
+    local function known(id)return C.mapCatalogSkip and link.MapKnown(id)end
     if not C.mapCatalogEssential and now>=(C.mapCatalogEssentialDue or 0)then
-        C.mapCatalogEssential={WORLD};if current>0 and current~=WORLD then C.mapCatalogEssential[#C.mapCatalogEssential+1]=current end
-        for _,id in ipairs(C.mapCatalogContinents or{})do if id~=current and id~=WORLD then C.mapCatalogEssential[#C.mapCatalogEssential+1]=id end end
+        C.mapCatalogEssential={}
+        local function essential(id)if not known(id)then C.mapCatalogEssential[#C.mapCatalogEssential+1]=id end end
+        essential(WORLD);if current>0 and current~=WORLD then essential(current)end
+        for _,id in ipairs(C.mapCatalogContinents or{})do if id~=current and id~=WORLD then essential(id)end end
+        if#C.mapCatalogEssential==0 then C.mapCatalogEssential=nil;C.mapCatalogEssentialDue=now+15 end
     end
     local id;local essential=false
     if C.mapCatalogEssential and#C.mapCatalogEssential>0 then
@@ -30,7 +38,18 @@ function T.mapcatalog()
         if#C.mapCatalogEssential==0 then C.mapCatalogEssential=nil;C.mapCatalogEssentialDue=now+15 end
     else
         if now<(C.mapCatalogDue or 0)then return nil end
-        local index=C.mapCatalogCursor or 1;id=C.mapCatalogIDs[index]
+        local index=C.mapCatalogCursor or 1
+        if index==1 then
+            -- A new pass leaves out known maps until the next full pass is due.
+            C.mapCatalogSkip=link~=nil and link.HasMaps()and now<(C.mapCatalogFullAt or 0)
+            if not C.mapCatalogSkip then C.mapCatalogFullAt=now+600 end
+        end
+        id=C.mapCatalogIDs[index]
+        while id and known(id)do
+            index=index%#C.mapCatalogIDs+1
+            if index==1 then C.mapCatalogCursor=1;C.mapCatalogDue=now+90;return nil end
+            id=C.mapCatalogIDs[index]
+        end
         if not id then return nil end
         C.mapCatalogCursor=index%#C.mapCatalogIDs+1
         if C.mapCatalogCursor==1 then C.mapCatalogDue=now+90 end
