@@ -1201,7 +1201,7 @@ function FP.Contact(row, text, id)
             Z.WhisperTexts.SetLast(kind, used.id)
         end
     end
-    U.Message(tr(ok and 'The chat box is ready. Press Enter to send.' or REASON_CONTACT[reason] or 'Whisper is unavailable.'))
+    U.Message(tr(ok and 'The whisper box is ready. Press Enter to send.' or REASON_CONTACT[reason] or 'Whisper is unavailable.'))
     U.RefreshFinder()
     return ok, reason
 end

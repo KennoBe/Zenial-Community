@@ -1,7 +1,7 @@
 -- Public group search: contacting the leader of a public group, and remembering whom the player contacted.
 --
 -- The group search of this client has no applications: one whispers the leader. This module prepares the
--- whisper (the chat box opens with a short text, the player sends it) and keeps a small record per
+-- whisper (the whisper box opens with a short text, the player sends it) and keeps a small record per
 -- character, so a group is not written to twice and the finder can say "chat opened", "message sent" or
 -- "in the group". It never sends anything by itself and never claims more than it saw:
 --   OPENED  the chat box was opened with the text

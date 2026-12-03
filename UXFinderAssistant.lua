@@ -3,7 +3,7 @@
 -- It saves the player from opening every fitting group by hand, and nothing more: it lists the groups of
 -- the open instance that fit, lets the player pick, and then goes through them one at a time. Every
 -- contact is one click of the player. A ZENIAL group gets the usual join request (Z.ApplyGroup); for a
--- public group the chat box opens with the message and the player presses Enter. Nothing is sent
+-- public group the whisper box opens with the message and the player presses Enter. Nothing is sent
 -- unattended, no group is written to twice, and closing the assistant leaves nothing behind.
 -- See _dev/addons/ZenialCommunity/PUBLIC-LFG-INTEGRATION-PLAN.md, work package PLFG-16.
 local Z = ZenialCommunity
@@ -340,11 +340,11 @@ function FA.Refresh()
             frame.go:SetText(tr('Send request'))
             frame.go:SetEnabled(s.role ~= nil)
         elseif s.waiting then
-            frame.hint:SetText(tr(X.State(item.row) == 'SENT' and 'Message sent.' or 'Press Enter in the chat to send your message. Then go on.'))
+            frame.hint:SetText(tr(X.State(item.row) == 'SENT' and 'Message sent.' or 'Press Enter in the whisper box to send your message. Then go on.'))
             frame.go:SetText(tr(s.index < #s.queue and 'Next group' or 'Finish'))
             frame.go:SetEnabled(true)
         else
-            frame.hint:SetText(tr('The chat box opens with your message. You send it with Enter.'))
+            frame.hint:SetText(tr('The whisper box opens with your message. You send it with Enter.'))
             frame.go:SetText(tr('Prepare message'))
             frame.go:SetEnabled(true)
         end
