@@ -491,12 +491,18 @@ function A.SetWaypoint(mapID,x,y)
     local ok=pcall(C_Map.SetUserWaypoint,point);if ok and type(C_SuperTrack)~="nil" and type(C_SuperTrack.SetSuperTrackedUserWaypoint)=="function" then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint,true) end
     return ok,ok and nil or"Wegpunkt konnte nicht gesetzt werden."
 end
--- text (optional): put into ZENIAL's own whisper box behind the recipient. Nothing is sent; the player presses Enter.
+-- text (optional): put into ZENIAL Chat's conversation or ZENIAL's own whisper box behind the recipient. Nothing is sent; the player presses Enter.
 -- Blizzard's chat line is never written from addon code: the values would stay tainted and the game would block
 -- the player's own later whispers in battlegrounds (WhisperBox.lua).
 function A.Whisper(target,text)
     if not A.Safe(target)or not L.Identity(target)then return false end
     if text~=nil and not(A.Safe(text)and L.Text(text,255))then text=nil end
+    -- With ZENIAL Chat loaded, the conversation opens there instead of the own box.
+    local chat=_G.ZenialChat
+    if type(chat)=="table"and type(chat.OpenWhisper)=="function"then
+        local ok,inChat=pcall(chat.OpenWhisper,target,text)
+        if ok and inChat==true then return true end
+    end
     local box=Z.WhisperBox
     if type(box)~="table"or type(box.Open)~="function"then return false end
     local ok,opened=pcall(box.Open,target,text)
