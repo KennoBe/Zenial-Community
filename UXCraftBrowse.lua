@@ -84,7 +84,11 @@ local function createSurface(parent, kind, onClick)
     if button.card.EnableMouse then
         button.card:EnableMouse(false)
     end
-    button.edges = T.Edges(button, 'OVERLAY')
+    -- The card is a child frame and is drawn over the button's own icon and texts. They live on a frame above it.
+    button.content = CreateFrame('Frame', nil, button)
+    button.content:SetAllPoints(button)
+    button.content:SetFrameLevel(button.card:GetFrameLevel() + 1)
+    button.edges = T.Edges(button.content, 'OVERLAY')
     edge(button, false)
     button:SetScript('OnEnter', function(self)
         edge(self, true)
@@ -102,13 +106,13 @@ local function createTile(parent)
             B.Open(self.professionID)
         end
     end)
-    tile.icon = tile:CreateTexture(nil, 'ARTWORK')
+    tile.icon = tile.content:CreateTexture(nil, 'ARTWORK')
     tile.icon:SetSize(ICON, ICON)
     tile.icon:SetPoint('TOPLEFT', 14, -14)
-    tile.name = K.Text(tile, '', 'heading', 'text')
+    tile.name = K.Text(tile.content, '', 'heading', 'text')
     tile.lines = {}
     for i = 1, 3 do
-        tile.lines[i] = K.Text(tile, '', 'caption', i == 3 and 'goldText' or 'textSoft')
+        tile.lines[i] = K.Text(tile.content, '', 'caption', i == 3 and 'goldText' or 'textSoft')
     end
     return tile
 end
@@ -260,10 +264,19 @@ local function createEdit(parent, hintText)
     return edit
 end
 
+-- The client font has no arrow glyph (it showed an empty box): the caption carries no arrow, a mirrored chevron
+-- of the icon atlas stands left of it.
 local function createBack(parent, onClick)
     local button = T.Button(parent, '', 200, 24, onClick, 'secondary')
     button:SetScript('OnClick', onClick)
     button:SetPoint('TOPLEFT', 0, 0)
+    local icon = K.Icon(button, 'chevronRight', 12, 'textSoft')
+    icon:SetPoint('LEFT', 10, 0)
+    local cell = T.iconCells.chevronRight
+    local column, row = cell % 8, math.floor(cell / 8)
+    icon:SetTexCoord((column + 1) / 8, column / 8, row / 4, (row + 1) / 4)
+    button.zenialBackIcon = icon
+    T.AlignButtonText(button, 26, 8)
     return button
 end
 
@@ -452,7 +465,7 @@ local function renderLevel2(width, height)
     local id = state.professionID
     local p = professionMap()[id]
     local gathering = D.GATHERING[id] == true
-    B.back2:SetText('← ' .. tr('Professions'))
+    B.back2:SetText(tr('Professions'))
     B.head:SetSize(width, HEAD_HEIGHT)
     B.head.name:SetText(p and p.name or '')
     if p and p.icon then
@@ -561,7 +574,7 @@ function B.Refresh()
     elseif level == 2 then
         renderLevel2(width, height)
     else
-        B.back3:SetText('← ' .. professionName(B.state.professionID))
+        B.back3:SetText(professionName(B.state.professionID))
         if B.recipeView and B.recipeView.Refresh then
             B.recipeView:Refresh(width, height)
         end
