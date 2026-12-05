@@ -662,6 +662,13 @@ ORDER_NAMES = {
     CANCELLED = tr('Cancelled'),
     EXPIRED = tr('Expired'),
 }
+-- Account requests: the incoming row names the character the request is for, the outgoing one the crafter's character.
+local function crafterLabel(order)
+    if not order.crafterTarget or order.crafter == order.peer then
+        return ''
+    end
+    return ' · ' .. (order.direction == 'incoming' and Z.T('for %s', order.crafterTarget) or order.crafterTarget)
+end
 local function refreshCraftOrders()
     if not U.craftOrderList or not Z.CraftOrders then
         return
@@ -704,6 +711,7 @@ local function refreshCraftOrders()
                     .. (ORDER_NAMES[order.state] or order.state)
                     .. ' · '
                     .. (order.direction == 'incoming' and tr('Eingang') or tr('Ausgang'))
+                    .. crafterLabel(order)
             items[#items + 1] = {
                 selected = token == U.craftOrderID,
                 icon = itemIcon(order.itemID) or NAV_ICONS.crafting,
@@ -753,12 +761,14 @@ local function refreshCraftOrders()
             .. tr(' · Trinkgeld: ')
             .. A.MoneyText(selected.tip or 0)
             .. ((selected.note or '') ~= '' and '\n\n' .. selected.note or '')
+            .. (selected.locked and '\n\n' .. tr(selected.lockReason or 'Spieler nicht bekannt.') or '')
     )
     for _, b in ipairs(U.craftOrderButtons) do
         b:Hide()
     end
     U.craftOrderAbandon:Hide()
-    local actions = selected.direction == 'incoming'
+    local actions = selected.locked and {}
+        or selected.direction == 'incoming'
             and (selected.state == 'REQUESTED' and { { tr('Accept'), 'ACCEPT' }, { tr('Ablehnen'), 'DECLINE' } } or selected.state == 'ACCEPTED' and {
                 { tr('Mark as ready'), 'READY' },
                 { tr('Abbrechen'), 'CANCEL' },

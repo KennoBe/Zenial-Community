@@ -329,7 +329,7 @@ function Z.Receive3(sender,kind,wire)
     if kind=="AV"and Z.UpdateNotice then return(Z.UpdateNotice.Receive(sender,wire))end
     if(kind=="RQ"or kind=="RR"or kind=="RB")and Z.RecipeSearch then return(Z.RecipeSearch.Receive(sender,kind,wire))end
     if(kind=="KI"or kind=="KJ"or kind=="KQ"or kind=="KS"or kind=="KB")and Z.RecipeSync then return Z.RecipeSync.Receive(sender,kind,wire)end
-    if(kind=="OC"or kind=="OO"or kind=="OS"or kind=="OQ"or kind=="OA")and Z.CraftOrders then return(Z.CraftOrders.Receive(sender,kind,wire))end
+    if(kind=="OC"or kind=="OD"or kind=="OO"or kind=="OS"or kind=="OQ"or kind=="OA")and Z.CraftOrders then return(Z.CraftOrders.Receive(sender,kind,wire))end
     if(kind=="PC"or kind=="PU"or kind=="PX")and Z.PvPHelp and Z.PvPHelp.Receive3 then return(Z.PvPHelp.Receive3(sender,kind,wire))end
     return false
 end

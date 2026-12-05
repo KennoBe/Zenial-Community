@@ -317,6 +317,7 @@ function N.BeginContext(kind, payload, returnRoute)
     local recipe = payload.recipeRef
     local clean = {
         peerKey = L.ValidIdentityKey(payload.peerKey) and payload.peerKey or nil,
+        crafter = L.ValidIdentityKey(payload.crafter) and payload.crafter or nil,
         quantityText = text(payload.quantityText, 6),
         craftsText = text(payload.craftsText, 6),
         tipGoldText = text(payload.tipGoldText, 10),
@@ -327,6 +328,10 @@ function N.BeginContext(kind, payload, returnRoute)
         materialItemID = payload.materialItemID,
         materialFindID = payload.materialFindID,
     }
+    -- The crafter's character belongs to the request; a given but broken one must not turn it into a request to the contact.
+    if payload.crafter ~= nil and not clean.crafter then
+        return nil, 'invalid-selection'
+    end
     if not clean.peerKey or not clean.planID or not clean.quantityText or not clean.craftsText or not clean.tipGoldText or not clean.noteText or type(recipe) ~= 'table' then
         return nil, 'invalid-selection'
     end
@@ -371,7 +376,7 @@ function N.Return(token)
     if not ok then
         return N.Fail(why)
     end
-    U.craftOrderContext = { peer = p.peerKey, recipe = p.recipeRef, planID = p.planID }
+    U.craftOrderContext = { peer = p.peerKey, recipe = p.recipeRef, crafter = p.crafter, planID = p.planID }
     U.materialPlanID, U.materialItemID, U.materialFindID = p.materialPlanID, p.materialItemID, p.materialFindID
     local contact = Z.db.contacts[p.peerKey]
     U.craftOrderContextText:SetText(Z.T('Request from %s: %s', contact.target or p.peerKey, p.recipeRef.name))

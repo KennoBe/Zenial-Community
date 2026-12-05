@@ -488,8 +488,13 @@ function U.OpenMaterialOffer(key, id, itemID)
     -- Leaving the craft request for the offer keeps its draft in the return context.
     local N, ctx, token = U.Navigation, U.craftOrderContext, nil
     if ctx and ctx.planID == plan.id and not plan.order then
+        -- Coming from the recipe view of the craft browser, the way back is that recipe; else the shopping lists.
+        local B = U.CraftBrowse
+        local fromRecipe = B and B.state and B.state.level == 3 and ctx.recipe and B.state.recipeID == ctx.recipe.id
+        local back = fromRecipe and (N.Resolve(B.Route())) or (N.Resolve('craft', 'materials'))
         token = N.BeginContext('craft', {
             peerKey = ctx.peer,
+            crafter = ctx.crafter,
             recipeRef = ctx.recipe,
             quantityText = U.craftOrderQuantity:GetText(),
             craftsText = U.craftMaterialCount:GetText(),
@@ -500,7 +505,7 @@ function U.OpenMaterialOffer(key, id, itemID)
             materialPlanID = U.materialPlanID,
             materialItemID = U.materialItemID,
             materialFindID = U.materialFindID,
-        }, (N.Resolve('craft', 'materials')))
+        }, back)
         if not token then
             U.Message(tr('The note is too long to keep in the return context. Shorten the note before opening this offer.'))
             return

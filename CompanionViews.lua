@@ -36,7 +36,7 @@ function T.requests()
         end end end
     end
     for _,order in ipairs(Z.CraftOrders.List())do if not Z.db.blocked[order.peer]then
-        local row=project(order,{'key','id','peer','direction','recipeID','itemID','recipeName','profession','quantity','materialsProvided','tip','note','createdAt','updatedAt','expires','state','delivery'})
+        local row=project(order,{'key','id','peer','direction','recipeID','itemID','recipeName','profession','quantity','materialsProvided','tip','note','createdAt','updatedAt','expires','state','delivery','crafter'})
         row.kind='craft';row.target=target(order.peer);add(row)
     end end
     for _,e in ipairs(Z.ScheduledGroups.List(true))do
