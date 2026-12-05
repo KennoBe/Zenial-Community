@@ -10,6 +10,7 @@ local MEMBER_INDEPENDENT={guild=true,order=true,history=true,materials=true,mate
 function Z.MarkDirty(kind)
     Z.viewRevision=(Z.viewRevision or 0)+1
     if not MEMBER_INDEPENDENT[kind]then Z.memberRevision=(Z.memberRevision or 0)+1 end
+    if kind=="profession"and Z.CraftDirectory and Z.CraftDirectory.Invalidate then Z.CraftDirectory.Invalidate()end
     uiDirty=true
 end
 function Z.Publish()
@@ -230,7 +231,7 @@ function Z.UpdatePeerProfessions(key,previous,sessionChanged)
         data.professions=professions;data.recipeRev=presence.recipeRev;data.level=presence.level;data.classFile=presence.classFile;data.roles=presence.role;data.class=presence.classFile~=""and L.ClassName("",presence.classFile)or""
     end
     if changed then
-        Z.db.recipeCatalogs[key]=nil
+        if Z.RecipeSync then Z.RecipeSync.MarkStale(key)else Z.db.recipeCatalogs[key]=nil end
         if Z.RecipeSearch then Z.RecipeSearch.InvalidatePeer(key)end
         Z.MarkDirty("profession")
     end
@@ -261,7 +262,7 @@ local function attach(db)
         recipeCatalog=function(profession,offset) return Z.RecipeCatalogPage(profession,offset) end,
         catalogRevision=function(key)local peer=db.peers[key];return peer and peer.presence and peer.presence.recipeRev end,
         catalogRestart=function(key,profession)Z.RequestRecipeCatalog(key,profession)end,
-        catalogUpdated=function(key,profession)pruneRecipeCatalogs(key,profession)end,
+        catalogUpdated=function(key,profession)pruneRecipeCatalogs(key,profession);if Z.RecipeSync then Z.RecipeSync.CatalogUpdated(key,profession)end end,
         items=function(market)if Z.Items then Z.Items.SeedMarket(market)end end,
         profile=Z.OnProfileReceived,
         application=function(kind,key,id) if Z.OnApplicationReceived then Z.OnApplicationReceived(kind,key,id) end end,
@@ -322,12 +323,14 @@ function Z.ResolvePeerKey(sender)
     return scoped
 end
 function Z.Receive3(sender,kind,wire)
-    if kind=="SP"and Z.ActivityParty then return Z.ActivityParty.Receive(sender,wire)end
-    if(kind=="SH"or kind=="SA"or kind=="SQ"or kind=="SS"or kind=="SK"or kind=="SX")and Z.ScheduledGroups then return Z.ScheduledGroups.Receive(sender,kind,wire)end
-    if kind=="AV"and Z.UpdateNotice then return Z.UpdateNotice.Receive(sender,wire)end
-    if(kind=="RQ"or kind=="RR"or kind=="RB")and Z.RecipeSearch then return Z.RecipeSearch.Receive(sender,kind,wire)end
-    if(kind=="OC"or kind=="OO"or kind=="OS"or kind=="OQ"or kind=="OA")and Z.CraftOrders then return Z.CraftOrders.Receive(sender,kind,wire)end
-    if(kind=="PC"or kind=="PU"or kind=="PX")and Z.PvPHelp and Z.PvPHelp.Receive3 then return Z.PvPHelp.Receive3(sender,kind,wire)end
+    -- Only the recipe exchange (K*) returns a second value ("nothing to redraw"); the other kinds keep their single result.
+    if kind=="SP"and Z.ActivityParty then return(Z.ActivityParty.Receive(sender,wire))end
+    if(kind=="SH"or kind=="SA"or kind=="SQ"or kind=="SS"or kind=="SK"or kind=="SX")and Z.ScheduledGroups then return(Z.ScheduledGroups.Receive(sender,kind,wire))end
+    if kind=="AV"and Z.UpdateNotice then return(Z.UpdateNotice.Receive(sender,wire))end
+    if(kind=="RQ"or kind=="RR"or kind=="RB")and Z.RecipeSearch then return(Z.RecipeSearch.Receive(sender,kind,wire))end
+    if(kind=="KI"or kind=="KJ"or kind=="KQ"or kind=="KS"or kind=="KB")and Z.RecipeSync then return Z.RecipeSync.Receive(sender,kind,wire)end
+    if(kind=="OC"or kind=="OO"or kind=="OS"or kind=="OQ"or kind=="OA")and Z.CraftOrders then return(Z.CraftOrders.Receive(sender,kind,wire))end
+    if(kind=="PC"or kind=="PU"or kind=="PX")and Z.PvPHelp and Z.PvPHelp.Receive3 then return(Z.PvPHelp.Receive3(sender,kind,wire))end
     return false
 end
 function Z.Queue(key,message) return Z.engine:Queue(key,message,true,60) end
@@ -554,6 +557,7 @@ local function initializeGameplayModules(d)
     if Z.StorageTrim then Z.StorageTrim.ExpireContacts()end
     if Z.AccountOverview then Z.AccountOverview.Initialize()end
     if Z.RecipeCache then Z.RecipeCache.Initialize()end
+    if Z.RecipeSync then Z.RecipeSync.Initialize()end
     if Z.CraftOrders then Z.CraftOrders.Initialize()end
     if Z.ProfessionScan then Z.ProfessionScan.Initialize();Z.ProfessionScan.NormalizeStored()end
     if Z.RecipeSearch then Z.RecipeSearch.Initialize()end
@@ -871,6 +875,7 @@ local quarterSteps={
     {"CommunityMap",function()Z.CommunityMap.Tick()end},
     {"ProfessionScan",function()if Z.ProfessionScan then Z.ProfessionScan.Tick()end end},
     {"RecipeSearch",function()if Z.RecipeSearch then Z.RecipeSearch.Tick()end end},
+    {"RecipeSync",function()if Z.RecipeSync then Z.RecipeSync.Tick()end end},
     {"CraftOrders",function()if Z.CraftOrders then Z.CraftOrders.Tick()end end},
     {"PvPHelp",function()if Z.PvPHelp then Z.PvPHelp.Tick()end end},
     {"RealmTicker",function()if Z.RealmTicker then Z.RealmTicker.Tick()end end},

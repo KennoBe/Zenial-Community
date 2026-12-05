@@ -4,7 +4,7 @@ Z.Network3=N
 
 local function count(t)local n=0;for _ in pairs(t or{})do n=n+1 end;return n end
 local PUBLIC={P=true,B=true,RX=true,PC=true,PU=true,PX=true,MP=true,PD=true,GN=true,TE=true,TG=true}
-local DIRECT={RQ=true,RR=true,RB=true,OC=true,OO=true,OS=true,OQ=true,OA=true,AV=true,SH=true,SA=true,SQ=true,SS=true,SK=true,SP=true,SX=true}
+local DIRECT={KI=true,KJ=true,KQ=true,KS=true,KB=true,RQ=true,RR=true,RB=true,OC=true,OO=true,OS=true,OQ=true,OA=true,AV=true,SH=true,SA=true,SQ=true,SS=true,SK=true,SP=true,SX=true}
 local function allowedKind(channel,kind)return channel=="PUBLIC"and PUBLIC[kind]or channel=="WHISPER"and DIRECT[kind]or false end
 local function trace(reason,...)
     if Z.Diagnostics then Z.Diagnostics.Record("protocol3:"..reason,...)end
@@ -284,7 +284,9 @@ function N.ConfirmSession(target,session)
         local engine=Z.engine
         if engine then for id,p in pairs(engine.parts)do if p.key==key then engine.parts[id]=nil end end;engine.partCounts[key]=nil end
         if Z.CommunityMap and Z.CommunityMap.positions then Z.CommunityMap.positions[key]=nil end
-        Z.db.recipeCatalogs[key]=nil
+        -- Only unfinished old-style catalogs of the ended session go; finished ones were taken into the recipe cache.
+        local catalogs=Z.db.recipeCatalogs and Z.db.recipeCatalogs[key]
+        if catalogs then for profession,catalog in pairs(catalogs)do if not catalog.complete then catalogs[profession]=nil end end;if not next(catalogs)then Z.db.recipeCatalogs[key]=nil end end
         if Z.RecipeSearch and Z.RecipeSearch.InvalidatePeer then Z.RecipeSearch.InvalidatePeer(key)
         else for _,results in pairs(Z.db.recipeResults or{})do results[key]=nil end end
     end
@@ -386,7 +388,7 @@ function N.ProcessComplete(sender,channel,kind,wire)
         N.stats.bundles=N.stats.bundles+1;return true
     end
     local directKey=Z.ResolvePeerKey and Z.ResolvePeerKey(sender);local directPeer=directKey and Z.db.peers[directKey]
-    if Z.Receive3 then local ok=Z.Receive3(sender,kind,wire);if ok and channel=="WHISPER"and directPeer and directPeer.cap30 then directPeer.lastContact=A.Now();directPeer.lastContactClock=A.Clock()end;return ok end
+    if Z.Receive3 then local ok,changed=Z.Receive3(sender,kind,wire);if ok and channel=="WHISPER"and directPeer and directPeer.cap30 then directPeer.lastContact=A.Now();directPeer.lastContactClock=A.Clock()end;return ok,changed end
     return false
 end
 function N.Receive(sender,payload,channel)

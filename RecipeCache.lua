@@ -92,10 +92,13 @@ local function normalize(memberKey,professionID,entry)
         via=entry.via
     end
     local now=A.Now()
+    -- The name of a reported alt as its reporter spelled it (the key itself is lower case).
+    local target
+    if source=="account"and type(entry.target)=="string"and#entry.target<=113 and L.Identity(entry.target)then target=entry.target end
     local names
     if source=="legacy"and type(entry.names)=="string"and#entry.names<=MAX_NAMES then names=entry.names end
     return{rows=entry.rows,count=#list,digest=C.Digest(entry.rows),scanAt=int(entry.scanAt,0,TIME_MAX)or 0,complete=entry.complete==true,
-        receivedAt=int(entry.receivedAt,0,TIME_MAX)or now,usedAt=int(entry.usedAt,0,TIME_MAX)or now,source=source,via=via,names=names}
+        receivedAt=int(entry.receivedAt,0,TIME_MAX)or now,usedAt=int(entry.usedAt,0,TIME_MAX)or now,source=source,via=via,target=target,names=names}
 end
 function C.Initialize()
     local root=type(ZenialCommunityDB)=="table"and ZenialCommunityDB or nil

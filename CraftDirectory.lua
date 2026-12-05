@@ -91,14 +91,14 @@ local function cachedAlts(st)
     local own=Z.account and Z.account.characters or{}
     for key,byProfession in pairs(type(all)=="table"and all or{})do
         if type(key)=="string"and type(byProfession)=="table"and not st.chars[key]and not Z.db.blocked[key]and key~=(Z.me and Z.me.key)and not own[key]then
-            local via
+            local via,name
             for _,entry in pairs(byProfession)do
-                if type(entry)=="table"and entry.source=="account"and st.chars[entry.via]and(not via or entry.via<via)then via=entry.via end
+                if type(entry)=="table"and entry.source=="account"and st.chars[entry.via]and(not via or entry.via<via)then via=entry.via;name=entry.target end
             end
             if via then
                 local peer=Z.db.peers[key]
                 local seen=peer and math.max(tonumber(peer.memberSeenAt)or 0,tonumber(peer.lastContact)or 0,tonumber(peer.reportedAt)or 0)or 0
-                st.chars[key]={key=key,name=key:match("^[^@]*@[^@]+@(.+)$")or key,online=Z.IsOnline(key)==true,lastSeen=seen>0 and seen or nil,
+                st.chars[key]={key=key,name=type(name)=="string"and name or key:match("^[^@]*@[^@]+@(.+)$")or key,online=Z.IsOnline(key)==true,lastSeen=seen>0 and seen or nil,
                     prof={},note="",main="",via=via}
             end
         end
