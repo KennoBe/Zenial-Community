@@ -287,8 +287,6 @@ function N.ConfirmSession(target,session)
         -- Only unfinished old-style catalogs of the ended session go; finished ones were taken into the recipe cache.
         local catalogs=Z.db.recipeCatalogs and Z.db.recipeCatalogs[key]
         if catalogs then for profession,catalog in pairs(catalogs)do if not catalog.complete then catalogs[profession]=nil end end;if not next(catalogs)then Z.db.recipeCatalogs[key]=nil end end
-        if Z.RecipeSearch and Z.RecipeSearch.InvalidatePeer then Z.RecipeSearch.InvalidatePeer(key)
-        else for _,results in pairs(Z.db.recipeResults or{})do results[key]=nil end end
     end
     if Z.CommunityMesh then Z.CommunityMesh.ConfirmSession(target,session)end
     if Z.QuestMesh then Z.QuestMesh.ConfirmSession(target,session)end

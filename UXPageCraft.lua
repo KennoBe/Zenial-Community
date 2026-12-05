@@ -1,13 +1,12 @@
 local Z = ZenialCommunity
 local U = Z.UI
 local L = Z.Logic
-local A = Z.Adapter
 local T = Z.Theme
 local S = U.Shared
 local tr = S.tr
-local label, button, navButton, edit, selector, checkbox = S.label, S.button, S.navButton, S.edit, S.selector, S.checkbox
+local label, button, navButton, edit, checkbox = S.label, S.button, S.navButton, S.edit, S.checkbox
 local list, panel, craftStatusText, setCraftFeedback = S.list, S.panel, S.craftStatusText, S.setCraftFeedback
-local refreshProfessions, refreshCraftOrders, place = S.refreshProfessions, S.refreshCraftOrders, S.place
+local refreshCraftOrders = S.refreshCraftOrders
 
 -- Lists that only show facts (nothing clickable) are text blocks without a sunken well (D-23).
 local function infoList(view)
@@ -25,10 +24,6 @@ function S.createCraftPage(f)
     U.craftOrdersTab = navButton(p, tr('Craft requests'), 160, 0, 210, function()
         U.SetCraftView('orders')
     end)
-    U.craftMaterialsTab = navButton(p, tr('Material planning'), 560, 0, 230, function()
-        U.SetCraftView('materials')
-    end)
-    U.craftMaterialsTab:Hide()
     U.craftOrderFilterBar = CreateFrame('Frame', nil, p)
     U.craftOrderFilterBar:SetPoint('TOPLEFT', 0, -38)
     U.craftOrderFilterBar:SetSize(856, 34)
@@ -38,114 +33,10 @@ function S.createCraftPage(f)
     U.craftFilterLists = navButton(U.craftOrderFilterBar, tr('Shopping lists'), 464, 0, 180, function() U.SetCraftOrderFilter('lists') end)
     U.craftOrderFilter = 'all'
     U.craftOrderFilterBar:Hide()
-    U.craftSearchFrame = CreateFrame('Frame', nil, p)
-    U.craftSearchFrame:SetPoint('TOPLEFT', 0, -40)
-    U.craftSearchFrame:SetSize(856, 500)
-    -- The professions browser takes the place of the old search view; the old frame stays built but hidden until it is removed.
     U.craftBrowseFrame = CreateFrame('Frame', nil, p)
     U.craftBrowseFrame:SetPoint('TOPLEFT', 0, -40)
     U.craftBrowseFrame:SetSize(856, 500)
     if U.CraftBrowse then U.CraftBrowse.Create(U.craftBrowseFrame) end
-    -- Filter plate: textures of the search frame behind the search controls (placed in U.LayoutCraftVisual).
-    U.craftSearchBar = Z.Kit and Z.Kit.FilterBar(U.craftSearchFrame)
-    U.recipeSearch = edit(U.craftSearchFrame, tr('Rezept, Gegenstand oder Beruf'), 10, -4, 365, 64)
-    if Z.Kit and T then
-        local icon = Z.Kit.Icon(U.recipeSearch, 'search', 14, 'muted')
-        icon:SetPoint('LEFT', 8, 0)
-        U.craftSearchIcon = icon
-        if U.recipeSearch.SetTextInsets then
-            U.recipeSearch:SetTextInsets(26, 8, 4, 4)
-        end
-    end
-    U.recipeSearch:SetScript('OnTextChanged', function() S.Debounce('recipeSearch', U.RecipeSearchChanged) end)
-    U.recipeSearch:SetScript('OnEnterPressed', U.StartRecipeSearch)
-    U.craftSearchButton = button(U.craftSearchFrame, tr('Suchen'), 387, -21, 105, U.StartRecipeSearch)
-    U.craftResetButton = button(U.craftSearchFrame, tr('Zurücksetzen'), 504, -21, 125, function()
-        if Z.RecipeSearch then
-            Z.RecipeSearch.Cancel()
-        end
-        U.recipeSearch:SetText('')
-        U.professionSelection, U.professionKey, U.professionRecipe = nil, nil, nil
-        U.recipeQueryID = nil
-        refreshProfessions()
-    end)
-    U.craftProfessionFilter = selector(U.craftSearchFrame, tr('Beruf'), 10, -52, 220, { 'ALL_PROFESSIONS' }, U.RecipeSearchChanged)
-    U.craftOnlineFilter = selector(U.craftSearchFrame, tr('Spieler'), 242, -52, 145, { 'ALL', 'ONLINE' }, refreshProfessions)
-    -- Starts on players who are online: an offline crafter cannot take a request right now.
-    U.craftOnlineFilter:SetText('ONLINE')
-    U.professionCount = label(U.craftSearchFrame, tr('0 Ergebnisse'), 399, -70, 105, 'GameFontNormal')
-    U.craftSearchState = label(U.craftSearchFrame, '', 504, -70, 336, 'GameFontHighlightSmall')
-    U.craftSearchState:SetJustifyH('RIGHT')
-    U.professionList = list(U.craftSearchFrame, 0, -102, 470, 270)
-    U.professionDetail =
-        label(U.craftSearchFrame, tr('Wähle einen Beruf oder einen Rezepttreffer aus.'), 495, -102, 345, 'GameFontHighlight')
-    U.professionDetail:SetHeight(68)
-    U.professionRecipeTitle = label(U.craftSearchFrame, tr('Recipes'), 495, -176, 190, 'GameFontNormal')
-    U.professionRecipeList = list(U.craftSearchFrame, 495, -196, 345, 220)
-    U.craftDetailMaterialsToggle = button(U.craftSearchFrame, tr('Show materials'), 695, -176, 150, function()
-        if not U.professionRecipe then return end
-        U.craftDetailMaterialsOpen = not U.craftDetailMaterialsOpen
-        if U.RefreshCraftDetailMaterials then U.RefreshCraftDetailMaterials() end
-    end)
-    U.craftDetailMaterialsToggle:Hide()
-    U.craftDetailMaterialsTitle = label(U.craftSearchFrame, tr('Materials for this recipe'), 495, -272, 345, 'GameFontNormal')
-    U.craftDetailMaterials = infoList(list(U.craftSearchFrame, 495, -196, 345, 168))
-    U.craftDetailMaterialState = label(U.craftSearchFrame, '', 495, -390, 345, 'GameFontHighlightSmall')
-    U.craftDetailMaterialState:SetHeight(30)
-    U.craftDetailCrafts = edit(U.craftSearchFrame, tr('Crafts to plan'), 495, -416, 90, 6)
-    U.craftDetailCrafts.caption:SetSize(190, 16)
-    U.craftDetailCrafts:SetText('1')
-    U.craftDetailCrafts:SetScript('OnTextChanged', function() if U.RefreshCraftDetailMaterials then U.RefreshCraftDetailMaterials() end end)
-    U.craftDetailSaveList = button(U.craftSearchFrame, tr('Save list'), 595, -443, 130, function()
-        local id, err = U.SaveCraftDetailShopping()
-        U.Message(id and tr('Private shopping list saved.') or tr(err or 'Recipe data is unavailable.'))
-        U.RefreshCraftDetailMaterials()
-    end)
-    U.craftDetailOffers = button(U.craftSearchFrame, tr('Offers'), 730, -443, 120, function()
-        local id, err = U.SaveCraftDetailShopping()
-        if not id then U.Message(tr(err or 'Recipe data is unavailable.')); return end
-        U.materialPlanID, U.materialFindID = id, nil
-        U.materialItemID = U.craftDetailMissingItem
-        U.SetCraftView('materials')
-    end)
-    U.craftDetailMaterialsTitle:Hide(); U.craftDetailMaterials:Hide(); U.craftDetailMaterialState:Hide()
-    U.craftDetailCrafts.caption:SetText(tr('Crafts to plan'))
-    U.craftDetailCrafts:Hide(); U.craftDetailSaveList:Hide(); U.craftDetailOffers:Hide()
-    U.professionWhisper = button(U.craftSearchFrame, tr('Anflüstern'), 105, -443, 110, function()
-        if U.professionTarget then
-            A.Whisper(U.professionTarget)
-        end
-    end)
-    U.professionWhisper:SetEnabled(false)
-    U.craftOrderRequest = button(U.craftSearchFrame, tr('Herstellung anfragen'), 220, -443, 190, function()
-        if not U.professionRecipe then
-            return
-        end
-        U.OpenCraftOrderForm({
-            recipe = U.professionRecipe,
-            peer = U.professionKey,
-            crafts = tonumber(U.craftDetailCrafts:GetText()),
-            planID = U.craftDetailPlanID,
-        })
-    end, 'primary')
-    U.craftOrderRequest:SetEnabled(false)
-    U.craftBack = button(U.craftSearchFrame, tr('← Zurück zur Liste'), 665, 0, 180, function()
-        U.CloseCompactArea('craft')
-    end)
-    U.craftBack:Hide()
-    U.craftFavorite = button(U.craftSearchFrame, 'Favorite', 0, -443, 95, function()
-        if U.professionKey then
-            local value, err = Z.Social.ToggleFavorite(U.professionKey)
-            if value == nil then
-                U.Message(err)
-            else
-                refreshProfessions()
-            end
-        end
-    end)
-    U.craftFavorite:SetEnabled(false)
-    place(U.professionWhisper, 105, -443, 110)
-    place(U.craftOrderRequest, 220, -443, 190)
     -- The request form covers the area of the professions browser; it is opened with U.OpenCraftOrderForm.
     U.craftOrderForm = panel(U.craftBrowseFrame)
     U.craftOrderForm.zenialOwnLayout = true
@@ -487,18 +378,4 @@ function S.createCraftPage(f)
     U.materialOfferState:SetHeight(30)
     U.materialOffers = list(U.materialPlanFrame, 270, -296, 546, 64)
     U.materialPlanFrame:Hide()
-
-    -- Search plate: encloses the search controls at every page width. The controls sit at fixed positions and
-    -- are scaled with the page width, so the plate follows the same factor. Hidden in the compact craft area.
-    function U.LayoutCraftVisual()
-        local bar = U.craftSearchBar
-        if not bar then
-            return
-        end
-        local width = U.craftSearchFrame:GetWidth()
-        local horizontal = (type(width) == 'number' and width > 0 and width or 856) / 856
-        bar:Place(0, 0, 850 * horizontal, 98)
-        bar:SetShown(U.compactArea ~= 'craft')
-    end
-    U.LayoutCraftVisual()
 end

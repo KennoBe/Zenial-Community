@@ -213,7 +213,8 @@ end
 
 local function memberItem(m)
     local text = coloredName(m.name, m.classFile)
-    if (m.max or 0) > 0 then
+    -- A rank of 0 is not a real value (profession only known from presence data).
+    if (tonumber(m.rank) or 0) > 0 and (tonumber(m.max) or 0) > 0 then
         text = text .. '  ' .. m.rank .. '/' .. m.max
     end
     local parts = {}
@@ -693,27 +694,7 @@ function B.Route()
     return 'craft', 'search'
 end
 
--- ---------------------------------------------------------------------------------------------
--- The old search view is hidden for good (removed in a later task); what it does must not run.
--- ---------------------------------------------------------------------------------------------
-local function searchView()
-    return U.craftView == nil or U.craftView == 'search'
-end
-local refreshOld = S.refreshProfessions
-S.refreshProfessions = function(...)
-    if searchView() then
-        return B.Refresh()
-    end
-    return refreshOld(...)
-end
-for _, name in ipairs({ 'StartRecipeSearch', 'RecipeSearchChanged' }) do
-    local old = U[name]
-    if type(old) == 'function' then
-        U[name] = function(...)
-            if searchView() then
-                return
-            end
-            return old(...)
-        end
-    end
+-- Redraw hook for the shared refresh code (UXViews, UXLayout); the browser only draws while its frame is shown.
+function S.refreshCraftBrowse()
+    return B.Refresh()
 end

@@ -123,7 +123,7 @@ function L.ClassName(value,token)
     return token or value or"Unknown"
 end
 function L.New()
-    return {consent=true,autoDiscovery=true,visible=true,shareProfessions=true,shareGuild=true,shareQuests=true,community="",roles="",note="",professionNote="",availability="AUTO",rev=1,publicRev=1,seq=0,generation="",contacts={},peers={},blocked={},professions={},recipes={},recipeRev=1,recipeScan=0,recipeScans={},recipeStates={},recipeComplete=false,recipeResults={},recipeCatalogs={},lfg={},interests={},sentApplications={},quest=nil,questInterests={},sentQuestApplications={},applicationAlerts={group={},quest={}},groupFollows={},groupFollowSeen={},market={},tradeStore={drafts={},paused={},templates={},rules={},alertsSeen={}},groupTemplates={},favorites={},privateNotes={},craftOrders={},craftOrderOps={},craftOrderHistory={},minimapAngle=225}
+    return {consent=true,autoDiscovery=true,visible=true,shareProfessions=true,shareGuild=true,shareQuests=true,community="",roles="",note="",professionNote="",availability="AUTO",rev=1,publicRev=1,seq=0,generation="",contacts={},peers={},blocked={},professions={},recipes={},recipeRev=1,recipeScan=0,recipeScans={},recipeStates={},recipeComplete=false,recipeCatalogs={},lfg={},interests={},sentApplications={},quest=nil,questInterests={},sentQuestApplications={},applicationAlerts={group={},quest={}},groupFollows={},groupFollowSeen={},market={},tradeStore={drafts={},paused={},templates={},rules={},alertsSeen={}},groupTemplates={},favorites={},privateNotes={},craftOrders={},craftOrderOps={},craftOrderHistory={},minimapAngle=225}
 end
 function L.ValidProfession(p) return type(p)=="table" and L.Int(p.id,1,100000) and L.Text(p.name,64) and L.Int(p.rank,0,10000) and L.Int(p.max,1,10000) and p.rank<=p.max end
 function L.ValidRecipe(r) return type(r)=="table" and L.Int(r.id,1,10000000) and L.Int(r.itemID or 0,0,10000000) and L.Text(r.name,96) and L.Text(r.itemName or "",96,true) and L.Text(r.profession or "",64,true) and L.Text(r.materials or "",320,true) end
@@ -238,9 +238,6 @@ function L.Load(raw)
         end end;return out
     end
     d.interests=loadApplications(raw.interests,true);d.sentApplications=loadApplications(raw.sentApplications,false);d.questInterests=loadApplications(raw.questInterests,false);d.sentQuestApplications=loadApplications(raw.sentQuestApplications,false)
-    -- Search results are ephemeral. A new search rebuilds them, and no malformed
-    -- or stale saved reply should survive into an active query.
-    d.recipeResults={}
     if type(raw.applicationAlerts)=="table" then
         for _,kind in ipairs({"group","quest"}) do
             local source=raw.applicationAlerts[kind]
@@ -343,7 +340,6 @@ function L.Expire(d,now)
     local groupID=d.lfg[1] and d.lfg[1].id;for id in pairs(d.interests) do if id~=groupID then d.interests[id]=nil;d.applicationAlerts.group[id]=nil;changed=true end end
     local questID=d.quest and d.quest.id;for id in pairs(d.questInterests) do if id~=questID then d.questInterests[id]=nil;d.applicationAlerts.quest[id]=nil;changed=true end end
     for _,spec in ipairs({{d.sentApplications,86400},{d.sentQuestApplications,7200}}) do for id,people in pairs(spec[1]) do for key,row in pairs(people) do if type(row)~="table"or not row.at or row.at+spec[2]<now or d.blocked[key]then people[key]=nil;changed=true end end;if not next(people)then spec[1][id]=nil end end end
-    for qid,byPeer in pairs(d.recipeResults) do for key,row in pairs(byPeer) do if not row.at or row.at+600<now then byPeer[key]=nil end end;if not next(byPeer) then d.recipeResults[qid]=nil end end
     for key,byProfession in pairs(d.recipeCatalogs or{})do for profession,row in pairs(byProfession)do if not row.at or row.at+600<now then byProfession[profession]=nil end end;if not next(byProfession)then d.recipeCatalogs[key]=nil end end
     if changed then L.Touch(d) end;return changed
 end
@@ -652,7 +648,7 @@ function L.Engine(d,me,io)
         elseif s.kind=="QS" then local sent=d.sentQuestApplications[s.id] and d.sentQuestApplications[s.id][key];if sent and L.ApplicationCanAdvance(sent.state,s.state) then sent.state=s.state;sent.at=now;if io.finder then io.finder("quest",s.state=="invited"and"invited_received"or s.state=="rejected"and"rejected_received"or"joined",key,s.id,nil)end end
         elseif s.kind:match("^H[12]") then if io.pvp then io.pvp(key,s) end
         elseif s.kind=="RQ" then if d.visible and d.shareProfessions then self:Queue(key,{kind="RS",id=s.id,results=io.recipeSearch(s.query)},true,25)end
-        elseif s.kind=="RS" then d.recipeResults[s.id]=d.recipeResults[s.id] or {};d.recipeResults[s.id][key]={results=s.results,at=now}
+        elseif s.kind=="RS" then -- answer to the removed recipe search; dropped
         elseif s.kind=="CQ"then
             local results,total={},0;if io.recipeCatalog then results,total=io.recipeCatalog(s.profession,s.offset)end
             -- A page request behind the end (the list shrank) is answered as an empty page at the end, never ignored.

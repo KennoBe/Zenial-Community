@@ -137,7 +137,6 @@ function Z.RemoveCharacter(key)
         if Z.Social and Z.Social.store then Z.Social.store.favorites[alias]=nil;Z.Social.store.notes[alias]=nil;if Z.SocialCategories then Z.SocialCategories.Forget(alias)end;if Z.SocialDiary then Z.SocialDiary.Forget(alias)end end
         if Z.UI and Z.UI.noteDrafts then Z.UI.noteDrafts[alias]=nil end
         if Z.AccountOverview then Z.AccountOverview.Forget(alias)end
-        for _,results in pairs(Z.db.recipeResults)do results[alias]=nil end
     end
     -- Other own profiles may still contain pre-shared-social migration copies.
     -- Purge those references too so the next login cannot import them again.
@@ -197,12 +196,6 @@ function Z.OnProfileReceived(key)
     local peer=Z.db.peers[key];if not peer or not peer.data then return end;peer.profileAt=A.Now();peer.data.publicOnly=nil
     -- The direct profile is the newest statement about the guild; a later public guild record replaces it again.
     peer.publicGuild=peer.data.guild
-    local session=peer.verifiedSession or peer.data.generation or peer.session
-    local revision=peer.data.recipeRev
-    if L.Int(revision,0,2147483646)then
-        peer.recipeSearchRev=peer.recipeSearchSession==session and math.max(peer.recipeSearchRev or 0,revision)or revision
-        peer.recipeSearchSession=session
-    end
     if peer.cap30 and peer.presence then
         local data,previous=peer.data,peer.presence
         if peer.verifiedSession and peer.verifiedSession==data.generation or data.rev>=previous.rev and data.recipeRev>=previous.recipeRev then
@@ -232,7 +225,6 @@ function Z.UpdatePeerProfessions(key,previous,sessionChanged)
     end
     if changed then
         if Z.RecipeSync then Z.RecipeSync.MarkStale(key)else Z.db.recipeCatalogs[key]=nil end
-        if Z.RecipeSearch then Z.RecipeSearch.InvalidatePeer(key)end
         Z.MarkDirty("profession")
     end
 end
@@ -458,7 +450,6 @@ function Z.Block(key)
     if target and Z.BattleNetTransport then Z.BattleNetTransport.CancelPeer(target)end
     if target and Z.CommunityMesh then Z.CommunityMesh.CancelPeer(target)end
     if target and Z.QuestMesh then Z.QuestMesh.CancelPeer(target)end
-    if Z.RecipeSearch then Z.RecipeSearch.Block(key)end
     if Z.RecipeCache then Z.RecipeCache.Remove(key);Z.RecipeCache.RemoveVia(key)end
     if Z.CraftOrders then Z.CraftOrders.Block(key)end
     if Z.ScheduledGroups then Z.ScheduledGroups.Block(key)end
@@ -560,7 +551,6 @@ local function initializeGameplayModules(d)
     if Z.RecipeSync then Z.RecipeSync.Initialize()end
     if Z.CraftOrders then Z.CraftOrders.Initialize()end
     if Z.ProfessionScan then Z.ProfessionScan.Initialize();Z.ProfessionScan.NormalizeStored()end
-    if Z.RecipeSearch then Z.RecipeSearch.Initialize()end
     if Z.Items then Z.Items.Seed()end
     Z.RefreshLocation(false,true)
     if Z.UIState then
@@ -874,7 +864,6 @@ local quarterSteps={
     {"QuestMesh",function()Z.QuestMesh.Tick()end},
     {"CommunityMap",function()Z.CommunityMap.Tick()end},
     {"ProfessionScan",function()if Z.ProfessionScan then Z.ProfessionScan.Tick()end end},
-    {"RecipeSearch",function()if Z.RecipeSearch then Z.RecipeSearch.Tick()end end},
     {"RecipeSync",function()if Z.RecipeSync then Z.RecipeSync.Tick()end end},
     {"CraftOrders",function()if Z.CraftOrders then Z.CraftOrders.Tick()end end},
     {"PvPHelp",function()if Z.PvPHelp then Z.PvPHelp.Tick()end end},

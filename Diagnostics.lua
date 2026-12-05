@@ -47,7 +47,7 @@ function D.State()
     elseif n.throttled then label=tr("Transmission throttled")
     elseif(directory.candidates or 0)==0 then label=tr("No matching players in lounge")
     else label=tr("Connection test pending")end
-    return{label=label,online=online,reachable=reachable,reported=reported,legacy=legacy,queue=n.queue or 0,queueBytes=n.bytes or 0,inbound=n.inbound or 0,assemblies=n.assemblies or 0,lastReceive=n.lastReceive or 0,lastError=n.lastError or"",search=Z.RecipeSearch and Z.RecipeSearch.Progress()or nil}
+    return{label=label,online=online,reachable=reachable,reported=reported,legacy=legacy,queue=n.queue or 0,queueBytes=n.bytes or 0,inbound=n.inbound or 0,assemblies=n.assemblies or 0,lastReceive=n.lastReceive or 0,lastError=n.lastError or""}
 end
 -- SavedVariables backups (P4-5): listed with an approximate size, deleted only on explicit request.
 D.BACKUPS={"foreverLiveBackup","migrationBackup","characterBackup","realmCorrectionBackup"};D.SIZE_NODE_LIMIT=20000
@@ -114,7 +114,6 @@ function D.Lines()
     local s=D.State();local lines={s.label,tr("Mode: direct network without channel"),tr("Confirmed reachable")..": "..s.reachable.." · "..tr("Reported in network")..": "..s.reported,D.LocalLine(),tr("Queue")..": "..s.queue.." / "..s.queueBytes.." Bytes · "..tr("Inbound")..": "..s.inbound.." · "..tr("fragments")..": "..s.assemblies}
     if s.lastReceive>0 then lines[#lines+1]=tr("Last received")..": "..date("%d.%m.%Y %H:%M:%S",s.lastReceive)end
     if s.lastError~=""then lines[#lines+1]=tr("Last error")..": "..s.lastError end
-    if s.search then lines[#lines+1]=tr("Recipe search")..": "..s.search.checked.."/"..s.search.total.." "..tr("checked")..", "..s.search.matches.." "..tr("matches")end
     if Z.CommunityDirectory and Z.CommunityDirectory.config then
         local directory,bnet=Z.CommunityDirectory.Status(),Z.BattleNetTransport.Status()
         lines[#lines+1]=Z.T("Assigned lounges: %d/%d joined",directory.joined,math.max(1,directory.assigned)).." · "..directory.candidates.." "..tr("members")
@@ -301,7 +300,6 @@ function D.Export()
     if Z.CommunityMap then summary(out,"Community map",Z.CommunityMap.Status())end
     summary(out,"Receive and processing reasons",D.counts)
     if Z.ProfessionScan then summary(out,"Profession scan",Z.ProfessionScan.Status());summary(out,"Profession scan runtime",Z.ProfessionScan)end
-    if Z.RecipeSearch then summary(out,"Recipe search",Z.RecipeSearch.Progress())end
     if Z.engine then summary(out,"Legacy engine",{status=Z.engine.status,blocked=Z.engine.blocked,queued=L.Count(Z.engine.out),pending=L.Count(Z.engine.pending),parts=L.Count(Z.engine.parts)})end
     local u=Z.UI or{};local filters={}
     for _,name in ipairs({"memberSearch","memberStatus","memberClass","memberProfession","memberFavoriteFilter","memberSort"})do local control=u[name];filters[name]=control and control:GetText()or "<UI not opened>"end

@@ -4,8 +4,8 @@ local A = Z.Adapter
 local H = Z.History
 local S = U.Shared
 local tr = S.tr
-local NAV_ICONS, selectNav, rows, resizeList, keys = S.NAV_ICONS, S.selectNav, S.rows, S.resizeList, S.keys
-local craftStatusText, refreshProfessions, refreshCraftOrders = S.craftStatusText, S.refreshProfessions, S.refreshCraftOrders
+local NAV_ICONS, selectNav, rows, keys = S.NAV_ICONS, S.selectNav, S.rows, S.keys
+local craftStatusText, refreshCraftBrowse, refreshCraftOrders = S.craftStatusText, S.refreshCraftBrowse, S.refreshCraftOrders
 local refreshOffers, refreshTradeRules, refreshTradeManage = S.refreshOffers, S.refreshTradeRules, S.refreshTradeManage
 local refreshCharacters = S.refreshCharacters
 
@@ -19,7 +19,6 @@ function U.SetCraftView(v)
         return false
     end
     U.craftView = v
-    U.craftSearchFrame:Hide()
     if U.craftBrowseFrame then U.craftBrowseFrame:SetShown(U.craftView == 'search') end
     U.craftMineFrame:SetShown(U.craftView == 'mine')
     if U.craftOrdersFrame then
@@ -27,7 +26,6 @@ function U.SetCraftView(v)
     end
     if U.materialPlanFrame then
         U.materialPlanFrame:SetShown(U.craftView == 'materials')
-        selectNav(U.craftMaterialsTab, U.craftView == 'materials')
     end
     if U.craftOrderFilterBar then
         U.craftOrderFilterBar:SetShown(U.craftView == 'orders' or U.craftView == 'materials')
@@ -48,7 +46,7 @@ function U.SetCraftView(v)
     if Z.UIState then
         Z.UIState.Route('craft', U.craftView)
     end
-    refreshProfessions()
+    refreshCraftBrowse()
     refreshCraftOrders()
     if U.craftView == 'materials' then
         U.RefreshMaterialPlans()
@@ -177,7 +175,7 @@ end
 S.place = place
 -- Page plates (filter bars) are hidden while a compact detail is open and return with the list.
 local function visualLayouts()
-    for _, name in ipairs({ 'LayoutQuestsVisual', 'LayoutTradeVisual', 'LayoutCraftVisual' }) do
+    for _, name in ipairs({ 'LayoutQuestsVisual', 'LayoutTradeVisual' }) do
         if U[name] then
             U[name]()
         end
@@ -185,10 +183,6 @@ local function visualLayouts()
 end
 function U.OpenCompactArea(area)
     if not U.compactContent then
-        return
-    end
-    -- The professions browser has no list/detail split.
-    if area == 'craft' and (U.craftView == nil or U.craftView == 'search') then
         return
     end
     U.compactArea = area
@@ -240,24 +234,6 @@ function U.OpenCompactArea(area)
         place(U.questBrowseWhisper, 150, -268)
         place(U.questApplyFrame, 0, -300)
         U.questBack:Show()
-    elseif area == 'craft' then
-        showControl(U.recipeSearch, false)
-        showControl(U.craftProfessionFilter, false)
-        showControl(U.craftOnlineFilter, false)
-        U.craftSearchButton:Hide()
-        U.craftResetButton:Hide()
-        U.professionCount:Hide()
-        U.craftSearchState:Hide()
-        U.professionList:Hide()
-        place(U.professionDetail, 0, -46, 820, 68)
-        place(U.professionRecipeTitle, 0, -120, 620)
-        place(U.craftDetailMaterialsToggle, 665, -120, 150, 26)
-        place(U.professionRecipeList, 0, -140)
-        resizeList(U.professionRecipeList, 820, 220)
-        place(U.craftFavorite, 0, -355)
-        place(U.professionWhisper, 105, -355)
-        place(U.craftOrderRequest, 220, -355)
-        U.craftBack:Show()
     elseif area == 'trade' then
         showControl(U.offerSearch, false)
         showControl(U.tradeKindFilter, false)
@@ -339,23 +315,6 @@ function U.CloseCompactArea(area)
         place(U.questBrowseWhisper, 580, -230)
         place(U.questApplyFrame, 430, -260)
         U.questBack:Hide()
-    elseif area == 'craft' then
-        showControl(U.recipeSearch, true)
-        showControl(U.craftProfessionFilter, true)
-        showControl(U.craftOnlineFilter, true)
-        U.craftSearchButton:Show()
-        U.craftResetButton:Show()
-        U.professionCount:Show()
-        U.craftSearchState:Show()
-        U.professionList:Show()
-        place(U.professionDetail, 495, -102, 345, 68)
-        place(U.professionRecipeTitle, 495, -176, 345)
-        place(U.professionRecipeList, 495, -196)
-        resizeList(U.professionRecipeList, 345, 145)
-        place(U.craftFavorite, 495, -365)
-        place(U.professionWhisper, 595, -365)
-        place(U.craftOrderRequest, 710, -365)
-        U.craftBack:Hide()
     elseif area == 'trade' then
         showControl(U.offerSearch, true)
         showControl(U.tradeKindFilter, true)

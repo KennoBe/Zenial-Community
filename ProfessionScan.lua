@@ -39,7 +39,6 @@ function S.ApplyProfessions(professions)
     local covered=0;for name in pairs(names)do if Z.db.recipeStates[name]and Z.db.recipeStates[name].complete then covered=covered+1 end end
     Z.db.recipeComplete=#professions>0 and covered==#professions
     if changed then
-        if Z.RecipeSearch then Z.RecipeSearch.RefreshOwn()end
         Z.db.recipeRev=math.min(Z.db.recipeRev+1,2147483646);L.Touch(Z.db)
         if Z.Network3 then Z.Network3.nextPresence=0 end
         Z.Publish();Z.MarkDirty("profession")
@@ -77,7 +76,7 @@ function S.Commit(recipes,profession,complete,message)
     state.complete=complete==true;state.at=now;state.count=#recipes;state.message=message or""
     if complete then state.fullAt=now end
     Z.db.recipeStates[profession]=state;Z.db.recipeScans[profession]=now;Z.db.recipeScan=now
-    if changed then Z.db.recipes=merged;if Z.RecipeSearch then Z.RecipeSearch.RefreshOwn()end;Z.db.recipeRev=math.min((Z.db.recipeRev or 1)+1,2147483646);L.Touch(Z.db);if Z.Items then Z.Items.SeedRecipes(merged)end;if Z.Network3 then Z.Network3.nextPresence=0 end;Z.Publish()end
+    if changed then Z.db.recipes=merged;Z.db.recipeRev=math.min((Z.db.recipeRev or 1)+1,2147483646);L.Touch(Z.db);if Z.Items then Z.Items.SeedRecipes(merged)end;if Z.Network3 then Z.Network3.nextPresence=0 end;Z.Publish()end
     local covered,total=0,#(Z.db.professions or{})
     for _,p in ipairs(Z.db.professions or{})do local row=Z.db.recipeStates[L.ProfessionName(p.name)];if row and row.complete then covered=covered+1 end end
     Z.db.recipeComplete=total>0 and covered>=total

@@ -52,7 +52,7 @@ function C.Unpack(rows)
     end
     return list
 end
--- djb2 as in RecipeSearch.lua, as decimal text.
+-- djb2 hash of the packed rows, as decimal text.
 function C.Digest(rows)
     rows=type(rows)=="string"and rows or""
     local n=5381;for i=1,#rows do n=(n*33+rows:byte(i))%2147483647 end

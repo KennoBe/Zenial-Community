@@ -4,7 +4,7 @@ local A = Z.Adapter
 local S = U.Shared
 local HISTORY_PAGE, ADDON_PAGE, selectNav, mainTabSelected = S.HISTORY_PAGE, S.ADDON_PAGE, S.selectNav, S.mainTabSelected
 local updateNavPath, age, presenceDeadline, memberEntries = S.updateNavPath, S.age, S.presenceDeadline, S.memberEntries
-local refreshMembers, refreshProfessions, refreshCraftOrders = S.refreshMembers, S.refreshProfessions, S.refreshCraftOrders
+local refreshMembers, refreshCraftBrowse, refreshCraftOrders = S.refreshMembers, S.refreshCraftBrowse, S.refreshCraftOrders
 local refreshOffers, refreshTradeRules, refreshTradeManage = S.refreshOffers, S.refreshTradeRules, S.refreshTradeManage
 local refreshCharacters = S.refreshCharacters
 
@@ -502,11 +502,6 @@ local function scheduleTimedRefresh()
                 at(catalog.at and catalog.at + 601)
             end
         end
-        for _, results in pairs(Z.db.recipeResults) do
-            for _, result in pairs(results) do
-                at(result.at and result.at + 601)
-            end
-        end
     end
     U.nextTimedRefresh, U.timedRoute = deadline, timedRoute()
 end
@@ -578,9 +573,6 @@ function U.Refresh(all, revisionDriven)
         if signature ~= U.professionOptionsSignature then
             U.professionOptionsSignature = signature
             U.memberProfession:SetOptions(ps, U.memberProfession:GetText())
-            if U.craftProfessionFilter then
-                U.craftProfessionFilter:SetOptions(ps, U.craftProfessionFilter:GetText())
-            end
         end
     end
     if all or U.page == 1 then
@@ -591,7 +583,7 @@ function U.Refresh(all, revisionDriven)
     end
     if all or U.page == 2 then
         if all or U.craftView ~= 'orders' then
-            refreshProfessions()
+            refreshCraftBrowse()
         end
         if all or U.craftView == 'orders' then
             refreshCraftOrders()

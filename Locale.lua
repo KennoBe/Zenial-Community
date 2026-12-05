@@ -107,7 +107,6 @@ local DE={
     ["Continue craft request"]="Herstellungsanfrage fortsetzen",
     ["Material planning"]="Materialplanung",
     ["Crafts for material planning"]="Herstellungsvorgänge",
-    ["Show materials"]="Materialien anzeigen",
     ["Save list"]="Liste speichern",
     ["Offers"]="Angebotsliste",
     ["Need %d · Available %s · Missing %s"]="Benötigt %d · Verfügbar %s · Fehlt %s",
@@ -201,9 +200,7 @@ local DE={
     ["The group is full."]="Die Gruppe ist voll.",
     ["Invitation submitted; awaiting response."]="Einladung angefordert; warte auf Antwort.",
     ["Invitation submitted; addon status could not be delivered."]="Einladung angefordert; Addon-Status konnte nicht übertragen werden.",
-    ["Press Enter or Search to find community recipes."]="Enter oder Suchen startet die Rezeptsuche in der Community.",
     ["Ingredients per craft"]="Zutaten pro Herstellung",
-    ["Search result"]="Suchtreffer",
     ["Ingredient details were not supplied by this crafter."]="Dieser Handwerker hat keine Zutaten übermittelt.",
     ["Item #%d"]="Gegenstand #%d",
     ["Show completed"]="Erledigte anzeigen",
@@ -333,7 +330,7 @@ local DE={
     ["No preference"]="Keine Angabe",["Tank"]="Tank",["Healer"]="Heiler",["Damage"]="DD",["Role not assigned"]="Rollen nicht zugewiesen",["Solo"]="Solo",
     ["Applied"]="Beworben",["Invited"]="Eingeladen",["Rejected"]="Abgelehnt",["Joined"]="Beigetreten",["Withdrawn"]="Zurückgezogen",
     ["Select a member."]="Wähle ein Mitglied aus.",["Select a group."]="Wähle eine Gruppe aus.",["Select an application."]="Wähle eine Bewerbung aus.",["Select a quest request."]="Wähle eine Questanfrage aus.",["Select a help offer."]="Wähle ein Hilfsangebot aus.",["Select an offer."]="Wähle ein Angebot aus.",["Select an active PvP help request."]="Wähle einen aktiven PvP-Hilferuf aus.",["Select an entry to view the request timeline."]="Wähle einen Eintrag aus, um den Verlauf der Anfrage zu sehen.",["Select a followed activity on the left."]="Wähle links eine gefolgte Aktivität aus.",
-    ["No active group."]="Du hast keine aktive Gruppe.",["No active quest request."]="Du hast keine aktive Questanfrage.",["No offers match the filter."]="Keine Angebote entsprechen dem Filter.",["No matching crafters or recipes found."]="Keine passenden Handwerker oder Rezepte gefunden.",["Profile not received yet"]="Profil noch nicht empfangen",
+    ["No active group."]="Du hast keine aktive Gruppe.",["No active quest request."]="Du hast keine aktive Questanfrage.",["No offers match the filter."]="Keine Angebote entsprechen dem Filter.",["Profile not received yet"]="Profil noch nicht empfangen",
     ["Current location"]="Aufenthaltsort",["Current location:"]="Aufenthaltsort:",["Location"]="Ort",["Location:"]="Ort:",["Location unknown"]="Ort unbekannt",["Last known location"]="Letzter bekannter Ort",["Leader location"]="Leader-Ort",["Applicant location"]="Aufenthaltsort des Bewerbers",["Helper location"]="Aufenthaltsort des Helfers",["Leader current location"]="Aufenthaltsort des Leaders",["Quest area"]="Questgebiet",
     ["Incoming applicants"]="Eigene Bewerber",["My helpers"]="Eigene Helfer",["Previous contacts"]="Bisherige Kontakte",["Choose an applicant."]="Wähle einen Bewerber aus.",["Choose a helper."]="Wähle einen Helfer aus.",["No previous contacts stored."]="Noch keine früheren Kontakte gespeichert.",
     ["The logged-in character cannot be removed."]="Der eingeloggte Charakter kann nicht entfernt werden.",["Select a character on your server and faction."]="Wähle einen Charakter deines Servers und deiner Fraktion.",
@@ -346,7 +343,7 @@ local DE={
     ["Period"]="Zeitraum",["Last 7 days"]="Letzte 7 Tage",["Last 30 days"]="Letzte 30 Tage",["Last 90 days"]="Letzte 90 Tage",["Area"]="Bereich",["All areas"]="Alle Bereiche",["Own character"]="Eigener Charakter",["All characters"]="Alle Charaktere",["Player or content"]="Spieler oder Inhalt",["Delete player history"]="Spieler-Historie löschen",["Delete history"]="Historie löschen",
     ["Choose activities you want to be notified about when a new group is published."]="Wähle Aktivitäten aus, bei deren neu veröffentlichten Gruppen du benachrichtigt werden möchtest.",["Follow"]="Folgen",["Stop following"]="Nicht mehr folgen",
     ["Receive PvP help requests"]="PvP-Hilferufe empfangen",["Area filter"]="Gebietsfilter",["All zones"]="Alle Gebiete",["Only my current zone"]="Nur meine aktuelle Zone",["I'm coming"]="Ich komme",["Show on map"]="Auf Karte zeigen",["Set waypoint"]="Wegpunkt setzen",["Block"]="Blockieren",["I'm being ganked. HELP!"]="Werde gegankt. HILFE!",["Update location"]="Standort aktualisieren",["Done"]="Erledigt",["Helpers committed"]="Helfer zugesagt",["Invite"]="Einladen",["Who is attacking you? Number and level (optional, e.g. 3 × level 60)"]="Wer greift dich an? Anzahl und Level (optional, z. B. 3× Level 60)",["I am being attacked by players"]="Ich werde von Spielern angegriffen",["Call for help"]="Hilfe rufen",
-    ["My professions"]="Meine Berufe",["MY PROFESSIONS"]="MEINE BERUFE",["APPEARANCE"]="DARSTELLUNG",["Scan professions"]="Berufe scannen",["Recipe, item or profession"]="Rezept, Gegenstand oder Beruf",
+    ["My professions"]="Meine Berufe",["MY PROFESSIONS"]="MEINE BERUFE",["APPEARANCE"]="DARSTELLUNG",["Scan professions"]="Berufe scannen",
     ["WoW Forever Discord"]="WoW Forever Discord",
     ["Crit and last-hit effects with graphics, sound and a freely selectable position."]="Krit- und Last-Hit-Effekte mit Grafik, Klang und frei wählbarer Position.",["Local gunfire and reload sounds with random or fixed selection."]="Lokale Gewehr- und Nachladeklänge mit Zufalls- oder Festwahl.",["Local event and API capture for addon development."]="Lokaler Event- und API-Mitschnitt für die Addon-Entwicklung.",["Embedded interface could not be created."]="Eingebettete Oberfläche konnte nicht erstellt werden.",
     ["Installed and loaded"]="Installiert und geladen",["Not installed"]="Nicht installiert",["Installed but disabled"]="Installiert, aber deaktiviert",["Loading"]="Wird geladen",["Not loadable"]="Nicht ladbar",["Installed · available after /reload"]="Installiert · nach /reload verfügbar",["Installed · embedding update required"]="Installiert · Update für Einbettung erforderlich",["Open addon window"]="Addonfenster öffnen",["Open settings"]="Einstellungen öffnen",["Messenger with conversations and a shared local history."]="Messenger mit Gesprächen und gemeinsamem lokalen Verlauf.",["Unit frames, action bars, nameplates and cast bars with a layout editor."]="Einheitenframes, Aktionsleisten, Namensplaketten und Castbars mit Layout-Editor.",["Enable in AddOns menu"]="Im Addonmenü aktivieren",["/reload required"]="/reload erforderlich",
@@ -379,7 +376,7 @@ local EXTRA_DE={
     ["Template is invalid."]="Vorlage ist ungültig.",["A maximum of 20 group templates is allowed."]="Maximal 20 Gruppenvorlagen.",
     ["Private note"]="Private Notiz",["Favorite"]="Favorit",["Search"]="Suchen",
     ["Transmission throttled"]="Übertragung gedrosselt",["Connected"]="Verbunden",
-    ["Channel"]="Kanal",["participants"]="Teilnehmer",["Confirmed reachable"]="Bestätigt erreichbar",["older version"]="alte Version",["Queue"]="Warteschlange",["Inbound"]="Eingang",["fragments"]="Fragmente",["Last received"]="Letzter Empfang",["Last error"]="Letzter Fehler",["Recipe search"]="Rezeptsuche",["checked"]="geprüft",["matches"]="Treffer",
+    ["Channel"]="Kanal",["participants"]="Teilnehmer",["Confirmed reachable"]="Bestätigt erreichbar",["older version"]="alte Version",["Queue"]="Warteschlange",["Inbound"]="Eingang",["fragments"]="Fragmente",["Last received"]="Letzter Empfang",["Last error"]="Letzter Fehler",
 }
 for english,deutsch in pairs(EXTRA_DE)do DE[english]=deutsch end
 
@@ -417,17 +414,13 @@ DE[" followed activities"]=" Aktivitäten gefolgt"
 DE[" orders"]=" Aufträge"
 DE[" professions"]=" Berufen"
 DE[" events"]=" Ereignisse"
-DE[" results"]=" Ergebnisse"
 DE[" history entries deleted."]=" Historieneinträge gelöscht."
 DE[" minutes"]=" Minuten"
-DE[" recipes"]=" Rezepte"
 DE[" recipes from "]=" Rezepte aus "
 DE[" items\nStatus: "]=" Stück\nStatus: "
-DE[" matches"]=" Treffer"
 
 
 DE[" is received."]=" empfangen wird."
-DE[" checked · "]=" geprüft · "
 DE[" saved searches"]=" gespeicherte Suchen"
 DE[" is invalid."]=" ist ungültig."
 DE[" local entries"]=" lokale Einträge"
@@ -435,23 +428,18 @@ DE[" new groups for followed activities\nClick to open"]=" neue Gruppen für gef
 DE[" new PvP help requests\nClick to open"]=" neue PvP-Hilferufe\nKlicken zum Öffnen"
 
 DE[" open groups"]=" offene Gruppen"
-DE[" no response"]=" ohne Antwort"
 DE[" really delete?"]=" wirklich löschen?"
 DE[" · Click to open"]=" · Klicken zum Öffnen"
 
 DE[" · Tip: "]=" · Trinkgeld: "
-DE[" · complete"]=" · abgeschlossen"
-DE[" · running"]=" · läuft"
 DE[" · Delivery: "]=" · Übertragung: "
 DE["0 followed activities"]="0 Aktivitäten gefolgt"
 DE["0 orders"]="0 Aufträge"
 DE["0 professions"]="0 Berufen"
-DE["0 results"]="0 Ergebnisse"
 DE["0 saved searches"]="0 gespeicherte Suchen"
 DE["0 local entries"]="0 lokale Einträge"
 DE["0 open groups"]="0 offene Gruppen"
 DE["1 event"]="1 Ereignis"
-DE["1 result"]="1 Ergebnis"
 DE["1 open group"]="1 offene Gruppe"
 
 DE["All history entries for "]="Alle Historieneinträge zu "
@@ -488,8 +476,6 @@ DE["Group"]="Gruppe"
 DE["Today, "]="Heute, "
 DE["Help request unavailable."]="Hilferuf nicht verfügbar."
 DE["No player"]="Kein Spieler"
-DE["No crafters match the filters."]="Keine Handwerker entsprechen den Filtern."
-DE["Loading recipes … "]="Lade Rezepte … "
 DE["Maximum level is invalid."]="Level bis ist ungültig."
 DE["Minimum level is invalid."]="Level von ist ungültig."
 DE["Local draft saved."]="Lokaler Entwurf gespeichert."
@@ -500,7 +486,6 @@ DE["Quest request no longer available"]="Nicht mehr verfügbare Questanfrage"
 
 DE["Price filter is invalid."]="Preisfilter ist ungültig."
 DE["PvP help active"]="PvP-Hilfe aktiv"
-DE["Requesting recipes …"]="Rezepte werden angefragt …"
 DE["Player"]="Spieler"
 DE["Quantity or tip is invalid."]="Stückzahl oder Trinkgeld ist ungültig."
 DE["Search alert saved."]="Suchalarm gespeichert."
@@ -508,7 +493,6 @@ DE["Delete search alert"]="Suchalarm löschen"
 DE["Tip in gold"]="Trinkgeld in Gold"
 DE["Being ganked. HELP!\nClick to review"]="Werde gegankt. HILFE!\nKlicken zum Prüfen"
 DE["Select a saved search."]="Wähle eine gespeicherte Suche aus."
-DE["Select a profession or recipe result."]="Wähle einen Beruf oder einen Rezepttreffer aus."
 DE["Select an entry."]="Wähle einen Eintrag aus."
 DE["Select a crafting order."]="Wähle einen Herstellungsauftrag aus."
 DE["Target size: "]="Zielgröße: "
@@ -517,13 +501,11 @@ DE["Withdraw offer to help"]="Zusage zurückziehen"
 
 
 
-DE["\nThis player can craft the requested recipe."]="\nDieser Spieler kann das gesuchte Rezept herstellen."
 DE["\nClick to open"]="\nKlicken zum Öffnen"
 DE["\nLast recipe scan: "]="\nLetzter Rezeptscan: "
 DE["\nTime remaining: "]="\nLäuft noch "
 DE["\nMaterials: "]="\nMaterialien: "
 DE["\nRecipe catalog: "]="\nRezeptkatalog: "
-DE["\nSelect a recipe on the right."]="\nWähle rechts ein Rezept aus."
 
 
 
@@ -538,7 +520,6 @@ DE["|cffff5555IMPORTANT: OPEN THE CORRECT PROFESSION WINDOW|r"]="|cffff5555WICHT
 DE["|cffffd36bREQUEST CRAFTING|r"]="|cffffd36bHERSTELLUNG ANFRAGEN|r"
 
 DE["|r\nNew matching offers, changes and closures trigger a local alert. Existing results after login remain quiet."]="|r\nNeue passende Angebote, Änderungen und Schließungen erzeugen einen lokalen Hinweis. Bestehende Treffer nach Login bleiben still."
-DE["|r\nRecipe in the catalog of "]="|r\nRezept im Katalog von "
 
 DE["Open your own profession window and keep the recipe list visible. ZenialCommunity scans automatically. If a complete unfiltered list is not safely available, found recipes are only added and the previous complete catalog is preserved."]="Öffne dein eigenes WoW-Berufsfenster und lasse die Rezeptliste sichtbar. ZenialCommunity scannt dann automatisch. Ist die vollständige ungefilterte Liste nicht sicher verfügbar, werden erkannte Rezepte nur ergänzt und nichts aus dem letzten vollständigen Stand gelöscht."
 DE["Confirm handoff"]="Übergabe bestätigen"
@@ -569,7 +550,6 @@ DE["0 offers to help"]="0 Hilfsangebote"
 DE["1 offer to help"]="1 Hilfsangebot"
 DE[" offers to help"]=" Hilfsangebote"
 DE["Coming to help"]="Kommt helfen"
-DE[" · your own entry"]=" · dein eigener Eintrag"
 DE["Saved search"]="Gespeicherte Suche"
 DE["All offers"]="Alle Angebote"
 DE["Required safety APIs are unavailable."]="Erforderliche Sicherheits-APIs sind nicht verfügbar."
@@ -630,7 +610,6 @@ DE["All requests"]="Alle"
 DE["Incoming requests"]="Eingehend"
 DE["Outgoing requests"]="Ausgehend"
 DE["Shopping lists"]="Einkaufslisten"
-DE["Materials for this recipe"]="Materialien für dieses Rezept"
 DE["View offers"]="Angebote ansehen"
 DE["Back to orders"]="Zurück zu Aufträgen"
 DE["Shared quests"]="Gemeinsame Quests"
@@ -1024,11 +1003,6 @@ DE["1 day ago"]="vor 1 Tag"
 DE["Reading your quest log…"]="Dein Questlog wird gelesen…"
 DE["Quest log could not be read. Details are available in Diagnostics."]="Questlog konnte nicht gelesen werden. Details findest du unter Diagnose."
 DE["%d days ago"]="vor %d Tagen"
-DE["Offline · recipes cannot be fetched"]="Offline · kein Rezeptabruf"
-DE["Saved recipe data (offline)."]="Gespeicherte Rezeptdaten (offline)."
-DE["Profile data from %s"]="Profildaten von %s"
-DE["Saved profile data from %s (player offline)"]="Gespeicherte Profildaten von %s (Spieler offline)"
-DE["No profile data received."]="Keine Profildaten empfangen."
 DE["Bag contents could not be read. Unknown is not zero."]="Tascheninhalt nicht lesbar. Die Menge ist unbekannt, nicht 0."
 DE["Bags read at %s."]="Taschen erfasst um %s."
 DE["Bags read just now."]="Taschen gerade erfasst."
@@ -1923,7 +1897,6 @@ DE["Search all recipes"]="Alle Rezepte durchsuchen"
 DE["%d members · %d online"]="%d Mitglieder · %d online"
 DE["%d recipes"]="%d Rezepte"
 DE["You: %s"]="Du: %s"
-DE["%d crafters · %d online"]="%d Hersteller · %d online"
 DE["No recipe found"]="Kein Rezept gefunden"
 DE["Try another name."]="Versuche einen anderen Namen."
 DE["Recipe %d"]="Rezept %d"
