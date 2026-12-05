@@ -1,8 +1,9 @@
 -- Craft browser (tab "Professions" of page 2): level 1 profession tiles and recipe search, level 2 one
--- profession, level 3 one recipe. Level 2 and 3 are containers that later tasks fill (B.l2, B.l3,
+-- profession (recipes or members), level 3 one recipe. Level 3 is a container that a later task fills (B.l3,
 -- B.recipeView). Presentation only: every figure comes from Z.CraftDirectory.
 -- Its controls are created with T.* / K.* directly: the S.* helpers register controls for the proportional
--- page layout, which would move them.
+-- page layout, which would move them. Long lists are virtual: S.rows (UX.lua) on a scroll area made here, because
+-- only S.list registers with the page layout.
 local Z = ZenialCommunity
 local U, T, K = Z.UI, Z.Theme, Z.Kit
 if type(U) ~= 'table' or type(T) ~= 'table' or type(K) ~= 'table' then
@@ -10,19 +11,24 @@ if type(U) ~= 'table' or type(T) ~= 'table' or type(K) ~= 'table' then
 end
 local S = U.Shared
 
-local B = { state = { level = 1, tab = 'recipes', mode = 'all', query = '' }, tiles = {}, rows = {}, columns = 1 }
+local B = { state = { level = 1, tab = 'recipes', mode = 'all', query = '', query2 = '' }, tiles = {}, columns = 1 }
 U.CraftBrowse = B
 
 local GAP, GUTTER = 12, 18 -- gap between tiles; room of the scroll bar inside a scroll area
 local TILE_MIN, TILE_HEIGHT, ICON = 280, 112, 64
 local ROW_HEIGHT, MIN_QUERY, DIM = 44, 2, 0.45
 local SEARCH_TOP, SEARCH_DELAY = 34, 0.25
+local BACK_TOP, HEAD_TOP, HEAD_HEIGHT, SWITCH_HEIGHT, CRAFTER_BAR = 0, 32, 64, 26, 24
 
 local function tr(value, ...)
     return Z.T(value, ...)
 end
 local function dir()
     return Z.CraftDirectory
+end
+-- Characters come as Name-Realm; the page shows the name only.
+local function shortName(text)
+    return type(text) == 'string' and text:match('^([^%-]+)') or tostring(text or '')
 end
 local function visible(frame)
     if frame.IsVisible then
@@ -126,7 +132,7 @@ local function updateTile(tile, p, width)
     if #p.own > 0 then
         local names = {}
         for i, o in ipairs(p.own) do
-            names[i] = o.name .. ' ' .. tostring(o.rank)
+            names[i] = shortName(o.name) .. ' ' .. tostring(o.rank)
         end
         texts[#texts + 1] = tr('You: %s', table.concat(names, ', '))
     end
@@ -143,33 +149,88 @@ local function updateTile(tile, p, width)
     tile:SetAlpha((p.members == 0 and #p.own == 0) and DIM or 1)
 end
 
-local function createRow(parent)
-    local row = createSurface(parent, 'inset', function(self)
-        if self.entry then
-            B.ShowRecipe(self.entry.professionID, self.entry.id)
-        end
-    end)
-    row.name = K.Text(row, '', 'body', 'text')
-    row.name:SetPoint('TOPLEFT', 12, -7)
-    row.info = K.Text(row, '', 'caption', 'textSoft')
-    row.info:SetPoint('TOPLEFT', 12, -24)
-    return row
+-- Virtual list: one S.rows view per scroll area. The items are rebuilt only when `key` changes.
+local function createList(parent)
+    local view = createScroll(parent)
+    view.rows, view.width, view.height = {}, 100, 100
+    return view
 end
 
-local function updateRow(row, entry, width)
-    row.entry = entry
-    row:SetSize(width, ROW_HEIGHT)
-    row.name:SetText(entry.name or '')
-    oneLine(row.name, width - 24, 16)
-    local p
-    for _, candidate in ipairs(dir().Professions()) do
-        if candidate.id == entry.professionID then
-            p = candidate
-            break
-        end
+local function showList(view, width, height, key, build)
+    local rebuild = view.browseKey ~= key
+    if rebuild then
+        view.browseItems, view.browseKey = build(), key
     end
-    row.info:SetText((p and p.name or '') .. ' · ' .. tr('%d crafters · %d online', entry.crafters, entry.online))
-    oneLine(row.info, width - 24, 14)
+    local items = view.browseItems
+    view:Fit(width, height, #items * ROW_HEIGHT)
+    view.width, view.height = math.max(1, width - GUTTER), height
+    if rebuild or not view.zenialRender then
+        S.rows(view, items, ROW_HEIGHT)
+    else
+        view.zenialRender()
+    end
+    return items
+end
+
+local function professionMap()
+    local map = {}
+    for _, p in ipairs(dir().Professions()) do
+        map[p.id] = p
+    end
+    return map
+end
+
+local function recipeItem(entry, professions, withProfession)
+    local p = professions[entry.professionID]
+    local info = entry.online > 0 and tr('%d · %d online', entry.crafters, entry.online) or tr('%d · offline', entry.crafters)
+    if withProfession then
+        info = (p and p.name or '') .. ' · ' .. info
+    end
+    if #entry.own > 0 then
+        local names = {}
+        for i, name in ipairs(entry.own) do
+            names[i] = shortName(name)
+        end
+        info = info .. ' · ' .. table.concat(names, ', ')
+    end
+    return {
+        text = entry.name or '',
+        subtitle = info,
+        icon = S.itemIcon(entry.itemID) or (p and p.icon and { file = p.icon }) or nil,
+        entry = entry,
+        click = function()
+            B.ShowRecipe(entry.professionID, entry.id)
+        end,
+    }
+end
+
+local function memberItem(m)
+    local hex = m.classFile and T.ClassColorHex and T.ClassColorHex(m.classFile)
+    local name = shortName(m.name)
+    local text = hex and ('|cff' .. hex .. name .. '|r') or name
+    if (m.max or 0) > 0 then
+        text = text .. '  ' .. m.rank .. '/' .. m.max
+    end
+    local parts = {}
+    if m.online then
+        parts[1] = tr('Online')
+    elseif m.lastSeen then
+        parts[1] = tr('Offline · last seen %s', S.age(m.lastSeen))
+    else
+        parts[1] = tr('Offline')
+    end
+    if m.note and m.note ~= '' then
+        parts[#parts + 1] = m.note
+    end
+    parts[#parts + 1] = m.hasList and tr('%d recipes', m.recipes) or tr('no recipe list')
+    return {
+        text = text,
+        subtitle = table.concat(parts, ' · '),
+        member = m,
+        click = function()
+            B.SetCrafter(m.key)
+        end,
+    }
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -216,14 +277,63 @@ function B.Create(parent)
     end)
     B.grid = createScroll(B.l1)
     B.grid:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
+    B.hits = createList(B.l1)
+    B.hits:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
+    B.hits:Hide()
     B.empty = K.EmptyState(B.l1, { width = 320, icon = 'search', title = '', hint = '' })
     B.empty:Hide()
-    -- Level 2 and 3: containers with the way back, filled by later tasks.
+    -- Level 2: way back, head card, switch, then the recipe pane or the member pane.
     B.l2 = CreateFrame('Frame', nil, parent)
     B.l2:SetAllPoints(parent)
     B.back2 = createBack(B.l2, function()
         B.Back()
     end)
+    B.head = K.Card(B.l2, 'surface')
+    B.head:SetPoint('TOPLEFT', 0, -HEAD_TOP)
+    B.head.icon = B.head:CreateTexture(nil, 'ARTWORK')
+    B.head.icon:SetSize(40, 40)
+    B.head.icon:SetPoint('TOPLEFT', 12, -12)
+    B.head.name = K.Text(B.head, '', 'heading', 'text')
+    B.head.name:SetPoint('TOPLEFT', 64, -12)
+    B.head.info = K.Text(B.head, '', 'caption', 'textSoft')
+    B.head.info:SetPoint('TOPLEFT', 64, -36)
+    B.switch = K.Segmented(B.l2, {
+        { key = 'recipes', label = tr('Recipes') },
+        { key = 'members', label = tr('Members') },
+    }, function(key)
+        B.SetTab(key)
+    end)
+    B.recipePane = CreateFrame('Frame', nil, B.l2)
+    B.search2 = createEdit(B.recipePane, tr('Search recipes'))
+    B.search2:SetPoint('TOPLEFT', 0, 0)
+    B.search2:SetScript('OnTextChanged', function(self)
+        self.hint:SetShown((self:GetText() or '') == '')
+        S.Debounce('craftBrowseSearch2', function()
+            B.SetQuery2(self:GetText())
+        end, SEARCH_DELAY)
+    end)
+    B.filter = K.Segmented(B.recipePane, {
+        { key = 'all', label = tr('All') },
+        { key = 'online', label = tr('Craftable now') },
+        { key = 'mine', label = tr('I can craft') },
+    }, function(key)
+        B.SetMode(key)
+    end)
+    B.filter:SetSegmentWidth(120)
+    B.crafterBar = CreateFrame('Frame', nil, B.recipePane)
+    B.crafterBar:SetHeight(CRAFTER_BAR)
+    B.crafterBar.text = K.Text(B.crafterBar, '', 'caption', 'goldText')
+    B.crafterBar.text:SetPoint('LEFT', 0, 0)
+    B.crafterClose = K.IconButton(B.crafterBar, 'close', CRAFTER_BAR, function()
+        B.SetCrafter(nil)
+    end, tr('Close'))
+    B.crafterBar:Hide()
+    B.recipeList = createList(B.recipePane)
+    B.memberPane = CreateFrame('Frame', nil, B.l2)
+    B.memberList = createList(B.memberPane)
+    B.memberList:SetPoint('TOPLEFT', 0, 0)
+    B.empty2 = K.EmptyState(B.l2, { width = 320, icon = 'search', title = '', hint = '' })
+    B.empty2:Hide()
     B.l2:Hide()
     B.l3 = CreateFrame('Frame', nil, parent)
     B.l3:SetAllPoints(parent)
@@ -259,31 +369,27 @@ local function renderLevel1(width, height)
     B.grid:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
     local gridHeight = math.max(60, height - SEARCH_TOP)
     local count, contentHeight = 0, 0
-    if searching() then
-        local hits = D.Search(B.state.query)
-        for index, entry in ipairs(hits) do
-            local row = B.rows[index]
-            if not row then
-                row = createRow(B.grid.child)
-                B.rows[index] = row
+    local isSearch = searching()
+    B.hits:SetShown(isSearch)
+    B.grid:SetShown(not isSearch)
+    if isSearch then
+        local professions = professionMap()
+        local items = showList(B.hits, width, gridHeight, D.Revision() .. '|' .. B.state.query, function()
+            local out = {}
+            for index, entry in ipairs(D.Search(B.state.query)) do
+                out[index] = recipeItem(entry, professions, true)
             end
-            row:ClearAllPoints()
-            row:SetPoint('TOPLEFT', 0, -(index - 1) * (ROW_HEIGHT + 6))
-            updateRow(row, entry, inner)
-            row:Show()
-        end
-        count = #hits
-        contentHeight = count * (ROW_HEIGHT + 6)
-        for index = count + 1, #B.rows do
-            B.rows[index]:Hide()
-        end
+            return out
+        end)
+        count = #items
         for _, tile in ipairs(B.tiles) do
             tile:Hide()
         end
         B.columns = 1
     else
-        for _, row in ipairs(B.rows) do
-            row:Hide()
+        if B.hits.browseKey ~= nil then
+            B.hits.browseKey, B.hits.browseItems = nil, nil
+            S.rows(B.hits, {}, ROW_HEIGHT)
         end
         local professions = D.Professions()
         local columns = math.max(1, math.floor((inner + GAP) / (TILE_MIN + GAP)))
@@ -307,13 +413,122 @@ local function renderLevel1(width, height)
         contentHeight = math.ceil(#professions / columns) * (TILE_HEIGHT + GAP)
         count = #professions
     end
-    B.grid:Fit(width, gridHeight, contentHeight)
-    local none = searching() and count == 0
+    if not isSearch then
+        B.grid:Fit(width, gridHeight, contentHeight)
+    end
+    local none = isSearch and count == 0
     B.empty:SetShown(none)
     if none then
         B.empty:ClearAllPoints()
         B.empty:SetPoint('TOP', B.l1, 'TOP', 0, -(SEARCH_TOP + 40))
         B.empty:SetState(tr('No recipe found'), tr('Try another name.'), 'search')
+    end
+end
+
+local function memberName(professionID, key)
+    for _, m in ipairs(dir().Members(professionID)) do
+        if m.key == key then
+            return m.name
+        end
+    end
+    return key
+end
+
+local function renderLevel2(width, height)
+    local D, state = dir(), B.state
+    local id = state.professionID
+    local p = professionMap()[id]
+    local gathering = D.GATHERING[id] == true
+    B.back2:SetText('← ' .. tr('Professions'))
+    B.head:SetSize(width, HEAD_HEIGHT)
+    B.head.name:SetText(p and p.name or '')
+    if p and p.icon then
+        B.head.icon:SetTexture(p.icon)
+    end
+    if p and not gathering then
+        B.head.info:SetText(tr('%d recipes · lists from %d of %d members', p.recipes, p.withLists, p.members))
+    elseif p then
+        B.head.info:SetText(tr('%d members · %d online', p.members, p.online))
+    end
+    local top = HEAD_TOP + HEAD_HEIGHT + 8
+    B.switch:SetShown(not gathering)
+    if not gathering then
+        B.switch:ClearAllPoints()
+        B.switch:SetPoint('TOPLEFT', 0, -top)
+        B.switch:Select(state.tab)
+        top = top + SWITCH_HEIGHT + 8
+    end
+    local tab = gathering and 'members' or state.tab
+    local paneHeight = math.max(60, height - top)
+    local revision = D.Revision()
+    local shownEmpty = false
+    B.recipePane:SetShown(tab == 'recipes')
+    B.memberPane:SetShown(tab == 'members')
+    for _, pane in ipairs({ B.recipePane, B.memberPane }) do
+        pane:ClearAllPoints()
+        pane:SetPoint('TOPLEFT', 0, -top)
+        pane:SetSize(width, paneHeight)
+    end
+    local emptyTitle, emptyHint
+    if tab == 'recipes' then
+        if B.search2:GetText() ~= (state.query2 or '') then
+            B.search2:SetText(state.query2 or '')
+        end
+        local searchWidth = math.max(120, math.min(300, width - 372))
+        B.search2:SetWidth(searchWidth)
+        B.filter:ClearAllPoints()
+        B.filter:SetPoint('TOPLEFT', searchWidth + 12, 0)
+        B.filter:Select(state.mode)
+        local listTop = SEARCH_TOP
+        B.crafterBar:SetShown(state.crafter ~= nil)
+        if state.crafter then
+            B.crafterBar:ClearAllPoints()
+            B.crafterBar:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
+            B.crafterBar:SetWidth(width)
+            B.crafterBar.text:SetText(tr('Only from %s', shortName(memberName(id, state.crafter))))
+            B.crafterClose:ClearAllPoints()
+            B.crafterClose:SetPoint('LEFT', B.crafterBar.text, 'RIGHT', 6, 0)
+            listTop = SEARCH_TOP + CRAFTER_BAR + 6
+        end
+        B.recipeList:ClearAllPoints()
+        B.recipeList:SetPoint('TOPLEFT', 0, -listTop)
+        local professions = professionMap()
+        local key = table.concat({ revision, id, state.mode, state.query2 or '', state.crafter or '' }, '|')
+        local items = showList(B.recipeList, width, math.max(60, paneHeight - listTop), key, function()
+            local out = {}
+            local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter })
+            for index, entry in ipairs(rows) do
+                out[index] = recipeItem(entry, professions, false)
+            end
+            return out
+        end)
+        if #items == 0 then
+            shownEmpty = true
+            if p and p.recipes == 0 then
+                emptyTitle, emptyHint = tr('No recipes known'), tr('Lists arrive when members are online.')
+            else
+                emptyTitle, emptyHint = tr('No recipe found'), tr('Try another name.')
+            end
+        end
+    else
+        local key = table.concat({ revision, id, math.floor(Z.Adapter.Now() / 60) }, '|')
+        local items = showList(B.memberList, width, paneHeight, key, function()
+            local out = {}
+            for index, m in ipairs(D.Members(id)) do
+                out[index] = memberItem(m)
+            end
+            return out
+        end)
+        if #items == 0 then
+            shownEmpty = true
+            emptyTitle, emptyHint = tr('No members known'), ''
+        end
+    end
+    B.empty2:SetShown(shownEmpty)
+    if shownEmpty then
+        B.empty2:ClearAllPoints()
+        B.empty2:SetPoint('TOP', B.l2, 'TOP', 0, -(top + (tab == 'recipes' and SEARCH_TOP or 0) + 40))
+        B.empty2:SetState(emptyTitle, emptyHint, 'search')
     end
 end
 
@@ -331,7 +546,7 @@ function B.Refresh()
     if level == 1 then
         renderLevel1(width, height)
     elseif level == 2 then
-        B.back2:SetText('← ' .. tr('Professions'))
+        renderLevel2(width, height)
     else
         B.back3:SetText('← ' .. professionName(B.state.professionID))
     end
@@ -358,6 +573,34 @@ function B.SetQuery(text)
     B.Refresh()
 end
 
+function B.SetQuery2(text)
+    text = type(text) == 'string' and text or ''
+    if text == B.state.query2 then
+        return
+    end
+    B.state.query2 = text
+    B.Refresh()
+end
+
+function B.SetTab(tab)
+    B.state.tab = tab == 'members' and 'members' or 'recipes'
+    B.Refresh()
+end
+
+function B.SetMode(mode)
+    B.state.mode = (mode == 'online' or mode == 'mine') and mode or 'all'
+    B.Refresh()
+end
+
+-- A member key limits the recipes to that member and switches to them; nil lifts the limit.
+function B.SetCrafter(key)
+    B.state.crafter = key
+    if key then
+        B.state.tab = 'recipes'
+    end
+    B.Refresh()
+end
+
 function B.Open(professionID, recipeID)
     if not known(professionID) then
         return false
@@ -373,7 +616,7 @@ function B.Open(professionID, recipeID)
     state.level, state.professionID, state.recipeID = 2, professionID, nil
     if reset then
         state.tab = dir().GATHERING[professionID] and 'members' or 'recipes'
-        state.mode, state.crafter = 'all', nil
+        state.mode, state.crafter, state.query2 = 'all', nil, ''
     end
     if Z.RecipeSync and Z.RecipeSync.RequestLegacy then
         Z.RecipeSync.RequestLegacy(professionID)
@@ -389,7 +632,7 @@ function B.ShowRecipe(professionID, recipeID)
     local state = B.state
     if state.professionID ~= professionID then
         state.tab = dir().GATHERING[professionID] and 'members' or 'recipes'
-        state.mode, state.crafter = 'all', nil
+        state.mode, state.crafter, state.query2 = 'all', nil, ''
     end
     state.level, state.professionID, state.recipeID = 3, professionID, recipeID
     if B.recipeView then
