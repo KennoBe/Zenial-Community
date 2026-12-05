@@ -808,6 +808,7 @@ DE["No waypoint is possible on this map."]="Auf dieser Karte ist kein Wegpunkt m
 DE["Map point not available."]="Kartenpunkt nicht verfügbar."
 DE["Waypoint could not be set."]="Wegpunkt konnte nicht gesetzt werden."
 DE["Player not known."]="Spieler nicht bekannt."
+DE["Character no longer exists."]="Charakter nicht mehr vorhanden."
 DE["for %s"]="für %s"
 DE["This player cannot take requests for other characters yet."]="Dieser Spieler kann Anfragen für andere Charaktere noch nicht annehmen."
 DE["The crafter cannot be reached."]="Der Handwerker ist nicht erreichbar."

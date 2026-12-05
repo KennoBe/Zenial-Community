@@ -111,10 +111,19 @@ local function plansOf(key)
     return c.store
 end
 -- Saved order of another character (its profile keeps the orders in craftOrders and craftOrderHistory).
+local function accountOrderRows(field)
+    local all=Z.account and Z.account.craftOrders;local me=Z.me or{}
+    local s=type(all)=="table"and all[string.lower(((me.realm or""):gsub("%s+",""))).."@"..string.lower(me.faction or"")]
+    return type(s)=="table"and type(s[field])=="table"and s[field]or nil
+end
 local function savedOrder(key)
     return function(id,peer,direction)
         local p=profile(key);if not p then return nil end
         local k=Z.CraftOrders.Key(direction,peer,id)
+        -- Orders addressed to any character of the account (kind OD) live in the account store of this world and faction.
+        for _,field in ipairs({"orders","history"})do
+            local rows=accountOrderRows(field);if rows and type(rows[k])=="table"then return rows[k]end
+        end
         for _,field in ipairs({"craftOrders","craftOrderHistory"})do
             local rows=type(p[field])=="table"and p[field]or nil
             if rows and type(rows[k])=="table"then return rows[k]end
