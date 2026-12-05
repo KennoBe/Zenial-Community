@@ -56,6 +56,8 @@ CraftOrders.lua
 MaterialPlanner.lua
 AccountRecipes.lua
 RecipeCache.lua
+RecipeSync.lua
+CraftDirectory.lua
 ScheduleTime.lua
 ScheduledGroups.lua
 ScheduledRelay.lua
