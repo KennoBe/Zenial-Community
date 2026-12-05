@@ -121,29 +121,12 @@ function S.createCraftPage(f)
         if not U.professionRecipe then
             return
         end
-        U.Navigation.DiscardContext()
-        local recipe = {}
-        for k, v in pairs(U.professionRecipe) do
-            recipe[k] = v
-        end
-        local crafts = tonumber(U.craftDetailCrafts:GetText())
-        local saved = Z.MaterialPlanner.Get(U.craftDetailPlanID)
-        U.craftOrderContext = { peer = U.professionKey, recipe = recipe }
-        if saved and not saved.order and Z.MaterialPlanner.Active(saved) and saved.recipe.id == recipe.id
-            and saved.recipe.itemID == recipe.itemID and saved.crafts == crafts then
-            U.craftOrderContext.planID = saved.id
-        end
-        local c = Z.db.contacts[U.professionKey]
-        U.craftOrderContextText:SetText(Z.T('Request from %s: %s', c and c.target or U.professionKey, recipe.name))
-        U.craftMaterialCount:SetText(L.Int(crafts, 1, 100000) and tostring(crafts) or '1')
-        U.LayoutCraftOrderForm()
-        U.craftOrderForm:Show()
-        U.craftOrderQuantity:SetText('1')
-        U.craftOrderTip:SetText('0')
-        U.craftOrderNote:SetText('')
-        U.craftOrderMaterials:SetChecked(false)
-        U.RefreshCraftIngredients()
-        U.Navigation.Pristine('craftOrderForm')
+        U.OpenCraftOrderForm({
+            recipe = U.professionRecipe,
+            peer = U.professionKey,
+            crafts = tonumber(U.craftDetailCrafts:GetText()),
+            planID = U.craftDetailPlanID,
+        })
     end, 'primary')
     U.craftOrderRequest:SetEnabled(false)
     U.craftBack = button(U.craftSearchFrame, tr('← Zurück zur Liste'), 665, 0, 180, function()
@@ -163,12 +146,13 @@ function S.createCraftPage(f)
     U.craftFavorite:SetEnabled(false)
     place(U.professionWhisper, 105, -443, 110)
     place(U.craftOrderRequest, 220, -443, 190)
-    U.craftOrderForm = panel(U.craftSearchFrame)
+    -- The request form covers the area of the professions browser; it is opened with U.OpenCraftOrderForm.
+    U.craftOrderForm = panel(U.craftBrowseFrame)
     U.craftOrderForm.zenialOwnLayout = true
     U.craftOrderForm:ClearAllPoints()
-    U.craftOrderForm:SetPoint('TOPLEFT', U.craftSearchFrame, 'TOPLEFT', 0, -102)
-    U.craftOrderForm:SetPoint('BOTTOMRIGHT', U.craftSearchFrame, 'BOTTOMRIGHT', 0, 0)
-    U.craftOrderForm:SetFrameLevel(U.craftSearchFrame:GetFrameLevel() + 4)
+    U.craftOrderForm:SetPoint('TOPLEFT', U.craftBrowseFrame, 'TOPLEFT', 0, 0)
+    U.craftOrderForm:SetPoint('BOTTOMRIGHT', U.craftBrowseFrame, 'BOTTOMRIGHT', 0, 0)
+    U.craftOrderForm:SetFrameLevel(U.craftBrowseFrame:GetFrameLevel() + 20)
     U.craftOrderTitle = label(U.craftOrderForm, tr('|cffffd36bHERSTELLUNG ANFRAGEN|r'), 16, 0, 824, 'GameFontNormalLarge')
     U.craftOrderContextText = label(U.craftOrderForm, '', 16, -28, 824, 'GameFontHighlightSmall')
     U.craftOrderContextText:SetHeight(24)
@@ -222,7 +206,8 @@ function S.createCraftPage(f)
             quantity,
             U.craftOrderMaterials:GetChecked(),
             math.floor(tip * 10000 + 0.5),
-            U.craftOrderNote:GetText()
+            U.craftOrderNote:GetText(),
+            U.craftOrderContext and U.craftOrderContext.crafter
         )
         if id then
             local planID, planError = U.SaveCraftShopping()
@@ -255,8 +240,8 @@ function S.createCraftPage(f)
     end
     function U.LayoutCraftOrderForm()
         U.craftOrderForm:ClearAllPoints()
-        U.craftOrderForm:SetPoint('TOPLEFT', U.craftSearchFrame, 'TOPLEFT', 0, U.compactArea == 'craft' and 0 or -102)
-        U.craftOrderForm:SetPoint('BOTTOMRIGHT', U.craftSearchFrame, 'BOTTOMRIGHT', 0, 0)
+        U.craftOrderForm:SetPoint('TOPLEFT', U.craftBrowseFrame, 'TOPLEFT', 0, 0)
+        U.craftOrderForm:SetPoint('BOTTOMRIGHT', U.craftBrowseFrame, 'BOTTOMRIGHT', 0, 0)
         -- The shared form layout places the title again on its own baseline; the head positions it last.
         local header = U.craftOrderForm.zenialDialogHeader
         if header then
@@ -278,6 +263,47 @@ function S.createCraftPage(f)
     end
     U.LayoutCraftOrderForm()
     U.craftOrderForm:Hide()
+    -- A request for a crafter on another character of the player is only sent once account requests are supported.
+    function U.RefreshCraftOrderSend()
+        local context = U.craftOrderContext
+        local blocked = context and context.crafter and context.crafter ~= context.peer
+            and not (Z.CraftOrders and Z.CraftOrders.SupportsAccount == true)
+        U.craftOrderSend:SetEnabled(not blocked)
+    end
+    U.craftOrderForm:HookScript('OnShow', U.RefreshCraftOrderSend)
+    -- Opens the form for {recipe, peer, crafter, crafts, planID}: the recipe {id,itemID,name,itemName,profession,
+    -- materials}, the contact that receives the request, the crafter's character when it differs from the contact,
+    -- and optionally the craft count and the shopping list the caller already holds.
+    function U.OpenCraftOrderForm(spec)
+        if type(spec) ~= 'table' or not L.ValidRecipe(spec.recipe) or type(spec.peer) ~= 'string' or spec.peer == '' then
+            return false
+        end
+        U.Navigation.DiscardContext()
+        local recipe = {}
+        for k, v in pairs(spec.recipe) do
+            recipe[k] = v
+        end
+        local crafts = tonumber(spec.crafts)
+        local saved = Z.MaterialPlanner.Get(spec.planID)
+        U.craftOrderContext = { peer = spec.peer, recipe = recipe, crafter = spec.crafter }
+        if saved and not saved.order and Z.MaterialPlanner.Active(saved) and saved.recipe.id == recipe.id
+            and saved.recipe.itemID == recipe.itemID and saved.crafts == crafts then
+            U.craftOrderContext.planID = saved.id
+        end
+        local c = Z.db.contacts[spec.peer]
+        U.craftOrderContextText:SetText(Z.T('Request from %s: %s', c and c.target or spec.peer, recipe.name))
+        U.craftMaterialCount:SetText(L.Int(crafts, 1, 100000) and tostring(crafts) or '1')
+        U.LayoutCraftOrderForm()
+        U.craftOrderForm:Show()
+        U.RefreshCraftOrderSend()
+        U.craftOrderQuantity:SetText('1')
+        U.craftOrderTip:SetText('0')
+        U.craftOrderNote:SetText('')
+        U.craftOrderMaterials:SetChecked(false)
+        U.RefreshCraftIngredients()
+        U.Navigation.Pristine('craftOrderForm')
+        return true
+    end
     for _, field in ipairs({ U.craftOrderQuantity, U.craftMaterialCount, U.craftOrderTip, U.craftOrderNote }) do
         field:SetScript('OnEscapePressed', function(self)
             self:ClearFocus()

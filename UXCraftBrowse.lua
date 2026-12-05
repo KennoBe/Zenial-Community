@@ -204,10 +204,15 @@ local function recipeItem(entry, professions, withProfession)
     }
 end
 
+-- Short character name in its class colour (members of level 2, crafters of level 3).
+local function coloredName(name, classFile)
+    local hex = classFile and T.ClassColorHex and T.ClassColorHex(classFile)
+    name = shortName(name)
+    return hex and ('|cff' .. hex .. name .. '|r') or name
+end
+
 local function memberItem(m)
-    local hex = m.classFile and T.ClassColorHex and T.ClassColorHex(m.classFile)
-    local name = shortName(m.name)
-    local text = hex and ('|cff' .. hex .. name .. '|r') or name
+    local text = coloredName(m.name, m.classFile)
     if (m.max or 0) > 0 then
         text = text .. '  ' .. m.rank .. '/' .. m.max
     end
@@ -341,8 +346,15 @@ function B.Create(parent)
         B.Back()
     end)
     B.l3:Hide()
+    -- Level 3 is built by UXCraftRecipe.lua.
+    if U.CraftRecipe then
+        B.recipeView = U.CraftRecipe.Create(B.l3, B)
+    end
     return B
 end
+
+-- Building blocks that level 3 (UXCraftRecipe.lua) uses as well.
+B.createList, B.createEdit, B.shortName, B.coloredName, B.GUTTER = createList, createEdit, shortName, coloredName, GUTTER
 
 -- ---------------------------------------------------------------------------------------------
 -- Rendering
@@ -549,6 +561,9 @@ function B.Refresh()
         renderLevel2(width, height)
     else
         B.back3:SetText('← ' .. professionName(B.state.professionID))
+        if B.recipeView and B.recipeView.Refresh then
+            B.recipeView:Refresh(width, height)
+        end
     end
 end
 

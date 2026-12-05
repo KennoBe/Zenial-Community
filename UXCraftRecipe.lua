@@ -1,0 +1,502 @@
+-- Craft browser level 3 (container B.l3 of UXCraftBrowse.lua): one recipe. Head with icon and name, materials
+-- with the shopping list, the own characters that know the recipe, and the crafters from Z.CraftDirectory.
+-- Presentation only. Like the browser it builds its controls with T.* / K.* directly (the S.* helpers would
+-- register them for the proportional page layout). The crafter list is virtual: only visible rows have frames.
+local Z = ZenialCommunity
+local U, T, K = Z.UI, Z.Theme, Z.Kit
+if type(U) ~= 'table' or type(T) ~= 'table' or type(K) ~= 'table' then
+    return
+end
+local S, L, A = U.Shared, Z.Logic, Z.Adapter
+
+local V = { crafterRows = {}, columns = 2 }
+U.CraftRecipe = V
+
+local WIDE, GAP = 960, 12 -- width from which materials and crafters stand side by side; gap between them
+local HEAD_TOP, HEAD_HEIGHT = 32, 64 -- as level 2
+local MATERIAL_ROW, CRAFTER_ROW = 48, 54
+local CONTROLS_TOP, LIST_TOP, FOOT = 24, 76, 20 -- inside the material pane: controls row, list, one-line foot
+local STACK_MIN, STACK_MAX = 220, 300
+local BUTTON_FAVORITE, BUTTON_WHISPER, BUTTON_REQUEST, BUTTON_HEIGHT, BUTTON_GAP = 84, 84, 156, 26, 6
+
+local B -- the browser (UXCraftBrowse.lua)
+
+local function tr(value, ...)
+    return Z.T(value, ...)
+end
+local function dir()
+    return Z.CraftDirectory
+end
+local function oneLine(fs, width, height)
+    fs:SetWidth(math.max(1, width))
+    fs:SetHeight(height or 14)
+    if fs.SetWordWrap then
+        fs:SetWordWrap(false)
+    end
+    return fs
+end
+local function stamp(time)
+    return date('%d.%m.%Y %H:%M', time)
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Data of the shown recipe
+-- ---------------------------------------------------------------------------------------------
+local function directoryRow(professionID, recipeID)
+    for _, row in ipairs(dir().Recipes(professionID, {})) do
+        if row.id == recipeID then
+            return row
+        end
+    end
+end
+
+-- {id,itemID,name,itemName,profession,materials}: what the request form and the material planner take.
+local function recipeOf(professionID, recipeID, row)
+    local D = dir()
+    local itemID = row and row.itemID or 0
+    local name = D.RecipeName(recipeID, itemID, nil)
+    local itemName = ''
+    if itemID > 0 then
+        local item = Z.Items and Z.Items.Get(itemID)
+        itemName = type(item) == 'table' and type(item.name) == 'string' and item.name or ''
+    end
+    return {
+        id = recipeID,
+        itemID = itemID,
+        name = row and row.name or name,
+        itemName = itemName,
+        profession = L.PROFESSION_NAMES[professionID] or '',
+        materials = row and row.materials or '',
+    }, row == nil or row.resolved == true
+end
+
+local function spellIcon(id)
+    local fn = C_Spell and C_Spell.GetSpellTexture or GetSpellTexture
+    local icon = A.Call(fn, id)
+    if type(icon) == 'number' or type(icon) == 'string' and icon ~= '' then
+        return icon
+    end
+end
+
+local function plannerCopy(recipe)
+    local copy = {}
+    for k, v in pairs(recipe) do
+        copy[k] = v
+    end
+    return copy
+end
+
+-- The shopping list of this recipe and count: the saved one when it still fits, else a new one.
+local function savePlan()
+    local st = V.state
+    local recipe, crafts = st.recipe, tonumber(V.craftsEdit:GetText())
+    if not L.ValidRecipe(recipe) then
+        return nil, 'Recipe data is unavailable.'
+    end
+    if not L.Int(crafts, 1, 100000) then
+        return nil, 'Craft count must be 1 to 100000.'
+    end
+    local P = Z.MaterialPlanner
+    local existing = P.Get(st.planID)
+    if existing and not existing.order and P.Active(existing) and S.sameCraftRecipe(existing.recipe, recipe) and existing.crafts == crafts then
+        return existing.id
+    end
+    local id, err = P.BuildShoppingList(plannerCopy(recipe), crafts)
+    if id then
+        st.planID = id
+    end
+    return id, err
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Construction
+-- ---------------------------------------------------------------------------------------------
+local function button(parent, text, width, onClick, variant)
+    return T.Button(parent, text, width, BUTTON_HEIGHT, onClick, variant or 'secondary')
+end
+
+local function showSlotTooltip(slot)
+    local st = V.state
+    if not st or not GameTooltip or not GameTooltip.SetOwner then
+        return
+    end
+    GameTooltip:SetOwner(slot, 'ANCHOR_RIGHT')
+    if st.recipe.itemID > 0 and GameTooltip.SetItemByID then
+        pcall(GameTooltip.SetItemByID, GameTooltip, st.recipe.itemID)
+    elseif GameTooltip.SetSpellByID then
+        pcall(GameTooltip.SetSpellByID, GameTooltip, st.recipeID)
+    elseif GameTooltip.SetText then
+        GameTooltip:SetText(st.recipe.name)
+    end
+    if GameTooltip.Show then
+        GameTooltip:Show()
+    end
+end
+
+-- Tooltip of a crafter: how old the list is and through whom it was reported.
+local function showCrafterTooltip(row)
+    local c = row.crafter
+    if not c or not c.scanAt or not GameTooltip or not GameTooltip.SetOwner then
+        return
+    end
+    GameTooltip:SetOwner(row, 'ANCHOR_RIGHT')
+    GameTooltip:SetText(B.shortName(c.name))
+    GameTooltip:AddLine(tr('List as of %s', stamp(c.scanAt)), 0.8, 0.8, 0.8, true)
+    if c.via then
+        local contact = Z.db.contacts[c.via]
+        GameTooltip:AddLine(tr('Reported via %s', B.shortName(contact and contact.target or c.via)), 0.8, 0.8, 0.8, true)
+    end
+    GameTooltip:Show()
+end
+
+local function request(c)
+    local st = V.state
+    if not st or not c.canRequest or not c.requestPeer then
+        return
+    end
+    U.OpenCraftOrderForm({
+        recipe = st.recipe,
+        peer = c.requestPeer,
+        crafter = c.requestPeer ~= c.key and c.key or nil,
+        crafts = tonumber(V.craftsEdit:GetText()),
+        planID = st.planID,
+    })
+end
+
+local function createCrafterRow(parent)
+    local row = K.Card(parent, 'surface')
+    row:EnableMouse(true)
+    row:SetScript('OnEnter', showCrafterTooltip)
+    row:SetScript('OnLeave', function()
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end)
+    row.dot = K.Dot(row, 'online', 8)
+    row.dot:SetPoint('TOPLEFT', 12, -14)
+    row.name = K.Text(row, '', 'heading', 'text')
+    row.status = K.Text(row, '', 'caption', 'textSoft')
+    row.favorite = button(row, tr('Favorite'), BUTTON_FAVORITE, function()
+        local c = row.crafter
+        local value, err = Z.Social.ToggleFavorite(c.key)
+        if value == nil then
+            U.Message(tr(err))
+        end
+        V:RenderCrafters()
+    end)
+    row.whisper = button(row, tr('Whisper'), BUTTON_WHISPER, function()
+        A.Whisper(row.crafter.whisperTarget)
+    end)
+    row.request = button(row, tr('Request crafting'), BUTTON_REQUEST, function()
+        request(row.crafter)
+    end, 'primary')
+    return row
+end
+
+local function fillCrafterRow(row, c, width)
+    row.crafter = c
+    row:SetSize(width, CRAFTER_ROW - 4)
+    T.SetIcon(row.dot, 'dot', c.online and 'online' or 'dim')
+    row.name:SetText(B.coloredName(c.name, c.classFile))
+    row.name:ClearAllPoints()
+    row.name:SetPoint('TOPLEFT', 28, -8)
+    row.status:ClearAllPoints()
+    row.status:SetPoint('TOPLEFT', 28, -28)
+    if c.online then
+        row.status:SetText(tr('Online'))
+    elseif c.playerOnlineKey then
+        row.status:SetText(tr('is online as %s', B.shortName(c.whisperTarget)))
+    elseif c.lastSeen then
+        row.status:SetText(tr('Offline · last seen %s', S.age(c.lastSeen)))
+    else
+        row.status:SetText(tr('Offline'))
+    end
+    local member = Z.db.contacts[c.key] ~= nil
+    row.favorite:SetShown(member)
+    row.whisper:SetShown(c.whisperTarget ~= nil)
+    row.request:SetShown(c.requestPeer ~= nil)
+    row.request:SetEnabled(c.canRequest == true)
+    if member then
+        T.SetSelected(row.favorite, Z.Social.IsFavorite(c.key) == true)
+    end
+    local x = width - 8
+    for _, entry in ipairs({ { row.request, BUTTON_REQUEST }, { row.whisper, BUTTON_WHISPER }, { row.favorite, BUTTON_FAVORITE } }) do
+        if entry[1]:IsShown() then
+            x = x - entry[2]
+            entry[1]:ClearAllPoints()
+            entry[1]:SetPoint('TOPLEFT', x, -12)
+            x = x - BUTTON_GAP
+        end
+    end
+    local text = math.max(40, x - 28)
+    oneLine(row.name, text, 16)
+    oneLine(row.status, text, 14)
+end
+
+function V.Create(parent, browser)
+    B = browser
+    V.parent = parent
+    V.head = K.Card(parent, 'surface')
+    V.head:SetPoint('TOPLEFT', 0, -HEAD_TOP)
+    V.slot = K.ItemSlot(V.head, 40)
+    V.slot:SetPoint('TOPLEFT', 12, -12)
+    V.slot:SetScript('OnEnter', showSlotTooltip)
+    V.name = K.Text(V.head, '', 'heading', 'text')
+    V.name:SetPoint('TOPLEFT', 64, -23)
+    -- Left: materials and the own characters.
+    V.materialPane = CreateFrame('Frame', nil, parent)
+    V.materialHeader = K.SectionHeader(V.materialPane, tr('Materials'))
+    V.materialHeader:SetPoint('TOPLEFT', 0, 0)
+    V.craftsCaption = K.Text(V.materialPane, tr('Crafts to plan'), 'caption', 'textSoft')
+    V.craftsCaption:SetPoint('TOPLEFT', 0, -CONTROLS_TOP)
+    V.craftsEdit = B.createEdit(V.materialPane, '')
+    V.craftsEdit:SetSize(90, 24)
+    V.craftsEdit:SetMaxLetters(6)
+    V.craftsEdit:SetPoint('TOPLEFT', 0, -(CONTROLS_TOP + 16))
+    V.craftsEdit:SetText('1')
+    V.craftsEdit:SetScript('OnTextChanged', function()
+        if not V.quiet and V.state then
+            V:RefreshMaterials()
+        end
+    end)
+    V.save = button(V.materialPane, tr('Save list'), 130, function()
+        local id, err = savePlan()
+        U.Message(id and tr('Private shopping list saved.') or tr(err or 'Recipe data is unavailable.'))
+        V:RefreshMaterials()
+    end)
+    V.offers = button(V.materialPane, tr('Offers'), 120, function()
+        local id, err = savePlan()
+        if not id then
+            U.Message(tr(err or 'Recipe data is unavailable.'))
+            return
+        end
+        U.materialPlanID, U.materialFindID = id, nil
+        U.materialItemID = V.state.missingItem
+        U.SetCraftView('materials')
+    end)
+    V.materialList = B.createList(V.materialPane)
+    V.bagState = K.Text(V.materialPane, '', 'caption', 'muted')
+    V.own = K.Text(V.materialPane, '', 'caption', 'goldText')
+    -- Right: the crafters.
+    V.crafterPane = CreateFrame('Frame', nil, parent)
+    V.crafterHeader = K.SectionHeader(V.crafterPane, tr('Crafters'))
+    V.crafterHeader:SetPoint('TOPLEFT', 0, 0)
+    V.crafterList = B.createList(V.crafterPane)
+    V.crafterEmpty = K.Text(V.crafterPane, tr('No crafters known'), 'caption', 'muted')
+    V.crafterEmpty:Hide()
+    V.crafterItems = {}
+    -- The list follows the scroll offset and the mouse wheel.
+    V.crafterList:SetScript('OnVerticalScroll', function(list, offset)
+        list.zenialOffset = offset
+        list:SetVerticalScroll(offset)
+        V:RenderCrafters()
+    end)
+    if V.crafterList.HookScript then
+        V.crafterList:HookScript('OnMouseWheel', function(list)
+            list.zenialOffset = list.GetVerticalScroll and list:GetVerticalScroll() or 0
+            V:RenderCrafters()
+        end)
+    end
+    return V
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Rendering
+-- ---------------------------------------------------------------------------------------------
+function V:RefreshMaterials()
+    local st = self.state
+    if not st then
+        return
+    end
+    local P = Z.MaterialPlanner
+    local recipe, crafts = st.recipe, tonumber(self.craftsEdit:GetText())
+    local validCount = L.Int(crafts, 1, 100000)
+    local saved = P.Get(st.planID)
+    local result, reason
+    if not L.ValidRecipe(recipe) then
+        reason = 'Recipe data is unavailable.'
+    elseif not validCount then
+        reason = 'Craft count must be 1 to 100000.'
+    elseif saved and not saved.order and P.Active(saved) and S.sameCraftRecipe(saved.recipe, recipe) and saved.crafts == crafts then
+        result = P.Progress(saved.id)
+    else
+        result, reason = P.Calculate(recipe, crafts, P.ReadInventory())
+    end
+    local items = {}
+    st.missingItem = nil
+    for _, row in ipairs(result and result.rows or {}) do
+        local summary, details = S.materialRow(row, false)
+        items[#items + 1] = { icon = S.itemIcon(row.itemID) or S.NAV_ICONS.crafting, text = summary, tooltip = details }
+        if not st.missingItem and (row.missing or 0) > 0 then
+            st.missingItem = row.itemID
+        end
+    end
+    if #items == 0 then
+        items[1] = { text = tr(reason or result and result.reason or 'Recipe data is unavailable.') }
+    end
+    local list = self.materialList
+    local width, height = list.paneWidth or 100, list.paneHeight or 100
+    list:Fit(width, height, #items * MATERIAL_ROW)
+    list.width, list.height = math.max(1, width - B.GUTTER), height
+    S.rows(list, S.factRows(items), MATERIAL_ROW)
+    local inventory = P.ReadInventory()
+    self.bagState:SetText(
+        not inventory.known and tr('Bag contents could not be read. Unknown is not zero.')
+            or type(inventory.at) == 'number' and tr('Bags read at %s.', stamp(inventory.at))
+            or tr('Bags read just now.')
+    )
+    local usable = L.ValidRecipe(recipe) and validCount and true or false
+    self.save:SetEnabled(usable)
+    self.offers:SetEnabled(usable)
+end
+
+function V:RenderCrafters()
+    local list, items = self.crafterList, self.crafterItems
+    local rowWidth = math.max(1, (list.paneWidth or 100) - B.GUTTER)
+    local height = list.paneHeight or 100
+    local offset = list.zenialOffset
+    if offset == nil and list.GetVerticalScroll then
+        offset = list:GetVerticalScroll()
+    end
+    offset = math.max(0, math.min(tonumber(offset) or 0, math.max(0, #items * CRAFTER_ROW - height)))
+    list.zenialOffset = offset
+    local visible = math.min(#items, math.ceil(height / CRAFTER_ROW) + 3)
+    local first = math.max(1, math.min(math.floor(offset / CRAFTER_ROW) + 1, #items - visible + 1))
+    for slot = 1, visible do
+        local index = first + slot - 1
+        local row = self.crafterRows[slot]
+        if not row then
+            row = createCrafterRow(list.child)
+            self.crafterRows[slot] = row
+        end
+        fillCrafterRow(row, items[index], rowWidth)
+        row:ClearAllPoints()
+        row:SetPoint('TOPLEFT', 0, -(index - 1) * CRAFTER_ROW)
+        row:Show()
+    end
+    for slot = visible + 1, #self.crafterRows do
+        self.crafterRows[slot]:Hide()
+    end
+    T.UpdateScroll(list)
+end
+
+function V:RefreshCrafters(professionID, recipeID)
+    local items, own = {}, {}
+    for _, c in ipairs(dir().Crafters(professionID, recipeID)) do
+        if c.own then
+            own[#own + 1] = B.shortName(c.name)
+        else
+            items[#items + 1] = c
+        end
+    end
+    table.sort(own, function(a, b)
+        return string.lower(a) < string.lower(b)
+    end)
+    self.crafterItems = items
+    self.crafterHeader:SetCount(#items)
+    self.crafterEmpty:SetShown(#items == 0)
+    local list = self.crafterList
+    list:Fit(list.paneWidth or 100, list.paneHeight or 100, #items * CRAFTER_ROW)
+    self:RenderCrafters()
+    self.own:SetShown(#own > 0)
+    if #own > 0 then
+        self.own:SetText(tr('My characters: %s', table.concat(own, ', ')))
+    end
+end
+
+-- Places the panes: side by side from WIDE on, else the materials above the crafters.
+function V:Layout(width, height)
+    local top = HEAD_TOP + HEAD_HEIGHT + 8
+    local available = math.max(120, height - top)
+    local materialWidth, materialHeight, crafterX, crafterY, crafterWidth, crafterHeight
+    if width >= WIDE then
+        self.columns = 2
+        materialWidth = math.floor((width - GAP) * 0.42)
+        materialHeight = available
+        crafterX, crafterY = materialWidth + GAP, top
+        crafterWidth, crafterHeight = width - crafterX, available
+    else
+        self.columns = 1
+        materialWidth = width
+        materialHeight = math.max(STACK_MIN, math.min(STACK_MAX, math.floor(available * 0.5)))
+        crafterX, crafterY = 0, top + materialHeight + GAP
+        crafterWidth, crafterHeight = width, math.max(80, height - crafterY)
+    end
+    self.head:SetSize(width, HEAD_HEIGHT)
+    oneLine(self.name, width - 64 - 12, 18)
+    self.materialPane:ClearAllPoints()
+    self.materialPane:SetPoint('TOPLEFT', 0, -top)
+    self.materialPane:SetSize(materialWidth, materialHeight)
+    self.materialHeader:SetWidth(materialWidth)
+    local buttonWidth = math.max(80, math.min(130, math.floor((materialWidth - 108) / 2)))
+    self.save:SetWidth(buttonWidth)
+    self.save:ClearAllPoints()
+    self.save:SetPoint('TOPLEFT', 100, -(CONTROLS_TOP + 14))
+    self.offers:SetWidth(buttonWidth)
+    self.offers:ClearAllPoints()
+    self.offers:SetPoint('TOPLEFT', 100 + buttonWidth + BUTTON_GAP, -(CONTROLS_TOP + 14))
+    local list = self.materialList
+    list.paneWidth, list.paneHeight = materialWidth, math.max(40, materialHeight - LIST_TOP - 2 * FOOT)
+    list:ClearAllPoints()
+    list:SetPoint('TOPLEFT', 0, -LIST_TOP)
+    self.bagState:ClearAllPoints()
+    self.bagState:SetPoint('TOPLEFT', 0, -(LIST_TOP + list.paneHeight + 4))
+    oneLine(self.bagState, materialWidth, 14)
+    self.own:ClearAllPoints()
+    self.own:SetPoint('TOPLEFT', 0, -(LIST_TOP + list.paneHeight + 4 + FOOT))
+    oneLine(self.own, materialWidth, 14)
+    self.crafterPane:ClearAllPoints()
+    self.crafterPane:SetPoint('TOPLEFT', crafterX, -crafterY)
+    self.crafterPane:SetSize(crafterWidth, crafterHeight)
+    self.crafterHeader:SetWidth(crafterWidth)
+    local crafters = self.crafterList
+    crafters.paneWidth, crafters.paneHeight = crafterWidth, math.max(40, crafterHeight - FOOT - 4)
+    crafters:ClearAllPoints()
+    crafters:SetPoint('TOPLEFT', 0, -(FOOT + 4))
+    self.crafterEmpty:ClearAllPoints()
+    self.crafterEmpty:SetPoint('TOPLEFT', 4, -(FOOT + 14))
+end
+
+function V:Refresh(width, height)
+    local st = self.state
+    if not st then
+        return
+    end
+    local row = directoryRow(st.professionID, st.recipeID)
+    local recipe, resolved = recipeOf(st.professionID, st.recipeID, row)
+    st.recipe, st.resolved = recipe, resolved
+    self:Layout(width, height)
+    self.name:SetText(recipe.name)
+    local profession = dir().Professions()
+    local icon = S.itemIcon(recipe.itemID)
+    icon = icon and icon.file or spellIcon(st.recipeID)
+    if not icon then
+        for _, p in ipairs(profession) do
+            if p.id == st.professionID then
+                icon = p.icon
+            end
+        end
+    end
+    self.slot:SetItem({ itemID = recipe.itemID > 0 and recipe.itemID or nil, icon = icon })
+    self:RefreshMaterials()
+    self:RefreshCrafters(st.professionID, st.recipeID)
+end
+
+function V:Show(professionID, recipeID)
+    self.state = { professionID = professionID, recipeID = recipeID }
+    self.quiet = true
+    self.craftsEdit:SetText('1')
+    self.quiet = false
+    self.materialList.zenialOffset = nil
+    self.crafterList.zenialOffset = nil
+    if self.crafterList.SetVerticalScroll then
+        self.crafterList:SetVerticalScroll(0)
+    end
+end
+
+function V:Hide()
+    self.state = nil
+    if GameTooltip and GameTooltip.Hide then
+        GameTooltip:Hide()
+    end
+end

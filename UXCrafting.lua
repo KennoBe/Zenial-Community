@@ -387,6 +387,8 @@ end
 local function sameCraftRecipe(a, b)
     return a and b and a.id == b.id and a.itemID == b.itemID
 end
+-- Shared with the recipe view (UXCraftRecipe.lua).
+S.materialRow, S.factRows, S.sameCraftRecipe = materialRow, factRows, sameCraftRecipe
 function U.SaveCraftDetailShopping()
     local recipe = U.professionRecipe
     local crafts = tonumber(U.craftDetailCrafts:GetText())

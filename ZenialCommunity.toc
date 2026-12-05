@@ -108,6 +108,7 @@ UXGroups.lua
 UXQuests.lua
 UXCrafting.lua
 UXCraftBrowse.lua
+UXCraftRecipe.lua
 UXTrade.lua
 UXViews.lua
 UXLayout.lua
