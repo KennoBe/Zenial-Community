@@ -164,6 +164,8 @@ function Z.MigrateSurnameRealms(root,me,account)
             end
         end
     end
+    -- Account-wide recipe lists of other members follow their keys.
+    if Z.RecipeCache then Z.RecipeCache.Rekey(map)end
     for scope,store in pairs(type(root.social)=="table"and root.social or{})do
         if type(store)=="table"then
             local function ensure()if backup.social[scope]==nil then backup.social[scope]=copy(store)end end

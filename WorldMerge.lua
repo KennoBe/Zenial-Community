@@ -277,6 +277,8 @@ function W.Run(root,account,me)
         if not info.conflict and not info.open then
             local oldScope,newScope=scopeOf("",f),scopeOf(info.realm,f)
             local map=mapper(oldScope,newScope,changes)
+            -- The recipe cache is account-wide, so it follows the same rule as the other shared stores.
+            if Z.RecipeCache then Z.RecipeCache.Rekey(map)end
             local social=type(root.social)=="table"and root.social or nil
             if social and type(social[oldScope])=="table"then
                 save("social",oldScope,social[oldScope]);save("social",newScope,social[newScope])

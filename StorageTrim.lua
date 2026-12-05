@@ -84,6 +84,7 @@ function T.ExpireContacts()
     local cutoff=now-T.CONTACT_DAYS*86400
     local keep=protectedKeys(d);local dropped=0
     local social,categories,diary=Z.Social,Z.SocialCategories,Z.SocialDiary
+    local cache=Z.RecipeCache
     local list={};for key in pairs(d.contacts)do list[#list+1]=key end;table.sort(list)
     for _,key in ipairs(list)do
         local contact=d.contacts[key]
@@ -106,6 +107,8 @@ function T.ExpireContacts()
             end
         end
     end
+    -- Every own character that still has the member as a contact renews the "last used" of the member's recipe lists.
+    if cache then for key in pairs(d.contacts)do cache.Touch(key,now)end;cache.Trim(now)end
     if dropped>0 then L.Touch(d)end
     return dropped
 end

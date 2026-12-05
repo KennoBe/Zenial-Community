@@ -456,6 +456,7 @@ function Z.Block(key)
     if target and Z.CommunityMesh then Z.CommunityMesh.CancelPeer(target)end
     if target and Z.QuestMesh then Z.QuestMesh.CancelPeer(target)end
     if Z.RecipeSearch then Z.RecipeSearch.Block(key)end
+    if Z.RecipeCache then Z.RecipeCache.Remove(key);Z.RecipeCache.RemoveVia(key)end
     if Z.CraftOrders then Z.CraftOrders.Block(key)end
     if Z.ScheduledGroups then Z.ScheduledGroups.Block(key)end
     if target and Z.ScheduledMesh then Z.ScheduledMesh.CancelPeer(target)end
@@ -552,6 +553,7 @@ local function initializeGameplayModules(d)
     if Z.SocialDiary then Z.SocialDiary.Initialize()end
     if Z.StorageTrim then Z.StorageTrim.ExpireContacts()end
     if Z.AccountOverview then Z.AccountOverview.Initialize()end
+    if Z.RecipeCache then Z.RecipeCache.Initialize()end
     if Z.CraftOrders then Z.CraftOrders.Initialize()end
     if Z.ProfessionScan then Z.ProfessionScan.Initialize();Z.ProfessionScan.NormalizeStored()end
     if Z.RecipeSearch then Z.RecipeSearch.Initialize()end
