@@ -16,7 +16,7 @@ end
 
 function S.createCraftPage(f)
     local p = U.pages[2]
-    U.craftSearchTab = navButton(p, tr('Suchen'), 0, 0, 150, function()
+    U.craftSearchTab = navButton(p, tr('Professions'), 0, 0, 150, function()
         U.SetCraftView('search')
     end)
     U.craftMineTab = navButton(p, tr('Meine Berufe'), 380, 0, 170, function()
@@ -41,6 +41,11 @@ function S.createCraftPage(f)
     U.craftSearchFrame = CreateFrame('Frame', nil, p)
     U.craftSearchFrame:SetPoint('TOPLEFT', 0, -40)
     U.craftSearchFrame:SetSize(856, 500)
+    -- The professions browser takes the place of the old search view; the old frame stays built but hidden until it is removed.
+    U.craftBrowseFrame = CreateFrame('Frame', nil, p)
+    U.craftBrowseFrame:SetPoint('TOPLEFT', 0, -40)
+    U.craftBrowseFrame:SetSize(856, 500)
+    if U.CraftBrowse then U.CraftBrowse.Create(U.craftBrowseFrame) end
     -- Filter plate: textures of the search frame behind the search controls (placed in U.LayoutCraftVisual).
     U.craftSearchBar = Z.Kit and Z.Kit.FilterBar(U.craftSearchFrame)
     U.recipeSearch = edit(U.craftSearchFrame, tr('Rezept, Gegenstand oder Beruf'), 10, -4, 365, 64)

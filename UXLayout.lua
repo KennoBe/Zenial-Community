@@ -336,6 +336,15 @@ function S.applyRoute(route)
     U.Page(route.page)
     if section == 'craft' then
         U.SetCraftView(subview)
+        -- Levels of the professions browser; craft and craft/search are level 1.
+        local B = U.CraftBrowse
+        if B and U.craftView == 'search' then
+            if route.craft then
+                B.Open(route.craft.professionID, route.craft.recipeID)
+            else
+                B.Reset()
+            end
+        end
     elseif section == 'groups' then
         U.SetGroupView(subview or 'browse')
     elseif section == 'activities' and U.SetFinderView then

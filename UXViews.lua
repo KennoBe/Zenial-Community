@@ -19,7 +19,8 @@ function U.SetCraftView(v)
         return false
     end
     U.craftView = v
-    U.craftSearchFrame:SetShown(U.craftView == 'search')
+    U.craftSearchFrame:Hide()
+    if U.craftBrowseFrame then U.craftBrowseFrame:SetShown(U.craftView == 'search') end
     U.craftMineFrame:SetShown(U.craftView == 'mine')
     if U.craftOrdersFrame then
         U.craftOrdersFrame:SetShown(U.craftView == 'orders')
@@ -184,6 +185,10 @@ local function visualLayouts()
 end
 function U.OpenCompactArea(area)
     if not U.compactContent then
+        return
+    end
+    -- The professions browser has no list/detail split.
+    if area == 'craft' and (U.craftView == nil or U.craftView == 'search') then
         return
     end
     U.compactArea = area

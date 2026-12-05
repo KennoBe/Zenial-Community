@@ -96,6 +96,13 @@ local function applyResponsiveLayout(activePage)
     end end
     if not activePage or activePage==U.pages[2]then
         if U.LayoutCraftOrderForm then U.LayoutCraftOrderForm()end
+        if U.craftBrowseFrame then
+            local page=U.pages[2];local browseWidth,browseHeight=page:GetWidth(),math.max(360,page:GetHeight()-40-12)
+            if U.craftBrowseFrame:GetWidth()~=browseWidth or U.craftBrowseFrame:GetHeight()~=browseHeight then
+                U.craftBrowseFrame:SetSize(browseWidth,browseHeight)
+                if U.CraftBrowse then U.CraftBrowse.Refresh()end
+            end
+        end
         local parent=U.craftSearchFrame;local h=parent:GetHeight();local compact=U.compactArea=='craft'
         local recipeHeight=math.max(220,math.min(340,h-(compact and 220 or 250)))
         -- The right column follows the page width like every other control. A wide, low window stretches the

@@ -101,6 +101,25 @@ function N.Resolve(section, subview, selection)
     if subview ~= nil and type(subview) ~= 'string' then
         return nil, 'unknown-view'
     end
+    -- craft/p/<professionID>[/<recipeID>]: level 2 and 3 of the professions browser.
+    local craft
+    if section == 'craft' and type(subview) == 'string' and subview:sub(1, 2) == 'p/' then
+        local profession, recipe = subview:match('^p/(%d+)/(%d+)$')
+        if not profession then
+            profession = subview:match('^p/(%d+)$')
+        end
+        profession, recipe = tonumber(profession), tonumber(recipe)
+        local D = Z.CraftDirectory
+        local valid = false
+        for _, id in ipairs(D and D.ORDER or {}) do
+            valid = valid or id == profession
+        end
+        if not valid or (recipe ~= nil and (recipe < 1 or recipe > 2147483647)) then
+            return nil, 'unknown-view'
+        end
+        craft = { professionID = profession, recipeID = recipe }
+        subview = 'search'
+    end
     local def = ROUTES[subview ~= nil and section .. '/' .. subview or section]
     if not def then
         return nil, 'unknown-view'
@@ -110,6 +129,7 @@ function N.Resolve(section, subview, selection)
         view = def[2],
         page = def[3],
         legacy = { section = def[4], subview = def[5] },
+        craft = craft,
     }
     if selection ~= nil then
         if def[6] == 'addon' then
