@@ -388,6 +388,14 @@ function A.ResolveItem(text)
     if not L.Text(name,96) then return nil end
     return L.Int(id,0,10000000) and id or 0,name
 end
+-- Spell name in the client language, nil while unknown.
+function A.SpellName(id)
+    if not L.Int(id,1,10000000)then return nil end
+    local name
+    if C_Spell and C_Spell.GetSpellName then name=A.Call(C_Spell.GetSpellName,id)
+    else name=A.Call(GetSpellInfo,id)end
+    return L.Text(name,96)and name or nil
+end
 function A.GroupState()
     local total=A.Call(GetNumGroupMembers) or 0; local counts={TANK=0,HEALER=0,DAMAGER=0}; local units={}
     if A.Call(IsInRaid)==true then for i=1,total do units[#units+1]="raid"..i end else units[1]="player"; for i=1,math.max(0,total-1) do units[#units+1]="party"..i end end
