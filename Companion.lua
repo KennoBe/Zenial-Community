@@ -230,7 +230,9 @@ function C.Queue(topic,data,force)
         local kept=P.Array();for i=1,COMMUNITY_MAX_MEMBERS do kept[i]=data.members[i]end;data.members=kept;data.truncated=true
     end
     local ok,signature,members
-    if stable then ok,signature,members=pcall(communitySignature,data)else ok,signature=pcall(P.Json,data)end
+    if stable then ok,signature,members=pcall(communitySignature,data)
+    elseif topic=='character'then ok,signature=pcall(T.CharacterSignature,data)
+    else ok,signature=pcall(P.Json,data)end
     if fields then for i,key in ipairs(fields)do data[key]=saved[i]end end
     if not ok then
         -- A single restricted/oversized category must not stop position updates.
@@ -240,7 +242,7 @@ function C.Queue(topic,data,force)
         signature=P.Json(data);C.reason='Export unavailable: '..topic;changed();fields=nil;stable=false;members=nil
     end
     -- `exact`: the signature is the encoding of exactly this data (not with left-out fields, nor for policy and chat, whose data is changed or shared), so the envelope can reuse it.
-    if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now(),members=members,exact=not fields and not stable and topic~='policy'and topic~='chat'or nil};C.signatures[topic]=signature end
+    if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now(),members=members,exact=not fields and not stable and topic~='character'and topic~='policy'and topic~='chat'or nil};C.signatures[topic]=signature end
     return true
 end
 -- Pixel inventory: the stream is one-way and one lost line voids a whole message, so a full
@@ -721,7 +723,6 @@ function C.OnEvent(event,...)
     elseif event=='BAG_UPDATE_DELAYED'then C.inventoryDirty=true;pullDue('inventory');pullDue('materials')
     elseif event=='ITEM_LOCK_CHANGED'then C.inventoryDirty=true
     elseif event=='PLAYER_EQUIPMENT_CHANGED'then C.due.character=0
-    elseif event=='UNIT_STATS'then local unit=...;if not A.Safe(unit)or unit=='player'then pullDue('character')end
     elseif event=='GET_ITEM_INFO_RECEIVED'then
         -- Only descriptions that were still incomplete are read again; finished ones keep their schedule.
         C.inventoryDirty=true;pullDue('inventory');pullDue('character');pullDue('itemdetails')
@@ -810,10 +811,6 @@ function C.SetActive(active)
         return
     end
     for _,event in ipairs({'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN','BAG_UPDATE_DELAYED','PLAYER_EQUIPMENT_CHANGED','GET_ITEM_INFO_RECEIVED','ITEM_LOCK_CHANGED','QUEST_LOG_UPDATE','QUEST_ACCEPTED','QUEST_REMOVED','QUEST_TURNED_IN'})do pcall(frame.RegisterEvent,frame,event)end
-    -- Only the player's stats feed the character view. Prefer a player-only
-    -- registration; OnEvent still filters the unit if only RegisterEvent works.
-    local unitOK,unitResult=false,nil;if type(frame.RegisterUnitEvent)=='function'then unitOK,unitResult=pcall(frame.RegisterUnitEvent,frame,'UNIT_STATS','player')end
-    if not unitOK or unitResult==false then pcall(frame.RegisterEvent,frame,'UNIT_STATS')end
     C.ConfigureChat()
     frame:SetScript('OnEvent',function(_,event,...)if C.running then C.OnEvent(event,...)end end)
     local elapsed=0;frame:SetScript('OnUpdate',function(_,dt)elapsed=elapsed+dt;if elapsed>=.05 then elapsed=0;C.Tick()end end)

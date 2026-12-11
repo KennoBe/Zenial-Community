@@ -142,6 +142,18 @@ function T.character()
     return{available=true,equipment=equipment,stats=stats,talents=talents(),armor=armor,money=number(A.Call(GetMoney)),weapons={minDamage=number(low),maxDamage=number(high),offMinDamage=number(offLow),offMaxDamage=number(offHigh),
         attackPower=number(base)and number(positive)and number(negative)and base+positive+negative or nil,speed=number(speed),offSpeed=number(offSpeed),crit=number(A.Call(GetCritChance))}}
 end
+-- What makes the character worth sending again: the worn items and the talents. Values that buffs or fights move (stats, armor,
+-- weapon damage, gold) travel along without causing a message; the durability counts in steps of a tenth, 0 only when broken.
+function T.CharacterSignature(data)
+    if type(data.equipment)~='table'then return P.Json(data)end
+    local rows=P.Array()
+    for i,row in ipairs(data.equipment)do
+        local now,most=number(row.durability),number(row.maxDurability);local r=row
+        if now and most and most>0 then r={};for k,v in pairs(row)do r[k]=v end;r.durability=math.ceil(now/most*10)end
+        rows[i]=r
+    end
+    return P.Json({available=data.available,equipment=rows,talents=data.talents})
+end
 -- Encoded size of every member row, taken from the size check below: the community parts are cut by it without encoding the rows again.
 T.rowBytes=setmetatable({},{__mode='k'})
 function T.community()
