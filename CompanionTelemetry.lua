@@ -116,6 +116,18 @@ function T.quests()
     for id in pairs(C.questPoints)do if not active[id]then C.questPoints[id]=nil end end
     return{available=Q.sampleAt~=nil,observedAt=Q.sampleAt or 0,listObservedAt=Q.sampleAt or 0,objectivesAvailable=objectivesAvailable,objectivesObservedAt=objectivesAvailable and A.Now()or nil,refreshReason=Q.lastError,refreshing=Q.scanState~='ready',scanState=Q.scanState,quests=rows,truncated=limited()}
 end
+-- Points spent per talent tree, in tab order. Nil when the client does not report every tree: the Companion then asks
+-- for the build instead of guessing one. Older clients return name, icon, points; newer ones put an id and a description first.
+local function talents()
+    local out=P.Array()
+    for tab=1,3 do
+        local a,_,c,_,e=A.Call(GetTalentTabInfo,tab);local points
+        if A.Safe(a)and type(a)=='table'then points=field(a,'pointsSpent')elseif type(text(a))=='string'then points=c else points=e end
+        points=number(points);if not points or points<0 or points>100 then return nil end
+        out[tab]=points
+    end
+    return out
+end
 function T.character()
     local equipment=P.Array();local stats=P.Array();local armor=number(select(2,A.Call(UnitArmor,'player')))
     for slot=1,19 do
@@ -127,7 +139,7 @@ function T.character()
         local base,effective=A.Call(UnitStat,'player',i);stats[#stats+1]={name=name,base=number(base),value=number(effective)}
     end
     local low,high,offLow,offHigh=A.Call(UnitDamage,'player');local base,positive,negative=A.Call(UnitAttackPower,'player');local speed,offSpeed=A.Call(UnitAttackSpeed,'player')
-    return{available=true,equipment=equipment,stats=stats,armor=armor,money=number(A.Call(GetMoney)),weapons={minDamage=number(low),maxDamage=number(high),offMinDamage=number(offLow),offMaxDamage=number(offHigh),
+    return{available=true,equipment=equipment,stats=stats,talents=talents(),armor=armor,money=number(A.Call(GetMoney)),weapons={minDamage=number(low),maxDamage=number(high),offMinDamage=number(offLow),offMaxDamage=number(offHigh),
         attackPower=number(base)and number(positive)and number(negative)and base+positive+negative or nil,speed=number(speed),offSpeed=number(offSpeed),crit=number(A.Call(GetCritChance))}}
 end
 -- Encoded size of every member row, taken from the size check below: the community parts are cut by it without encoding the rows again.
