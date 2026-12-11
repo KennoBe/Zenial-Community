@@ -1,0 +1,1 @@
+-- ZENIAL Companion writes this file. Until then it stays empty.

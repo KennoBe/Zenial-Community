@@ -595,6 +595,7 @@ local function initializeCompanionAndViews()
         Z.Companion.InitializeIntroduction()
     end
     if Z.CompanionProgress then Z.CompanionProgress.Initialize()end
+    if Z.WishTracker and not Z.offlineOnly then Z.WishTracker.Initialize()end
     if Z.AccountPreferences then Z.AccountPreferences.ApplyViews()end
     -- Drop the obsolete channel membership retained by older installations.
     A.Call(LeaveChannelByName,"ZENIALCommunity")
@@ -631,6 +632,7 @@ SlashCmdList.ZENIALCOMMUNITY=function(text)
         if Z.RecapPortrait then Z.RecapPortrait.Save(function(line)if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then DEFAULT_CHAT_FRAME:AddMessage("ZENIAL: "..line)else print(line)end end)end
     elseif text=="diary"or text=="tagebuch"then if Z.UI and Z.UI.OpenSocialDiaryForUnit then Z.UI.OpenSocialDiaryForUnit("target")end
     elseif text=="rivalry"or text=="rivalen"then if Z.UI and Z.UI.OpenRivalry then Z.UI.OpenRivalry()end
+    elseif text=="wunschliste"or text=="wishlist"then if Z.WishTracker then Z.WishTracker.Toggle()end
     elseif text=="pvp"then if Z.UI and Z.UI.OpenPvPHelp then Z.UI.OpenPvPHelp()end
     elseif text=="alts"or text=="twinks"or text=="account"then if Z.UI and Z.UI.OpenMyCharacters then Z.UI.OpenMyCharacters()end
     elseif text=="setup advanced"then Z.NetworkSetup.ShowAdvanced()

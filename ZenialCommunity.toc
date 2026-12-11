@@ -3,13 +3,14 @@
 ## Notes: ZENIAL members, crafting, groups, PvP help, quest help and trade
 ## Notes-deDE: ZENIAL-Mitglieder, Handwerk, Gruppen, PvP-Hilfe, Questhilfe und Handel
 ## Author: ZENIAL contributors
-## Version: 6.15.1-alpha.1
+## Version: 6.15.1-alpha.2
 ## IconTexture: Interface\AddOns\ZenialCommunity\Media\Icon.tga
 ## AddonCompartmentFunc: ZenialCommunity_OnAddonCompartmentClick
 ## SavedVariables: ZenialCommunityDB, ZenialMinimapDB, ZenialRivalryDB, ZenialPublicLFGDB
 ## X-License: All Rights Reserved
 Core.lua
 CompanionLink.lua
+CompanionWishes.lua
 Adapter.lua
 Network3.lua
 CommunityDirectory.lua
@@ -99,6 +100,7 @@ UI.lua
 NoticeUI.lua
 WhisperBox.lua
 RivalryBanner.lua
+WishTracker.lua
 UX.lua
 UXAddons.lua
 UXNotices.lua

@@ -462,6 +462,28 @@ function U.ShowTickerGrats(own)
     f:Show()
     playNoticeSound(now)
 end
+-- A wished item was received (WishTracker.lua).
+function U.ShowWish(text)
+    local f = U.wishToast
+    if not f then
+        f = U.NewNotice('ZenialCommunityWishNotice', 96)
+        U.wishToast = f
+        f.heading:SetText(tr('Wish list'))
+        f:SetScript('OnClick', function(self)
+            self:Hide()
+        end)
+    end
+    f:Hide()
+    f.text:SetText(text)
+    f.hideAt = A.Clock() + 8
+    f:Show()
+    local sound = SOUNDKIT and (SOUNDKIT.IG_QUEST_LIST_COMPLETE or SOUNDKIT.LFG_REWARDS)
+    if sound and C_Sound and type(C_Sound.PlaySound) == 'function' then
+        pcall(C_Sound.PlaySound, sound)
+    else
+        A.PlayApplicationSound()
+    end
+end
 -- True when the entry's target still exists; read-only, so a failed link changes nothing.
 local function updateTarget(entry)
     local peer, id = entry.peer, entry.id
@@ -714,6 +736,11 @@ function U.TickNotices(now)
         f:Hide()
     end
     f = U.tickerToast
+    if f and f.hideAt and now >= f.hideAt and not f.hovered then
+        f.hideAt = nil
+        f:Hide()
+    end
+    f = U.wishToast
     if f and f.hideAt and now >= f.hideAt and not f.hovered then
         f.hideAt = nil
         f:Hide()

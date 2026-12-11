@@ -273,6 +273,13 @@ function U.CreateSettings(helpers)
         end
     end)
     U.tickerShareOption:SetChecked(not Z.ui or Z.ui.tickerShare ~= false)
+    -- Wish list of the Companion (WishTracker.lua).
+    U.wishOption = checkbox(U.settingsToolsFrame, tr('Show the wish list'), 540, -240, 300, function(self)
+        if Z.WishTracker then
+            Z.WishTracker.SetShown(self:GetChecked() == true)
+        end
+    end)
+    U.wishOption:SetChecked(not Z.ui or Z.ui.wishTracker ~= false)
     label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
     label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 16, -326, 800, 'GameFontHighlightSmall')
 
