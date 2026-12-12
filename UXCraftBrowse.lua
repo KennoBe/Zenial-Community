@@ -186,7 +186,9 @@ end
 
 local function recipeItem(entry, professions, withProfession)
     local p = professions[entry.professionID]
-    local info = entry.online > 0 and tr('%d · %d online', entry.crafters, entry.online) or tr('%d · offline', entry.crafters)
+    -- Same words as the status line of the recipe ("Known by %d · %d reachable · %d offline").
+    local who = entry.crafters == 1 and tr('1 crafter') or tr('%d crafters', entry.crafters)
+    local info = who .. ' · ' .. (entry.online > 0 and tr('%d reachable', entry.online) or tr('offline'))
     if withProfession then
         info = (p and p.name or '') .. ' · ' .. info
     end

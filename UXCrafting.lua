@@ -167,6 +167,10 @@ function U.OpenOrderMaterials(order)
     U.materialOrderForm:Show()
     U.Navigation.Pristine('materialOrderForm')
 end
+-- "1 craft · state" / "%d crafts · state": the singular has its own text.
+local function craftsText(crafts, state)
+    return crafts == 1 and Z.T('1 craft · %s', state) or Z.T('%d crafts · %s', crafts, state)
+end
 function U.RefreshMaterialPlans(force)
     if not U.materialPlanList then
         return
@@ -178,8 +182,7 @@ function U.RefreshMaterialPlans(force)
         local state = P.State(plan)
         items[#items + 1] = {
             selected = plan == selected,
-            text = plan.recipe.name .. '\n' .. Z.T(
-                '%d crafts · %s',
+            text = plan.recipe.name .. '\n' .. craftsText(
                 plan.crafts,
                 tr(
                     state == 'LOCAL' and 'Private list'
@@ -217,6 +220,7 @@ function U.RefreshMaterialPlans(force)
         rows(U.materialIngredients, {}, 62)
         rows(U.materialOffers, {}, 64)
         U.materialOfferState:SetText('')
+        U.LayoutMaterialPlans()
         return
     end
     local order = P.Order(selected)
@@ -226,24 +230,22 @@ function U.RefreshMaterialPlans(force)
         or type(inventory.at) == 'number' and Z.T('Bags read at %s.', date('%d.%m.%Y %H:%M', inventory.at))
         or tr('Bags read just now.')
     local details = {
-        { text = selected.recipe.name, height = 48 },
+        { text = selected.recipe.name, height = 36 },
         {
-            text = Z.T(
-                '%d crafts · %s',
+            text = craftsText(
                 selected.crafts,
                 tr(state == 'LOCAL' and 'Private list' or state == 'UNAVAILABLE' and 'Order unavailable' or ORDER_NAMES[state] or state)
             ),
-            height = 32,
+            height = 24,
         },
-        { text = tr('Ingredient list completeness is unverified.'), height = 36 },
-        { text = bagState, height = 36 },
+        { text = tr('Ingredient list completeness is unverified.') .. '\n' .. bagState, height = 40 },
         {
             text = tr('Bags only; oldest active list reserves first.') .. '\n' .. tr('Manual marks do not confirm inventory or handoff.'),
-            height = 56,
+            height = 40,
         },
     }
     if order then
-        details[#details + 1] = { text = tr('Materials supplied: ') .. tr(order.materialsProvided and 'Yes' or 'No'), height = 32 }
+        details[#details + 1] = { text = tr('Materials supplied: ') .. tr(order.materialsProvided and 'Yes' or 'No'), height = 24 }
     end
     rows(U.materialDetail, Z.Kit and Z.Kit.FactRows(details, true) or details, 36)
     local result = P.Progress(selected.id, force)
@@ -296,6 +298,7 @@ function U.RefreshMaterialPlans(force)
                 or 'Select an ingredient and find offers. No auction house scan.'
         )
     )
+    U.LayoutMaterialPlans()
 end
 ORDER_NAMES = {
     REQUESTED = tr('Requested'),

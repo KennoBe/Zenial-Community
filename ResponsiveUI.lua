@@ -96,6 +96,7 @@ local function applyResponsiveLayout(activePage)
     end end
     if not activePage or activePage==U.pages[2]then
         if U.LayoutCraftOrderForm then U.LayoutCraftOrderForm()end
+        if U.LayoutMaterialPlans then U.LayoutMaterialPlans()end
         if U.craftBrowseFrame then
             local page=U.pages[2];local browseWidth,browseHeight=page:GetWidth(),math.max(360,page:GetHeight()-40-12)
             if U.craftBrowseFrame:GetWidth()~=browseWidth or U.craftBrowseFrame:GetHeight()~=browseHeight then

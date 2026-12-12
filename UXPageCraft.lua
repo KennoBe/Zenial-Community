@@ -324,6 +324,7 @@ function S.createCraftPage(f)
     U.materialPlanFrame = CreateFrame('Frame', nil, p)
     U.materialPlanFrame:SetPoint('TOPLEFT', 0, -78)
     U.materialPlanFrame:SetSize(856, 376)
+    U.materialPlanFrame.zenialOwnLayout = true -- placed by U.LayoutMaterialPlans, not by the generic page layout
     U.materialStoreState = label(U.materialPlanFrame, '', 0, -4, 240, 'GameFontHighlightSmall')
     U.materialStoreState:SetHeight(64)
     U.materialPlanList = list(U.materialPlanFrame, 0, -74, 216, 242)
@@ -378,4 +379,74 @@ function S.createCraftPage(f)
     U.materialOfferState:SetHeight(30)
     U.materialOffers = list(U.materialPlanFrame, 270, -296, 546, 64)
     U.materialPlanFrame:Hide()
+
+    -- Shopping lists fill the page: plans and their buttons on the left, the head, the ingredients and the offers
+    -- stacked on the right, the way back at the bottom right. Nothing is stretched past the buttons.
+    local GAP, ROW = 8, 26
+    local function put(view, x, y, w, h, isList)
+        view:ClearAllPoints()
+        view:SetPoint('TOPLEFT', x, -y)
+        view:SetWidth(w)
+        view:SetHeight(h)
+        if isList then
+            view.width, view.height = w - 24, h
+            view.child:SetWidth(w - 24)
+            if view.zenialRender then
+                view.zenialRender()
+            end
+        end
+    end
+    function U.LayoutMaterialPlans()
+        local frame = U.materialPlanFrame
+        if not frame then
+            return
+        end
+        local page = U.pages[2]
+        local pageWidth, pageHeight = page:GetWidth(), page:GetHeight()
+        pageWidth = type(pageWidth) == 'number' and pageWidth > 0 and pageWidth or 856
+        pageHeight = type(pageHeight) == 'number' and pageHeight > 0 and pageHeight or 456
+        local W, H = pageWidth, math.max(300, pageHeight - 78 - 4)
+        frame:SetSize(W, H)
+        -- Left column: the plans, below them two button rows.
+        local LW = math.max(230, math.min(340, math.floor(W * 0.3)))
+        local half = math.floor((LW - GAP) / 2)
+        put(U.materialStoreState, 0, 0, LW, 30)
+        local listTop = 34
+        local listBottom = H - 2 * ROW - 2 * GAP
+        put(U.materialPlanList, 0, listTop, LW, math.max(60, listBottom - listTop), true)
+        put(U.materialRecheck, 0, H - 2 * ROW - GAP, half, ROW)
+        put(U.materialDelete, half + GAP, H - 2 * ROW - GAP, LW - half - GAP, ROW)
+        put(U.materialContinue, 0, H - ROW, LW, ROW)
+        -- Right column.
+        local x, RW = LW + 16, W - LW - 16
+        local content = 0
+        for _, item in ipairs(U.materialDetail.zenialItems or {}) do
+            content = content + (item.height or U.materialDetail.zenialRowHeight or 36)
+        end
+        local head = math.max(40, content)
+        put(U.materialDetail, x, 0, RW, head, true)
+        local hint = U.materialOfferState:GetStringHeight()
+        hint = math.min(32, math.max(14, type(hint) == 'number' and hint or 14))
+        local free = H - (head + GAP + GAP + ROW + 6 + hint + 4 + GAP + ROW)
+        local ingredients = math.max(62, math.floor(free * 0.55))
+        local offers = free - ingredients
+        if offers < 48 then
+            offers = 48
+            ingredients = math.max(62, free - offers)
+        end
+        local y = head + GAP
+        put(U.materialIngredients, x, y, RW, ingredients, true)
+        y = y + ingredients + GAP
+        local buttonWidth = math.min(220, math.floor((RW - GAP) / 2))
+        put(U.materialMark, x, y, buttonWidth, ROW)
+        put(U.materialFind, x + buttonWidth + GAP, y, buttonWidth, ROW)
+        y = y + ROW + 6
+        put(U.materialOfferState, x, y, RW, hint)
+        y = y + hint + 4
+        put(U.materialOffers, x, y, RW, offers, true)
+        if U.materialBackOrders then
+            put(U.materialBackOrders, W - 220, H - ROW, 220, ROW)
+        end
+    end
+    U.LayoutMaterialPlans()
 end

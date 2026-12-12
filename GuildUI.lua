@@ -19,18 +19,118 @@ end
 local function oneLine(fs)if fs.SetWordWrap then fs:SetWordWrap(false)end;return fs end
 
 -- Data ---------------------------------------------------------------------------------------------------------------
+-- WoW guild calendar (C_Calendar), read-only. Cached: the calendar is read after a request (at most every
+-- CAL_REQUEST_GAP seconds) and on CALENDAR_UPDATE_EVENT_LIST, never while drawing. Months are addressed relative to the
+-- month shown in the calendar window, which is never changed here.
+local CAL_REQUEST_GAP,CAL_DAYS,CAL_MAX=300,30,60
+local CAL_TYPES={GUILD_EVENT=true,GUILD_ANNOUNCEMENT=true}
+local cal={rows={},rev=0,requestAt=nil}
+local function calClean(text)
+    if type(text)~='string'or text==''then return nil end
+    text=text:gsub('[%z\1-\31\127]',' '):gsub('|','||'):gsub('^%s+',''):gsub('%s+$','')
+    if text==''then return nil end
+    return#text>100 and text:sub(1,100)or text
+end
+local function calCurrent()
+    local A,dt=Z.Adapter,C_DateAndTime
+    local c=type(dt)=='table'and A.Call(dt.GetCurrentCalendarTime)or nil
+    if A.PublicTable(c)and c.year and c.month and c.monthDay and c.hour and c.minute then return c.year,c.month,c.monthDay,c.hour,c.minute end
+    local a,b,d,e=A.Call(C_Calendar.GetDate)
+    local year,month,day
+    if A.PublicTable(a)then year,month,day=a.year,a.month,a.monthDay else month,day,year=b,d,e end
+    local hour,minute=A.Call(GetGameTime)
+    if year and month and day and hour and minute then return year,month,day,hour,minute end
+end
+local function calEpoch(year,month,day,hour,minute)
+    return Z.ScheduleTime.Epoch({year=year,month=month,day=day,hour=hour,min=minute,sec=0})
+end
+local function readCalendar()
+    local C,A=C_Calendar,Z.Adapter
+    if type(C)~='table'or type(C.GetMonthInfo)~='function'or type(C.GetNumDayEvents)~='function'or type(C.GetDayEvent)~='function'then return nil end
+    local year,month,day,hour,minute=calCurrent();if not year then return nil end
+    local nowEpoch=calEpoch(year,month,day,hour,minute);if not nowEpoch then return nil end
+    local shown=A.Call(C.GetMonthInfo,0);if not(A.PublicTable(shown)and shown.year and shown.month)then return nil end
+    local now=A.Now();local rows,seen={},{}
+    for add=0,2 do
+        local abs=year*12+(month-1)+add
+        local my,mm=math.floor(abs/12),abs%12+1
+        local offset=my*12+mm-(shown.year*12+shown.month)
+        local info=A.Call(C.GetMonthInfo,offset);local days=A.PublicTable(info)and tonumber(info.numDays)or 0
+        for d=1,days do
+            local dayEpoch=calEpoch(my,mm,d,0,0)
+            if dayEpoch and dayEpoch+86400>nowEpoch and dayEpoch<=nowEpoch+CAL_DAYS*86400 then
+                local count=tonumber(A.Call(C.GetNumDayEvents,offset,d))or 0
+                for index=1,math.min(count,30)do
+                    local e=A.Call(C.GetDayEvent,offset,d,index)
+                    if A.PublicTable(e)and CAL_TYPES[e.calendarType]and e.sequenceType~='ONGOING'and e.sequenceType~='END'and A.PublicTable(e.startTime)then
+                        local t=e.startTime
+                        local at=calEpoch(t.year,t.month,t.monthDay,t.hour,t.minute)
+                        local title=calClean(e.title)
+                        if at and title and at>=nowEpoch and at<=nowEpoch+CAL_DAYS*86400 then
+                            local id=tostring(e.eventID or title)..'|'..at
+                            if not seen[id]and#rows<CAL_MAX then
+                                seen[id]=true
+                                rows[#rows+1]={kind='WOW',title=title,startsAt=now+(at-nowEpoch),calendar=true,own=false,ownerName=''}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return rows
+end
+function U.ReadGuildCalendar()
+    local ok,rows=pcall(readCalendar)
+    if not ok or rows==nil then return false end
+    cal.rows=rows;cal.rev=cal.rev+1;U.guildSig=nil;return true
+end
+-- Calendar data is asked for once per page open, with a gap; the answer arrives as CALENDAR_UPDATE_EVENT_LIST.
+local function requestCalendar()
+    local C=C_Calendar;if type(C)~='table'then return end
+    local clock=Z.Adapter.Clock()
+    if cal.requestAt and clock<cal.requestAt+CAL_REQUEST_GAP then return end
+    cal.requestAt=clock
+    if type(C.OpenCalendar)=='function'then Z.Adapter.Call(C.OpenCalendar)end
+    U.ReadGuildCalendar()
+end
+function U.OnGuildCalendarEvent()
+    if not U.ReadGuildCalendar()then return end
+    if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.RefreshGuildPage then U.RefreshGuildPage()end
+end
+function U.OpenGuildCalendar()
+    local A=Z.Adapter
+    if type(CalendarFrame)=='table'and CalendarFrame.IsShown and A.Call(CalendarFrame.IsShown,CalendarFrame)then return end
+    if type(ToggleCalendar)=='function'then A.Call(ToggleCalendar);return end
+    if type(Calendar_LoadUI)=='function'then A.Call(Calendar_LoadUI)end
+    if type(Calendar_Toggle)=='function'then A.Call(Calendar_Toggle)end
+end
+
 -- Appointments with a guild reference: ZENIAL events whose organizer is a member of the own guild (own events
--- included while the player is in a guild). Cached per view revision, guild list revision and minute.
+-- included while the player is in a guild) plus the guild events of the WoW calendar. Cached per view revision, guild
+-- list revision, calendar read and minute.
 local dateCache
 local function appointments()
     local S,B=Z.Social,Z.ActivityBoard
-    if not(S and B and Z.db and S.InGuild())then return{}end
-    local key=table.concat({tostring(Z.viewRevision),S.GuildMembers().revision,math.floor(Z.Adapter.Now()/60),S.GuildName()},'|')
+    if not(S and Z.db and S.InGuild())then return{}end
+    local now=Z.Adapter.Now()
+    local key=table.concat({tostring(Z.viewRevision),S.GuildMembers().revision,math.floor(now/60),S.GuildName(),cal.rev},'|')
     if dateCache and dateCache.key==key then return dateCache.rows end
     local rows={}
-    for _,r in ipairs(B.List({when='ALL'}))do
-        if r.kind=='EVENT'and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
+    if B then
+        for _,r in ipairs(B.List({when='ALL'}))do
+            if r.kind=='EVENT'and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
+        end
     end
+    local order={}
+    for index,r in ipairs(rows)do order[r]=index end
+    for _,r in ipairs(cal.rows)do
+        if r.startsAt>=now then rows[#rows+1]=r;order[r]=#rows end
+    end
+    table.sort(rows,function(a,b)
+        if(a.startsAt or 0)~=(b.startsAt or 0)then return(a.startsAt or 0)<(b.startsAt or 0)end
+        return order[a]<order[b]
+    end)
     dateCache={key=key,rows=rows};return rows
 end
 -- Free places per role, "Tank 1 · Damage 2". nil when the event does not tell (never guessed).
@@ -51,7 +151,8 @@ local function openAnswer(r)
     return type(app)=='table'and(app.pending~=nil or app.state=='REQUESTED'or app.state=='invited')
 end
 local function timeText(r)return Z.ScheduleTime.Format(r.startsAt)end
-local function activityName(r)return Z.Locale.Activity(r.title)end
+local function activityName(r)if r.calendar then return r.title end;return Z.Locale.Activity(r.title)end
+local function sourceName(r)return r.calendar and tr('WoW calendar')or'ZENIAL'end
 
 -- Members ------------------------------------------------------------------------------------------------------------
 -- ZENIAL contacts by roster identity; rebuilt only when the member model or the roster list changed.
@@ -104,7 +205,7 @@ local function newCardRow(parent)
     b.value=oneLine(K.Text(b,'','body','textSoft'));b.value:SetPoint('RIGHT',-8,0);b.value:SetWidth(150);b.value:SetJustifyH('RIGHT');b.value:SetHeight(14)
     b.name=oneLine(K.Text(b,'','body'));b.name:SetPoint('LEFT',8,0);b.name:SetPoint('RIGHT',b.value,'LEFT',-6,0);b.name:SetJustifyH('LEFT');b.name:SetHeight(14)
     b:SetScript('OnEnter',function(self)self.hover:Show()end);b:SetScript('OnLeave',function(self)self.hover:Hide()end)
-    b:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)end end)
+    b:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)elseif self.calendarRow then U.OpenGuildCalendar()end end)
     return b
 end
 local TILES={
@@ -133,7 +234,7 @@ local function buildOverview(page)
     nextRow.line=oneLine(K.Text(nextRow,'','body','textSoft'));nextRow.line:SetPoint('TOPLEFT',8,-24);nextRow.line:SetPoint('TOPRIGHT',-8,-24);nextRow.line:SetHeight(14);nextRow.line:SetJustifyH('LEFT')
     nextRow.roles=oneLine(K.Text(nextRow,'','body','dim'));nextRow.roles:SetPoint('TOPLEFT',8,-42);nextRow.roles:SetPoint('TOPRIGHT',-8,-42);nextRow.roles:SetHeight(14);nextRow.roles:SetJustifyH('LEFT')
     nextRow:SetScript('OnEnter',function(self)self.hover:Show()end);nextRow:SetScript('OnLeave',function(self)self.hover:Hide()end)
-    nextRow:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)end end)
+    nextRow:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)elseif self.calendarRow then U.OpenGuildCalendar()end end)
     U.guildNextEmpty=K.Text(U.guildNextCard,tr('No guild appointments.'),'body','dim');U.guildNextEmpty:SetPoint('TOPLEFT',14,-36)
     U.guildAnswerCard=K.Card(ov,'surface')
     U.guildAnswerCard.header=K.SectionHeader(U.guildAnswerCard,tr('Waiting for an answer'));U.guildAnswerCard.header:SetPoint('TOPLEFT',12,-10)
@@ -171,15 +272,19 @@ local function fillOverview(info,dates)
     local first=dates[1]
     U.guildNext:SetShown(first~=nil);U.guildNextEmpty:SetShown(first==nil)
     if first then
-        U.guildNext.zenialKey=first.key
+        U.guildNext.zenialKey=first.key;U.guildNext.calendarRow=first.calendar
         U.guildNext.title:SetText(activityName(first))
-        U.guildNext.line:SetText(timeText(first)..' · '..(first.own and tr('You')or first.ownerName))
-        local roles=missingRoles(first)
-        U.guildNext.roles:SetText(roles==nil and tr('Free roles unknown')or roles==''and tr('All roles taken')or tr('Missing: %s',roles))
+        if first.calendar then
+            U.guildNext.line:SetText(timeText(first)..' · '..sourceName(first));U.guildNext.roles:SetText('')
+        else
+            U.guildNext.line:SetText(timeText(first)..' · '..(first.own and tr('You')or first.ownerName))
+            local roles=missingRoles(first)
+            U.guildNext.roles:SetText(roles==nil and tr('Free roles unknown')or roles==''and tr('All roles taken')or tr('Missing: %s',roles))
+        end
     end
     for index,row in ipairs(U.guildAnswerRows)do
         local r=answers[index];row:SetShown(r~=nil)
-        if r then row.zenialKey=r.key;row.name:SetText(activityName(r));row.value:SetText(timeText(r))end
+        if r then row.zenialKey=r.key;row.calendarRow=r.calendar;row.name:SetText(activityName(r));row.value:SetText(timeText(r))end
     end
     U.guildAnswerEmpty:SetShown(#answers==0)
 end
@@ -201,13 +306,19 @@ end
 local function fillDates(dates)
     local items={}
     for index,r in ipairs(dates)do
-        local roles=missingRoles(r)
-        local parts={r.own and tr('You')or r.ownerName}
-        if roles and roles~=''then parts[#parts+1]=tr('Missing: %s',roles)elseif roles==''then parts[#parts+1]=tr('All roles taken')end
-        if openAnswer(r)then parts[#parts+1]=tr('Waiting for an answer')end
-        local key=r.key
+        local parts,click={}
+        if r.calendar then
+            parts[1]=sourceName(r);click=function()U.OpenGuildCalendar()end
+        else
+            local roles=missingRoles(r)
+            parts[1]=r.own and tr('You')or r.ownerName
+            if roles and roles~=''then parts[#parts+1]=tr('Missing: %s',roles)elseif roles==''then parts[#parts+1]=tr('All roles taken')end
+            if openAnswer(r)then parts[#parts+1]=tr('Waiting for an answer')end
+            parts[#parts+1]=sourceName(r)
+            local key=r.key;click=function()U.OpenActivity(key)end
+        end
         items[index]={text=activityName(r)..' · '..timeText(r),subtitle=table.concat(parts,' · '),height=DATE_ROW,
-            icon=T.IconSpec('calendar'),iconColor='muted',iconSize=22,click=function()U.OpenActivity(key)end}
+            icon=T.IconSpec('calendar'),iconColor='muted',iconSize=22,click=click}
     end
     U.SetEmptyHint(U.guildDateList,'No guild appointments.','calendar')
     H.rows(U.guildDateList,items,DATE_ROW)
@@ -249,6 +360,7 @@ function U.RefreshGuildPage()
         U.guildEmpty:SetState(tr('You are not in a guild.'),'','members');return
     end
     U.LayoutGuild()
+    requestCalendar()
     local dates=appointments()
     if U.guildView=='overview'then fillOverview(info,dates)
     elseif U.guildView=='members'then fillMembers(info)
@@ -275,5 +387,9 @@ function U.CreateGuildPage(helpers)
     U.guildEmpty=K.EmptyState(page,{icon='members',title='',hint='',width=520})
     U.LayoutGuild()
     U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildEmpty:Hide()
+    if type(C_Calendar)=='table'and CreateFrame then
+        local f=CreateFrame('Frame');U.guildCalendarEvents=f
+        if pcall(f.RegisterEvent,f,'CALENDAR_UPDATE_EVENT_LIST')then f:SetScript('OnEvent',function()U.OnGuildCalendarEvent()end)end
+    end
 end
 return U

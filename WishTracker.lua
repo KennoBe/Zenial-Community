@@ -181,16 +181,19 @@ function W.Toggle()
 end
 
 -- ---- Window ----
--- The window and the small button share one anchor point (top centre, or top right by default), so the button
--- does not jump when the list opens or closes.
+-- The small button sits at the top centre of the list, so it does not jump when the list opens or closes. Dragged to
+-- the left or right screen edge, the button stays there and the open list lines up with that edge.
 local function place()
     local pos=Z.ui and Z.ui.wishPos
-    for _,f in ipairs({W.window,W.button})do
-        f:ClearAllPoints()
-        if pos then f:SetPoint("TOP",UIParent,"CENTER",pos.x,pos.y)
-        -- Right half, beside the quest tracker: clear of the Companion strip at the top left.
-        else f:SetPoint("TOPRIGHT",UIParent,"RIGHT",-290,140)end
-    end
+    local x,y=-290-W.WIDTH/2,140
+    if pos then x,y=pos.x,pos.y end
+    local left=x-W.WIDTH/2
+    local width=A.Call(UIParent.GetWidth,UIParent)
+    if type(width)=="number"and width>W.WIDTH then left=math.max(-width/2,math.min(width/2-W.WIDTH,left))end
+    -- Default: right half, beside the quest tracker, clear of the Companion strip at the top left.
+    local anchor=pos and"CENTER"or"RIGHT"
+    if W.window then W.window:ClearAllPoints();W.window:SetPoint("TOPLEFT",UIParent,anchor,left,y)end
+    if W.button then W.button:ClearAllPoints();W.button:SetPoint("TOP",UIParent,anchor,x,y)end
 end
 local function savePlace(f,width)
     if type(f.GetLeft)=="function"and type(f.GetTop)=="function"then
