@@ -57,8 +57,57 @@ local function trim(g,now)
     end
     g.events=list
 end
+-- Guild tabard (only numbers): e = emblem file ID, ec/bc/kc = emblem, background and border colour (0..1, three places),
+-- files = the six tabard file IDs (background, emblem, border; upper and lower). Everything is optional; without a designed
+-- tabard there is no logo. The companion draws it on the guild recap.
+local LOGO_FILES=6
+local function fileId(v)return type(v)=="number"and v==math.floor(v)and v>=1 and v<=10000000 and v or nil end
+local function tint(c)
+    if type(c)~="table"or not A.PublicTable(c)then return nil end
+    local ok,r,g,b=pcall(function()return c.r or c[1],c.g or c[2],c.b or c[3]end)
+    if not ok or not A.Safe(r,g,b)then return nil end
+    for _,v in ipairs({r,g,b})do if type(v)~="number"or v~=v or v<0 or v>1 then return nil end end
+    local function round(v)return math.floor(v*1000+0.5)/1000 end
+    return{r=round(r),g=round(g),b=round(b)}
+end
+local function cleanLogo(raw)
+    if type(raw)~="table"then return nil end
+    local out={e=fileId(raw.e),ec=tint(raw.ec),bc=tint(raw.bc),kc=tint(raw.kc)}
+    if type(raw.files)=="table"then
+        local files={}
+        for i=1,LOGO_FILES do files[i]=fileId(raw.files[i])or 0 end
+        for i=1,LOGO_FILES do if files[i]>0 then out.files=files;break end end
+    end
+    if not out.e and not out.files then return nil end
+    return out
+end
+-- Reads the tabard of the own guild. The game's return values are not known for certain, so every value is checked.
+local function readLogo()
+    local raw={}
+    local info=GetGuildLogoInfo
+    if type(info)=="function"then
+        local ok,bg,border,emblem,id=pcall(info)
+        if ok and A.Safe(bg,border,emblem,id)then raw.bc,raw.kc,raw.ec,raw.e=bg,border,emblem,id end
+    end
+    local files=GetGuildTabardFiles
+    if type(files)=="function"then
+        local got={pcall(files)}
+        if got[1]==true then
+            local list,safe={},true
+            for i=1,LOGO_FILES do list[i]=got[i+1];if not A.Safe(list[i])then safe=false end end
+            if safe then raw.files=list;if not fileId(raw.e)then raw.e=list[3]end end
+        end
+    end
+    return cleanLogo(raw)
+end
+function G.RefreshLogo(g)
+    if type(g)~="table"then return end
+    local logo=readLogo()
+    if logo then g.logo=logo end
+end
 local function cleanGuild(raw,now)
     local g={name=raw.name,since=L.Int(raw.since,1,4102444800)and raw.since or now,seen=L.Int(raw.seen,1,4102444800)and raw.seen or now,first={},events={}}
+    g.logo=cleanLogo(raw.logo)
     if type(raw.first)=="table"then
         local count=0
         for id,t in pairs(raw.first)do if count<G.FIRST_MAX and L.Int(id,1,G.ID_MAX)and L.Int(t,1,4102444800)then g.first[id]=t;count=count+1 end end
@@ -93,6 +142,7 @@ function G.Guild(create)
     if not g then
         if not create then return nil end
         g={name=name,since=A.Now(),seen=A.Now(),first={},events={}};s.guilds[key]=g
+        G.RefreshLogo(g)
         local keys={};for k in pairs(s.guilds)do keys[#keys+1]=k end
         while#keys>G.GUILD_MAX do
             local drop;for _,k in ipairs(keys)do if k~=key and(not drop or s.guilds[k].seen<s.guilds[drop].seen)then drop=k end end
@@ -258,6 +308,7 @@ function G.Tick()
     if clock>=G.nextPurge then
         G.nextPurge=clock+G.PURGE_GAP
         local g=G.Guild(false)
+        if g then G.RefreshLogo(g)end
         if g then local before=#g.events;trim(g,A.Now());if#g.events~=before then G.Changed()end end
     end
     local queue=G.queue
