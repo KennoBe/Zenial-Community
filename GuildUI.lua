@@ -1,13 +1,14 @@
 -- Main-window page "Guild" (page 15): overview, member list and appointments of the own guild.
--- Reads caches only (Z.Social guild roster cache, Z.ActivityBoard); opening or drawing the page never asks the game
--- for a roster. The member list is virtualised, so no frame is created per member.
+-- Reads caches only (Z.Social guild roster cache, Z.ActivityBoard, Z.GuildActivity); opening or drawing the page never
+-- asks the game for a roster (guild news and calendar are asked for at most every few minutes). The member list is virtualised, so no frame is created per member.
 local Z,U=ZenialCommunity,ZenialCommunity.UI
 local T,K=Z.Theme,Z.Kit
 if type(T)~='table'or type(K)~='table'then return U end
 local H
 local PAGE,TOP,SWITCH,GAP=15,38,130,12
 local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
-local VIEWS={'overview','members','appointments'}
+local VIEWS={'overview','members','appointments','activity'}
+local METRIC_ROW,ACTIVITY_ROW=40,48
 local function tr(s,...)return Z.T(s,...)end
 local function place(f,x,y,w,h)
     f:ClearAllPoints();f:SetPoint('TOPLEFT',x,y);if w then f:SetWidth(w)end;if h then f:SetHeight(h)end
@@ -324,18 +325,121 @@ local function fillDates(dates)
     H.rows(U.guildDateList,items,DATE_ROW)
 end
 
+-- Activity -----------------------------------------------------------------------------------------------------------
+-- Native guild news ("WoW") and ZENIAL events of the own guild (GuildActivity.lua). Cache only; the news of the game are
+-- requested at most every few minutes and arrive with GUILD_NEWS_UPDATE. At most LIST_MAX entries are drawn.
+local METRICS={
+    {key='U',label='Level-ups (reported)'},
+    {key='D',label='Dungeons (shared runs)'},
+    {key='B',label='Bosses (shared kills)'},
+    {key='P',label='PvP (battlegrounds, sum of personal reports)'},
+}
+local function buildActivity(page)
+    local f=CreateFrame('Frame',nil,page);U.guildActivity=f
+    U.guildActivityNote=oneLine(K.Text(f,'','caption','dim'));U.guildActivityNote:SetHeight(14)
+    local card=K.Card(f,'surface');U.guildMetricCard=card
+    card.header=K.SectionHeader(card,tr('Guild figures'));card.header:SetPoint('TOPLEFT',12,-10)
+    card.rows={}
+    for index=1,#METRICS+1 do
+        local row=CreateFrame('Frame',nil,card);row:SetHeight(METRIC_ROW)
+        row:SetPoint('TOPLEFT',12,-(34+(index-1)*METRIC_ROW));row:SetPoint('TOPRIGHT',-12,-(34+(index-1)*METRIC_ROW))
+        row.name=oneLine(K.Text(row,'','body'));row.name:SetPoint('TOPLEFT',0,-2);row.name:SetPoint('TOPRIGHT',0,-2);row.name:SetHeight(14);row.name:SetJustifyH('LEFT')
+        row.value=oneLine(K.Text(row,'','body','textSoft'));row.value:SetPoint('TOPLEFT',0,-20);row.value:SetPoint('TOPRIGHT',0,-20);row.value:SetHeight(14);row.value:SetJustifyH('LEFT')
+        card.rows[index]=row
+    end
+    card.source=oneLine(K.Text(card,'','caption','dim'));card.source:SetJustifyH('LEFT');card.source:SetHeight(14)
+    if card.SetClipsChildren then card:SetClipsChildren(true)end
+    U.guildActivityList=H.list(f,0,-20,400,300)
+    return f
+end
+local function periodText(cell)
+    if not cell then return tr('no data')end
+    return tr('%d (%d reporting)',cell.n,cell.reporters)
+end
+local function metricValue(row)return tr('7 days')..': '..periodText(row.week)..'  ·  '..tr('30 days')..': '..periodText(row.month)end
+local function bossLabel(entry)
+    local boss=entry.boss
+    return Z.RealmTicker and Z.RealmTicker.BossName(boss.kind,entry.id)or boss.en
+end
+local function bossPlace(entry)
+    local map=Z.RealmTickerBosses and Z.RealmTickerBosses.maps[entry.boss.map]
+    if not map then return nil end
+    return Z.Adapter.Call(GetLocale)=='deDE'and map.de or map.en
+end
+local function sinceText(at)
+    local ok,text=pcall(date,'%Y-%m-%d',at);return ok and text or''
+end
+local function activityItem(e,now)
+    local parts={e.source}
+    if e.at and e.at>0 then parts[#parts+1]=e.dated==false and''or U.Shared.age(e.at)end
+    local title,icon
+    if e.kind=='B'then
+        title=tr('%s defeated',bossLabel(e));icon='characters'
+        local place=bossPlace(e);if place then parts[#parts+1]=place end
+        if e.count>=2 then parts[#parts+1]=Z.T('%d participants: %s',e.count,table.concat(e.names,', '))
+        elseif e.count==1 then parts[#parts+1]=Z.T('Participant: %s',e.names[1])end
+        if e.unknown then parts[#parts+1]=tr('More participants unknown')end
+        if(e.reporters or 0)>=2 then parts[#parts+1]=Z.T('Reported by %d',e.reporters)end
+    elseif e.kind=='S'then
+        title=tr('First %s kill since recording began',bossLabel(e));icon='star'
+    elseif e.kind=='U'then
+        title=Z.T('%s reached level %d',e.name or tr('Unknown'),e.level);icon='characters'
+    else
+        title=e.who and e.what and(e.who..' · '..e.what)or e.what or e.who or'';icon='bell'
+    end
+    local clean={};for _,p in ipairs(parts)do if p and p~=''then clean[#clean+1]=p end end
+    return{text=title,subtitle=table.concat(clean,' · '),height=ACTIVITY_ROW,icon=T.IconSpec(icon),iconColor='muted',iconSize=22}
+end
+local function fillActivity()
+    local GA=Z.GuildActivity
+    local card=U.guildMetricCard
+    if not GA then
+        U.guildActivityNote:SetText('');for _,row in ipairs(card.rows)do row:Hide()end
+        U.SetEmptyHint(U.guildActivityList,'No activity yet.','bell');H.rows(U.guildActivityList,{},ACTIVITY_ROW);return
+    end
+    GA.RequestNews()
+    local view=GA.View()
+    U.guildActivityNote:SetText(view.since and Z.T('Recording since %s',sinceText(view.since))or'')
+    for index,spec in ipairs(METRICS)do
+        local row=card.rows[index];row:Show();row.name:SetText(tr(spec.label))
+        local data;for _,m in ipairs(view.metrics)do if m.key==spec.key then data=m end end
+        row.value:SetText(data and metricValue(data)or tr('no data'))
+    end
+    local last=card.rows[#METRICS+1];last:Show();last.name:SetText(tr('Max level in the guild list'))
+    local lv=view.levels
+    last.value:SetText(lv and Z.T('%d of %d members',lv.count,lv.known)..(lv.complete and''or' · '..tr('incomplete'))or tr('no data'))
+    card.source:SetText(tr('Source: ZENIAL reports of guild members'))
+    local items,now={},Z.Adapter.Now()
+    for index,e in ipairs(view.entries)do items[index]=activityItem(e,now)end
+    if view.hidden>0 then
+        items[#items+1]={text=Z.T('%d more entries not shown',view.hidden),height=ACTIVITY_ROW,icon=T.IconSpec('bell'),iconColor='muted',iconSize=22}
+    end
+    U.SetEmptyHint(U.guildActivityList,'No activity yet.','bell')
+    H.rows(U.guildActivityList,items,ACTIVITY_ROW)
+end
+function U.OnGuildActivityChanged()
+    if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.guildView=='activity'and U.RefreshGuildPage then U.guildSig=nil;U.RefreshGuildPage()end
+end
+
 -- Page ---------------------------------------------------------------------------------------------------------------
 function U.LayoutGuild()
     local page=U.guildPage;if not page then return end
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
     place(U.guildTabs,0,0)
-    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates})do place(frame,0,-TOP,W,Hh-TOP)end
+    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity})do place(frame,0,-TOP,W,Hh-TOP)end
     place(U.guildEmpty,math.floor((W-520)/2),-(TOP+120),520)
     U.LayoutGuildOverview()
     local mw,mh=W,Hh-TOP
     place(U.guildMemberCount,0,0,math.floor(mw/2));place(U.guildMemberHint,math.floor(mw/2),0,mw-math.floor(mw/2))
     sizeList(U.guildMemberList,0,-22,mw,math.max(80,mh-22))
     sizeList(U.guildDateList,0,0,mw,math.max(80,mh))
+    if U.guildActivity then
+        place(U.guildActivityNote,0,0,mw)
+        local cw=math.floor(mw*0.44);local top=20;local body=math.max(80,mh-top)
+        local card=U.guildMetricCard;place(card,0,-top,cw,body);card.header:SetWidth(cw-24)
+        card.source:ClearAllPoints();card.source:SetPoint('BOTTOMLEFT',12,8);card.source:SetWidth(cw-24)
+        sizeList(U.guildActivityList,cw+GAP,-top,mw-cw-GAP,body)
+    end
 end
 function U.SetGuildView(view)
     if not U.guildPage then return end
@@ -349,13 +453,14 @@ end
 function U.RefreshGuildPage()
     local page=U.guildPage;if not page then return end
     local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
-    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60)},'|')
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
     U.guildTabs:SetShown(inGuild);U.guildEmpty:SetShown(not inGuild)
     U.guildOverview:SetShown(inGuild and U.guildView=='overview')
     U.guildMembers:SetShown(inGuild and U.guildView=='members')
     U.guildDates:SetShown(inGuild and U.guildView=='appointments')
+    U.guildActivity:SetShown(inGuild and U.guildView=='activity')
     if not inGuild then
         U.guildEmpty:SetState(tr('You are not in a guild.'),'','members');return
     end
@@ -364,6 +469,7 @@ function U.RefreshGuildPage()
     local dates=appointments()
     if U.guildView=='overview'then fillOverview(info,dates)
     elseif U.guildView=='members'then fillMembers(info)
+    elseif U.guildView=='activity'then fillActivity()
     else fillDates(dates)end
 end
 function U.OpenGuild(view)
@@ -375,7 +481,7 @@ function U.CreateGuildPage(helpers)
     U.guildPage=page;page.zenialOwnLayout=true
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.guild
     U.guildView='overview';for _,name in ipairs(VIEWS)do if name==saved then U.guildView=saved end end
-    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')}},function(key)U.SetGuildView(key)end)
+    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')}},function(key)U.SetGuildView(key)end)
     U.guildTabs:SetSegmentWidth(SWITCH);U.guildTabs:Select(U.guildView)
     buildOverview(page)
     U.guildMembers=CreateFrame('Frame',nil,page)
@@ -384,9 +490,10 @@ function U.CreateGuildPage(helpers)
     U.guildMemberList=H.list(U.guildMembers,0,-22,600,300)
     U.guildDates=CreateFrame('Frame',nil,page)
     U.guildDateList=H.list(U.guildDates,0,0,600,300)
+    buildActivity(page)
     U.guildEmpty=K.EmptyState(page,{icon='members',title='',hint='',width=520})
     U.LayoutGuild()
-    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildEmpty:Hide()
+    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildActivity:Hide();U.guildEmpty:Hide()
     if type(C_Calendar)=='table'and CreateFrame then
         local f=CreateFrame('Frame');U.guildCalendarEvents=f
         if pcall(f.RegisterEvent,f,'CALENDAR_UPDATE_EVENT_LIST')then f:SetScript('OnEvent',function()U.OnGuildCalendarEvent()end)end

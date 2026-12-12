@@ -1,0 +1,512 @@
+-- Guild activity (Guild page, view "Activity"): the native guild news of the game plus ZENIAL events of the own guild.
+-- Shared events are boss kills (with the guild participants of the run), dungeon runs, battleground visits and level-ups.
+-- Nothing personal is ranked. Data is kept per guild in ZenialCommunityDB.guildActivity: events 90 days, at most
+-- EVENT_MAX per guild, at most GUILD_MAX guilds; the page only shows the data of the current guild.
+-- Exchange: a hidden addon prefix on the GUILD channel, small bundled messages (at most one per MIN_GAP seconds and
+-- HOURLY_MAX per hour), only while the profile is visible and the guild membership is confirmed. No raw event stream,
+-- no regular full transfer. Own events are always recorded locally.
+local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
+local G={PREFIX="ZENIALGA1",VERSION="1",KEEP_SECONDS=90*86400,EVENT_MAX=500,GUILD_MAX=3,FIRST_MAX=300,NAMES_MAX=8,PEOPLE_KEEP=12,REPORTERS_KEEP=20,
+    WINDOW={B=1800,D=1800,P=300,U=60},MAX_AGE=1800,FUTURE=120,MIN_GAP=20,HOURLY_MAX=24,QUEUE_MAX=12,MESSAGE_BYTES=240,PER_MESSAGE=4,
+    SENDER_WINDOW=600,SENDER_MAX=40,SENDERS_KEEP=200,NEWS_GAP=300,NEWS_MAX=50,LIST_MAX=100,ID_MAX=10000000,PURGE_GAP=3600}
+Z.GuildActivity=G
+G.rev=0
+G.queue={};G.sentAt={};G.senders={};G.nextSend=0;G.nextPurge=0;G.stats={sent=0,received=0,rejected=0}
+
+local function fullName(v)return L.Text(v,49)and L.Identity(v)and v:find(" ",1,true)and not v:find("[,;:|]")and true or false end
+local function whole(v,min,max)
+    v=type(v)=="string"and#v<=10 and v:match("^%d+$")and tonumber(v)
+    return L.Int(v,min,max)and v or nil
+end
+local function ownKey()return(L.Identity(Z.me and Z.me.target))end
+local function ownName()return Z.me and Z.me.target end
+local function guildKey(name)return type(name)=="string"and name:lower()or nil end
+local function currentGuild()
+    local S=Z.Social;local name=S and S.GuildName and S.GuildName()
+    if type(name)=="string"and name~=""and L.Text(name,64)then return name end
+end
+function G.Changed()
+    G.rev=G.rev+1
+    local U=Z.UI;if U and U.OnGuildActivityChanged then pcall(U.OnGuildActivityChanged)end
+end
+function G.Revision()return G.rev+(G.news and G.news.rev or 0)end
+
+-- Store --------------------------------------------------------------------------------------------------------------
+local function cleanEvent(e)
+    if type(e)~="table"or not G.WINDOW[e.k]and e.k~="S"then return nil end
+    local max=e.k=="U"and 100 or G.ID_MAX
+    if not L.Int(e.v,e.k=="U"and 1 or 0,max)or not L.Int(e.i,0,G.ID_MAX)or not L.Int(e.t,1,4102444800)or not L.Int(e.l,e.t,4102444800)then return nil end
+    local out={k=e.k,v=e.v,i=e.i,t=e.t,l=e.l,r=L.Int(e.r,0,999)and e.r or 0,rp={},p={},u=e.u==true}
+    if type(e.rp)=="table"then for _,key in ipairs(e.rp)do if#out.rp<G.REPORTERS_KEEP and L.Text(key,64)then out.rp[#out.rp+1]=key end end end
+    if type(e.p)=="table"then for _,name in ipairs(e.p)do if#out.p<G.PEOPLE_KEEP and fullName(name)then out.p[#out.p+1]=name end end end
+    if out.r<#out.rp then out.r=#out.rp end
+    return out
+end
+local function trim(g,now)
+    local list,w={},0
+    for _,e in ipairs(g.events)do if e.l>=now-G.KEEP_SECONDS then w=w+1;list[w]=e end end
+    if#list>G.EVENT_MAX then
+        table.sort(list,function(a,b)return a.t>b.t end)
+        for i=#list,G.EVENT_MAX+1,-1 do list[i]=nil end
+    end
+    g.events=list
+end
+local function cleanGuild(raw,now)
+    local g={name=raw.name,since=L.Int(raw.since,1,4102444800)and raw.since or now,seen=L.Int(raw.seen,1,4102444800)and raw.seen or now,first={},events={}}
+    if type(raw.first)=="table"then
+        local count=0
+        for id,t in pairs(raw.first)do if count<G.FIRST_MAX and L.Int(id,1,G.ID_MAX)and L.Int(t,1,4102444800)then g.first[id]=t;count=count+1 end end
+    end
+    if type(raw.events)=="table"then for _,e in ipairs(raw.events)do local clean=cleanEvent(e);if clean then g.events[#g.events+1]=clean end end end
+    trim(g,now)
+    return g
+end
+local function store()
+    if Z.offlineOnly then return nil end
+    local root=ZenialCommunityDB;if type(root)~="table"then return nil end
+    local s=root.guildActivity
+    if G.cleaned~=s or type(s)~="table"then
+        local now=A.Now()
+        local fresh={version=1,guilds={}}
+        if type(s)=="table"and s.version==1 and type(s.guilds)=="table"then
+            for key,raw in pairs(s.guilds)do
+                if type(key)=="string"and#key<=64 and type(raw)=="table"and L.Text(raw.name,64)then fresh.guilds[key]=cleanGuild(raw,now)end
+            end
+        end
+        root.guildActivity=fresh;G.cleaned=fresh;s=fresh
+    end
+    return s
+end
+-- The data set of the current guild (created when asked for). Only the guild of the roster is ever used.
+function G.Guild(create)
+    local name=currentGuild();if not name then return nil end
+    local s=store();if not s then return nil end
+    local key=guildKey(name);local g=s.guilds[key]
+    if not g then
+        if not create then return nil end
+        g={name=name,since=A.Now(),seen=A.Now(),first={},events={}};s.guilds[key]=g
+        local keys={};for k in pairs(s.guilds)do keys[#keys+1]=k end
+        while#keys>G.GUILD_MAX do
+            local drop;for _,k in ipairs(keys)do if k~=key and(not drop or s.guilds[k].seen<s.guilds[drop].seen)then drop=k end end
+            if not drop then break end
+            s.guilds[drop]=nil;for i,k in ipairs(keys)do if k==drop then table.remove(keys,i);break end end
+        end
+    end
+    if g.name~=name then g.name=name end
+    g.seen=A.Now()
+    return g,key
+end
+
+-- Merging ------------------------------------------------------------------------------------------------------------
+local function peopleSet(e)
+    local set={}
+    for _,key in ipairs(e.rp)do set[key]=true end
+    for _,name in ipairs(e.p)do local key=L.Identity(name);if key then set[key]=true end end
+    return set
+end
+-- ev = {k,v,i,t,p = names of the participants, u = further participants unknown}; reporter = {key,name}.
+-- Returns "new", "merged" (another report of the same event) or "duplicate" (the reporter reported it before).
+-- The same event: same kind, value and place, inside the window of the kind, and overlapping participants. Without a
+-- proven overlap two reports stay two events.
+function G.Ingest(g,reporter,ev,now)
+    local window=G.WINDOW[ev.k];if not window or not reporter or not reporter.key then return nil end
+    local names,mine={},{[reporter.key]=true}
+    names[1]=reporter.name
+    for _,name in ipairs(ev.p or{})do
+        local key=L.Identity(name)
+        if key and not mine[key]and#names<G.PEOPLE_KEEP then mine[key]=true;names[#names+1]=name end
+    end
+    local list=g.events
+    for index=#list,1,-1 do
+        local e=list[index]
+        if e.k==ev.k and e.v==ev.v and e.i==ev.i and ev.t>=e.l-window and ev.t<=e.l+window then
+            local have=peopleSet(e);local hit=false
+            for key in pairs(mine)do if have[key]then hit=true;break end end
+            if hit then
+                local known=false;for _,key in ipairs(e.rp)do if key==reporter.key then known=true;break end end
+                if known then
+                    if ev.t>e.l then e.l=ev.t;return"duplicate",true end
+                    return"duplicate"
+                end
+                if#e.rp<G.REPORTERS_KEEP then e.rp[#e.rp+1]=reporter.key end
+                e.r=math.min(999,e.r+1)
+                local seen={};for _,name in ipairs(e.p)do local key=L.Identity(name);if key then seen[key]=true end end
+                for _,name in ipairs(names)do local key=L.Identity(name);if key and not seen[key]and#e.p<G.PEOPLE_KEEP then seen[key]=true;e.p[#e.p+1]=name end end
+                e.t=math.min(e.t,ev.t);e.l=math.max(e.l,ev.t);e.u=e.u and ev.u==true
+                return"merged",true
+            end
+        end
+    end
+    local e={k=ev.k,v=ev.v,i=ev.i,t=ev.t,l=ev.t,r=1,rp={reporter.key},p=names,u=ev.u==true}
+    list[#list+1]=e
+    -- First kill of a known raid or world boss since the recording began (this guild's own start, never "ever").
+    if ev.k=="B"then
+        local data=Z.RealmTickerBosses;local boss=data and data.encounters[ev.v]
+        local count=0;for _ in pairs(g.first)do count=count+1 end
+        if boss and not g.first[ev.v]and count<G.FIRST_MAX then
+            g.first[ev.v]=ev.t
+            list[#list+1]={k="S",v=ev.v,i=ev.i,t=ev.t,l=ev.t,r=0,rp={},p={},u=false}
+        end
+    end
+    trim(g,now or A.Now())
+    return"new",true
+end
+
+-- Sending ------------------------------------------------------------------------------------------------------------
+-- The profile must be visible, the exchange allowed and the guild membership confirmed by the client.
+function G.CanShare()
+    local db=Z.db
+    if not(db and db.consent and db.visible)or Z.offlineOnly then return false end
+    if type(IsInGuild)~="function"or not A.Call(IsInGuild)then return false end
+    return currentGuild()~=nil
+end
+local function encodeEvent(item)
+    return table.concat({item.k,item.v,item.i,item.t,item.u and"1"or"0",table.concat(item.p,",")},":")
+end
+local function enqueue(item)
+    local queue=G.queue
+    for index,old in ipairs(queue)do
+        if old.guild==item.guild and old.k==item.k and old.v==item.v and old.i==item.i and old.t==item.t then queue[index]=item;return end
+    end
+    queue[#queue+1]=item
+    while#queue>G.QUEUE_MAX do table.remove(queue,1)end
+end
+local function sendRaw(text)
+    local fn=C_ChatInfo and C_ChatInfo.SendAddonMessage
+    if type(fn)~="function"or A.Call(C_ChatInfo.InChatMessagingLockdown)~=false then return false end
+    local r=A.Call(fn,G.PREFIX,text,"GUILD")
+    local e=Enum and Enum.SendAddonMessageResult
+    return r==true or r==(e and e.Success or 0)
+end
+function G.Register()
+    if G.registered then return true end
+    local fn=C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix
+    if type(fn)~="function"then return false end
+    local r=A.Call(fn,G.PREFIX);local e=Enum and Enum.RegisterAddonMessagePrefixResult
+    G.registered=r==true or r~=nil and(r==(e and e.Success or 0)or e~=nil and r==e.DuplicatePrefix)or false
+    return G.registered
+end
+-- Called once per second. Sends at most one bundled message; waits for the gap, the hourly budget and the confirmation.
+function G.Tick()
+    local clock=A.Clock()
+    if clock>=G.nextPurge then
+        G.nextPurge=clock+G.PURGE_GAP
+        local g=G.Guild(false)
+        if g then local before=#g.events;trim(g,A.Now());if#g.events~=before then G.Changed()end end
+    end
+    local queue=G.queue
+    if#queue==0 then return false end
+    local now=A.Now();local guild=guildKey(currentGuild())
+    for i=#queue,1,-1 do if queue[i].guild~=guild or now-queue[i].t>G.MAX_AGE then table.remove(queue,i)end end
+    if#queue==0 or clock<G.nextSend or not G.CanShare()or not G.Register()then return false end
+    local sent,w=G.sentAt,0
+    for i=1,#sent do if clock-sent[i]<3600 then w=w+1;sent[w]=sent[i]end end
+    for i=#sent,w+1,-1 do sent[i]=nil end
+    if w>=G.HOURLY_MAX then return false end
+    local parts,used,count={},#G.VERSION+1,0
+    while queue[1]and count<G.PER_MESSAGE do
+        local text=encodeEvent(queue[1])
+        if count>0 and used+#text+1>G.MESSAGE_BYTES then break end
+        parts[#parts+1]=text;used=used+#text+1;count=count+1;table.remove(queue,1)
+    end
+    local text=G.VERSION.."|"..table.concat(parts,";")
+    if#text>255 then return false end
+    G.nextSend=clock+G.MIN_GAP
+    if sendRaw(text)then sent[#sent+1]=clock;G.stats.sent=G.stats.sent+1;return true end
+    G.nextSend=clock+60
+    return false
+end
+
+-- Own events ---------------------------------------------------------------------------------------------------------
+-- The guild members of the group the client can read (always including the player), alphabetical, at most NAMES_MAX with
+-- the player kept. u = the roster is not loaded, so further guild participants are unknown.
+function G.Participants()
+    local S=Z.Social;local info=S and S.GuildMembers and S.GuildMembers()
+    local roster=info and info.loaded and info.members or nil
+    local ids={};if roster then for _,m in ipairs(roster)do if m.id then ids[m.id]=true end end end
+    local me,myName=ownKey(),ownName()
+    local names,seen={myName},{[me or""]=true}
+    local total=A.Call(GetNumGroupMembers);total=L.Int(total,0,40)and total or 0
+    if roster and total>1 then
+        local units={}
+        if A.Call(IsInRaid)==true then for i=1,total do units[#units+1]="raid"..i end
+        else for i=1,math.min(4,total-1)do units[#units+1]="party"..i end end
+        for _,unit in ipairs(units)do
+            local key,name=A.UnitIdentity(unit)
+            if key and not seen[key]and ids[key]and fullName(name)then seen[key]=true;names[#names+1]=name end
+        end
+    end
+    table.sort(names,function(x,y)return(L.Identity(x)or x)<(L.Identity(y)or y)end)
+    if#names>G.NAMES_MAX then
+        for i=#names,G.NAMES_MAX+1,-1 do names[i]=nil end
+        local has;for _,n in ipairs(names)do if L.Identity(n)==me then has=true end end
+        if not has then names[#names]=myName end
+    end
+    return names,roster==nil
+end
+function G.Record(k,v,i,names,unknown)
+    local me,name=ownKey(),ownName()
+    if not me or not fullName(name)or not G.WINDOW[k]then return nil end
+    local g=G.Guild(true);if not g then return nil end
+    local now=A.Now()
+    local result,changed=G.Ingest(g,{key=me,name=name},{k=k,v=v,i=i,t=now,p=names or{name},u=unknown},now)
+    if changed then G.Changed()end
+    if result=="new"or result=="merged"then
+        if G.CanShare()then enqueue({guild=guildKey(g.name),k=k,v=v,i=i,t=now,p=names or{name},u=unknown==true})end
+    end
+    return result
+end
+local function instanceInfo()local _,kind,_,_,_,_,_,id=GetInstanceInfo();return kind,id end
+local function readInstance()
+    if type(GetInstanceInfo)~="function"then return nil end
+    return A.Call(instanceInfo)
+end
+-- ENCOUNTER_END (encounterID, name, difficultyID, groupSize, success) and BOSS_KILL (encounterID, name). A failed
+-- attempt never counts; a kill reported by both events is one event (same reporter inside the window).
+function G.OnEncounter(event,...)
+    if not A.Safe(...)then return false end
+    local id,_,_,_,success=...
+    if event=="ENCOUNTER_END"and success~=1 then return false end
+    if event~="ENCOUNTER_END"and event~="BOSS_KILL"or not L.Int(id,1,G.ID_MAX)then return false end
+    if not currentGuild()then return false end
+    local kind,instance=readInstance()
+    local names,unknown=G.Participants()
+    if kind=="party"or kind=="raid"then
+        if not L.Int(instance,1,G.ID_MAX)then return false end
+        G.Record("B",id,instance,names,unknown)
+        if kind=="party"then G.Record("D",instance,instance,names,unknown)end
+        return true
+    end
+    local data=Z.RealmTickerBosses;local boss=data and data.encounters[id]
+    if kind=="none"and boss and boss.kind=="W"then G.Record("B",id,0,names,unknown);return true end
+    return false
+end
+function G.OnLevel(level)
+    if not A.Safe(level)or not L.Int(level,2,100)or not currentGuild()then return false end
+    G.Record("U",level,0,nil,false);return true
+end
+-- PLAYER_ENTERING_WORLD (isInitialLogin, isReloadingUi) and ZONE_CHANGED_NEW_AREA: one battleground visit per stay.
+function G.OnInstance(reload)
+    if not currentGuild()then return false end
+    local kind,id=readInstance()
+    if kind~="pvp"or not L.Int(id,1,G.ID_MAX)then G.pvpStay=nil;return false end
+    if G.pvpStay==id then return false end
+    G.pvpStay=id
+    if reload==true then return false end
+    G.Record("P",id,id,nil,false);return true
+end
+
+-- Receiving ----------------------------------------------------------------------------------------------------------
+-- "1|<events>", events separated by ";": kind:value:place:time:unknown:names (names separated by ",").
+function G.Decode(text,now)
+    if type(text)~="string"or#text>255 or text:sub(1,#G.VERSION+1)~=G.VERSION.."|"then return nil end
+    now=now or A.Now()
+    local out={}
+    for part in(text:sub(#G.VERSION+2)..";"):gmatch("([^;]*);")do
+        if#out>=G.PER_MESSAGE then return nil end
+        local k,v,i,t,u,names=part:match("^(%u):(%d+):(%d+):(%d+):([01]):([^:]*)$")
+        if not k or not G.WINDOW[k]then return nil end
+        v,i,t=whole(v,k=="U"and 1 or 0,k=="U"and 100 or G.ID_MAX),whole(i,0,G.ID_MAX),whole(t,1,4102444800)
+        if not v or not i or not t or t>now+G.FUTURE or now-t>G.MAX_AGE then return nil end
+        local list,seen={},{}
+        if names~=""then
+            for name in(names..","):gmatch("([^,]*),")do
+                local key=fullName(name)and L.Identity(name)
+                if not key or seen[key]or#list>=G.NAMES_MAX then return nil end
+                seen[key]=true;list[#list+1]=name
+            end
+        end
+        out[#out+1]={k=k,v=v,i=i,t=t,u=u=="1",p=list}
+    end
+    return#out>0 and out or nil
+end
+local function senderAllowed(key,count,clock)
+    local s=G.senders;local row=s[key]
+    if not row or clock-row.at>G.SENDER_WINDOW then row={at=clock,n=0};s[key]=row end
+    if row.n+count>G.SENDER_MAX then return false end
+    row.n=row.n+count
+    local size=0;for _ in pairs(s)do size=size+1 end
+    if size>G.SENDERS_KEEP then for k,r in pairs(s)do if clock-r.at>G.SENDER_WINDOW then s[k]=nil end end end
+    return true
+end
+-- CHAT_MSG_ADDON on the GUILD channel. The channel itself delivers only guild members; the profile of the receiver does
+-- not matter for receiving, the exchange permission does.
+function G.OnAddon(prefix,text,channel,sender)
+    if not A.Safe(prefix,text,channel,sender)or prefix~=G.PREFIX or channel~="GUILD"or type(sender)~="string"then return false end
+    local db=Z.db;if not(db and db.consent)or Z.offlineOnly or not currentGuild()then return false end
+    if type(IsInGuild)~="function"or not A.Call(IsInGuild)then return false end
+    local key,name=L.Identity(sender)
+    if not key or type(name)~="string"or not name:find(" ",1,true)or key==ownKey()then return false end
+    local events=G.Decode(text)
+    if not events then G.stats.rejected=G.stats.rejected+1;return false end
+    if not senderAllowed(key,#events,A.Clock())then G.stats.rejected=G.stats.rejected+1;return false end
+    local g=G.Guild(true);if not g then return false end
+    local now=A.Now();local changed=false
+    for _,ev in ipairs(events)do
+        local _,did=G.Ingest(g,{key=key,name=name},ev,now)
+        changed=changed or did==true
+    end
+    G.stats.received=G.stats.received+1
+    if changed then G.Changed()end
+    return true
+end
+
+-- Native guild news --------------------------------------------------------------------------------------------------
+-- QueryGuildNews asks the server (at most every NEWS_GAP seconds), GUILD_NEWS_UPDATE delivers. Read defensively: an
+-- API or field that is missing or secret leaves the list empty or the entry without a date.
+G.news={rows={},rev=0,requestAt=nil,loaded=false}
+local function newsText(v)
+    if not A.Safe(v)or type(v)~="string"or v==""then return nil end
+    v=v:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("|H.-|h(.-)|h","%1"):gsub("|T.-|t",""):gsub("[%z\1-\31\127]"," "):gsub("|","||"):gsub("%s+"," ")
+    v=v:match("^%s*(.-)%s*$")
+    if v==""then return nil end
+    return#v>120 and v:sub(1,120)or v
+end
+-- The game reports the day as offsets (day and month from 0); only a plausible date in the last year is used.
+local function newsEpoch(year,month,day)
+    if not(A.Safe(year,month,day)and type(year)=="number"and type(month)=="number"and type(day)=="number")then return nil end
+    if year<100 then year=year+2000 end
+    local c={year=year,month=month+1,day=day+1,hour=12,min=0,sec=0}
+    local T=Z.ScheduleTime;if not(T and T.Valid and T.Valid(c))then return nil end
+    local at=T.Epoch(c);local now=A.Now()
+    if not at or at>now+86400 or at<now-400*86400 then return nil end
+    return at
+end
+local function newsEntry(info,index)
+    if not A.PublicTable(info)then return nil end
+    if info.isHeader==true then return nil end
+    local who,what=newsText(info.whoText),newsText(info.whatText)
+    if not who and not what then return nil end
+    return{index=index,who=who,what=what,at=newsEpoch(info.year,info.month,info.day),sticky=info.isSticky==true}
+end
+local function readNews()
+    local C=C_GuildInfo
+    local count=A.Call(type(C)=="table"and C.GetNumGuildNews or GetNumGuildNews)
+    if not L.Int(count,0,1000)then return nil end
+    local rows={}
+    for index=1,math.min(count,G.NEWS_MAX)do
+        local entry
+        if type(C)=="table"and type(C.GetGuildNewsInfo)=="function"then
+            entry=newsEntry(A.Call(C.GetGuildNewsInfo,index),index)
+        elseif type(GetGuildNewsInfo)=="function"then
+            local sticky,header,_,who,what,_,_,_,_,day,month,year=GetGuildNewsInfo(index)
+            if header~=true then entry=newsEntry({isSticky=sticky,whoText=who,whatText=what,day=day,month=month,year=year},index)end
+        end
+        if entry then rows[#rows+1]=entry end
+    end
+    return rows
+end
+function G.ReadNews()
+    local ok,rows=pcall(readNews)
+    if not ok or rows==nil then return false end
+    G.news.rows=rows;G.news.loaded=true;G.news.guild=currentGuild();G.news.rev=G.news.rev+1
+    return true
+end
+function G.RequestNews()
+    local n=G.news;local clock=A.Clock()
+    if n.requestAt and clock<n.requestAt+G.NEWS_GAP then return false end
+    n.requestAt=clock
+    local C=C_GuildInfo
+    if type(C)=="table"and type(C.QueryGuildNews)=="function"then A.Call(C.QueryGuildNews)
+    elseif type(QueryGuildNews)=="function"then A.Call(QueryGuildNews)end
+    G.ReadNews()
+    return true
+end
+-- A guild change drops the news of the former guild until the new one is read.
+function G.OnGuildNews()
+    if not G.ReadNews()then return end
+    local U=Z.UI;if U and U.OnGuildActivityChanged then pcall(U.OnGuildActivityChanged)end
+end
+
+-- View model ---------------------------------------------------------------------------------------------------------
+local PERIODS={{key="week",days=7},{key="month",days=30}}
+local function metrics(g,now)
+    local out={}
+    for _,spec in ipairs({{"U","personal"},{"D","shared"},{"B","shared"},{"P","personal"}})do
+        local row={key=spec[1],kind=spec[2]}
+        for _,period in ipairs(PERIODS)do
+            local from,n,who,count=now-period.days*86400,0,{},0
+            for _,e in ipairs(g and g.events or{})do
+                if e.k==spec[1]and e.t>=from then
+                    n=n+1
+                    for _,key in ipairs(e.rp)do if not who[key]then who[key]=true;count=count+1 end end
+                end
+            end
+            -- Nobody reported in the period: no data (never a zero).
+            row[period.key]=count>0 and{n=n,reporters=count,days=period.days}or nil
+        end
+        out[#out+1]=row
+    end
+    return out
+end
+-- Characters at the maximum level in the guild list (current state of the roster, not reported level-ups).
+local function levels()
+    local S=Z.Social;local info=S and S.GuildMembers and S.GuildMembers()
+    if not(info and info.loaded)then return nil end
+    local max=A.Call(GetMaxPlayerLevel);if not L.Int(max,1,100)then return nil end
+    local known,atMax=0,0
+    for _,m in ipairs(info.members)do
+        if L.Int(m.level,1,100)then known=known+1;if m.level>=max then atMax=atMax+1 end end
+    end
+    if known==0 then return nil end
+    return{max=max,count=atMax,known=known,complete=info.complete==true}
+end
+-- Entries newest first: ZENIAL events (raid/world boss kills, milestones, maximum level) and the news of the game.
+function G.View()
+    local g=G.Guild(false);local now=A.Now()
+    local data=Z.RealmTickerBosses
+    local key=table.concat({tostring(G.rev),tostring(G.news.rev),tostring(G.news.guild),tostring(currentGuild()),math.floor(now/60)},"|")
+    if G.viewCache and G.viewCache.key==key then return G.viewCache.view end
+    local max=A.Call(GetMaxPlayerLevel)
+    local entries={}
+    for _,e in ipairs(g and g.events or{})do
+        local boss=data and data.encounters[e.v]
+        if e.k=="B"and boss and e.t>=now-G.KEEP_SECONDS then
+            entries[#entries+1]={source="ZENIAL",kind="B",at=e.t,id=e.v,boss=boss,count=#e.p,names=e.p,unknown=e.u,reporters=e.r}
+        elseif e.k=="S"and boss then
+            entries[#entries+1]={source="ZENIAL",kind="S",at=e.t,id=e.v,boss=boss}
+        elseif e.k=="U"and L.Int(max,1,100)and e.v>=max then
+            entries[#entries+1]={source="ZENIAL",kind="U",at=e.t,level=e.v,name=e.p[1],reporters=e.r}
+        end
+    end
+    -- News of a former guild is never shown.
+    local newsRows=G.news.guild==currentGuild()and G.news.rows or{}
+    for _,n in ipairs(newsRows)do
+        entries[#entries+1]={source="WoW",kind="N",at=n.at or 0,who=n.who,what=n.what,dated=n.at~=nil,order=n.index}
+    end
+    table.sort(entries,function(a,b)
+        if a.at~=b.at then return a.at>b.at end
+        if a.source~=b.source then return a.source<b.source end
+        if a.order and b.order and a.order~=b.order then return a.order<b.order end
+        return(a.id or 0)<(b.id or 0)
+    end)
+    local total=#entries
+    for i=#entries,G.LIST_MAX+1,-1 do entries[i]=nil end
+    local view={guild=g and g.name or currentGuild(),since=g and g.since,entries=entries,hidden=math.max(0,total-#entries),
+        metrics=metrics(g,now),levels=levels(),newsLoaded=G.news.loaded and G.news.guild==currentGuild(),
+        sharing=G.CanShare()}
+    G.viewCache={key=key,view=view}
+    return view
+end
+
+-- Events -------------------------------------------------------------------------------------------------------------
+if type(CreateFrame)=="function"then
+    local frame=CreateFrame("Frame");G.frame=frame
+    for _,event in ipairs({"PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA","PLAYER_LEVEL_UP","ENCOUNTER_END","BOSS_KILL","CHAT_MSG_ADDON","GUILD_NEWS_UPDATE"})do pcall(frame.RegisterEvent,frame,event)end
+    frame:SetScript("OnEvent",function(_,event,...)
+        if not Z.db then return end
+        if event=="CHAT_MSG_ADDON"then pcall(G.OnAddon,...)
+        elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then pcall(G.OnEncounter,event,...)
+        elseif event=="PLAYER_LEVEL_UP"then pcall(G.OnLevel,(...))
+        elseif event=="GUILD_NEWS_UPDATE"then pcall(G.OnGuildNews)
+        elseif event=="PLAYER_ENTERING_WORLD"then G.Register();local _,reload=...;pcall(G.OnInstance,reload)
+        elseif event=="ZONE_CHANGED_NEW_AREA"then pcall(G.OnInstance,false)end
+    end)
+    local acc=0
+    frame:SetScript("OnUpdate",function(_,dt)
+        if type(dt)~="number"or not Z.db then return end
+        acc=acc+dt
+        if acc>=1 then acc=0;pcall(G.Tick)end
+    end)
+end
+return G

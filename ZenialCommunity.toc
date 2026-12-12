@@ -3,7 +3,7 @@
 ## Notes: ZENIAL members, crafting, groups, PvP help, quest help and trade
 ## Notes-deDE: ZENIAL-Mitglieder, Handwerk, Gruppen, PvP-Hilfe, Questhilfe und Handel
 ## Author: ZENIAL contributors
-## Version: 6.16.0-alpha.7
+## Version: 6.16.0-alpha.8
 ## IconTexture: Interface\AddOns\ZenialCommunity\Media\Icon.tga
 ## AddonCompartmentFunc: ZenialCommunity_OnAddonCompartmentClick
 ## SavedVariables: ZenialCommunityDB, ZenialMinimapDB, ZenialRivalryDB, ZenialPublicLFGDB
@@ -61,6 +61,7 @@ RecipeSync.lua
 CraftDirectory.lua
 ScheduleTime.lua
 ScheduledGroups.lua
+GuildCalendarPublish.lua
 ScheduledRelay.lua
 ActivityParty.lua
 ActivityBoard.lua
@@ -151,6 +152,7 @@ ResponsiveUI.lua
 ProfessionHistoryUI.lua
 NetworkSetup.lua
 CompanionUI.lua
+GuildActivity.lua
 GuildUI.lua
 RecapPortrait.lua
 DeckUI.lua

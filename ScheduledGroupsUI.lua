@@ -126,6 +126,12 @@ function U.RefreshScheduledGroups()
     H.showControl(U.scheduledRole,e~=nil and not own);U.scheduledApply:SetShown(e~=nil and not own);U.scheduledWithdraw:SetShown(e~=nil and not own)
     for _,button in ipairs({U.scheduledConfirm,U.scheduledWaitlist,U.scheduledDecline})do button:SetShown(own==true)end
     for _,button in ipairs({U.scheduledEdit,U.scheduledPublish,U.scheduledCancel,U.scheduledRepeat})do button:SetShown(own==true)end
+    -- Guild calendar: only for an own event, in a guild, with the calendar functions present. A missing right keeps the
+    -- button clickable: the click then opens the native calendar and says why (a disabled button could not do that).
+    local calendar=own and not storeUnavailable and Z.GuildCalendarPublish and Z.GuildCalendarPublish.View(e)or nil
+    U.scheduledCalendar:SetShown(calendar~=nil);U.scheduledCalendar.zenialReason=calendar and calendar.reason or nil
+    U.scheduledConfirmHint:SetWidth(calendar and 380 or 548)
+    if calendar then U.scheduledCalendar:SetText(tr(calendar.label));U.scheduledCalendar:SetEnabled(true)end
     if not e then local hint=tr('Select a scheduled event.');U.LayoutScheduledDetails(48,0,false);H.rows(U.scheduledDetails,{{text=hint,display=Z.Kit.Paint('muted',hint),flat=true,textInset=0,height=48}},48);H.rows(U.scheduledParticipants,{},56);return end
     local following=S.Follow(e.ownerKey,e.id);local used=e.participants and S.Counts(e)or e.used
     local details={{text=U.ActivityName(e.activity)..' · '..S.StateLabel(e.status),height=40},{text=T.Format(e.startsAt)..' – '..T.Format(e.endsAt),height=56},
@@ -135,6 +141,8 @@ function U.RefreshScheduledGroups()
     local free={};for _,role in ipairs({'TANK','HEALER','DAMAGER'})do free[#free+1]=Z.Locale.Role(role)..': '..(used and tostring(math.max(0,e.roleSlots[role]-used[role]))or tr('Unknown'))..'/'..e.roleSlots[role]end
     details[#details+1]={text=tr('Free roles: ')..table.concat(free,' · '),height=40}
     if following then details[#details+1]={text=tr('Delivery: ')..S.DeliveryLabel(following.delivery),height=40}end
+    local calendarState=own and Z.GuildCalendarPublish and Z.GuildCalendarPublish.StatusText(e)
+    if calendarState then details[#details+1]={text=tr(calendarState),height=56}end
     -- The comment gets a caption so a bare note is not mistaken for another fact.
     if e.note~=''then local caption=tr('Comment');details[#details+1]={text=e.note,measure=caption..'\n'..e.note,display=Z.Kit.Paint('goldDim',Z.Kit.Upper(caption))..'\n'..Z.Kit.Paint('text',e.note),height=96}end
     local infoHeight=0
@@ -192,6 +200,16 @@ function U.CreateScheduledGroups(parent,helpers)
     U.scheduledCancel=button(f,tr('Cancel event'),552,-374,136,function()local e=selected();if e then message(S.Cancel(e.id,e.revision))end end,'danger')
     U.scheduledRepeat=button(f,tr('Repeat weekly'),698,-374,134,function()U.OpenScheduledRecurrence(selected())end)
     U.scheduledRecreate=button(f,tr('Create again'),418,-374,124,function()local e=selected();if e then U.RecreateActivity('EVENT:'..e.ownerKey..':'..e.id)end end,'primary')
+    U.scheduledCalendar=button(f,'',674,-335,158,function()
+        local e=selected();local G=Z.GuildCalendarPublish
+        if e and G then local ok,why=G.Click(e);if why then U.Message(tr(why))end;U.RefreshScheduledGroups()end
+    end);U.scheduledCalendar:Hide()
+    if U.scheduledCalendar.HookScript then
+        U.scheduledCalendar:HookScript('OnEnter',function(self)
+            if self.zenialReason and GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_TOP');GameTooltip:AddLine(tr(self.zenialReason),1,0.9,0.7,true);GameTooltip:Show()end
+        end)
+        U.scheduledCalendar:HookScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
+    end
     U.scheduledConfirmHint=label(f,tr('Confirming records attendance only. It does not invite anyone to your group.'),284,-335,548,'GameFontHighlightSmall');U.scheduledConfirmHint:SetHeight(30);U.scheduledConfirmHint:SetWordWrap(true);U.scheduledConfirmHint:Hide()
     U.scheduledEditor=H.panel(U.frame);local form=U.scheduledEditor;form:ClearAllPoints();form:SetPoint('CENTER',U.frame,'CENTER',0,0);form:SetSize(650,510)
     U.scheduledFormTitle=label(form,tr('Scheduled event'),16,-16,618,'GameFontNormalLarge')

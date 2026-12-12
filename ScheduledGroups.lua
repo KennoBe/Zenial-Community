@@ -88,6 +88,13 @@ local function validFollow(key,r,owner)
         and L.Text(r.operationNonce or'',32,true)and(not r.operationNonce or r.operationNonce==''or id(r.operationNonce))and L.Int(r.seq,0,MAX)and L.Int(r.acceptedSeq or 0,0,r.seq)and L.Int(r.authorityRevision or 0,0,MAX)and L.Int(r.appRevision,0,MAX)and L.Int(r.updatedAt,1,4102444799)
         and(r.pending==nil or type(r.pending)=='table'and(r.pending.action=='APPLY'or r.pending.action=='WITHDRAW')and validRole(r.pending.role)and L.Int(r.pending.seq,1,MAX)and r.pending.seq==r.seq and L.Int(r.pending.contentRevision,1,MAX)and id(r.pending.nonce))
 end
+-- Local reference to the entry of this event in the WoW guild calendar (GuildCalendarPublish); never sent to others.
+function S.CleanCalendarRef(r)
+    if type(r)~='table'or not L.Text(r.guild,64)or not L.Int(r.year,1970,2099)or not L.Int(r.month,1,12)or not L.Int(r.day,1,31)
+        or not L.Int(r.hour,0,23)or not L.Int(r.min,0,59)or not L.Int(r.startsAt,1,4102444799)then return nil end
+    local id=type(r.eventID)=='number'and r.eventID>=0 and r.eventID<2^53 and r.eventID==math.floor(r.eventID)and r.eventID or nil
+    return{guild=r.guild,eventID=id,year=r.year,month=r.month,day=r.day,hour=r.hour,min=r.min,startsAt=r.startsAt}
+end
 function S.Normalize(raw,owner)
     if raw==nil then return empty()end
     if type(raw)~='table'then return empty(),'invalid'end
@@ -105,7 +112,7 @@ function S.Normalize(raw,owner)
         n=n+1
         if n>S.MAX_EVENTS or not validOwned(key,e,owner)then reject('owned:'..tostring(key),e)
         else
-            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.withdrawn=e.withdrawn==true or nil;row.participants={}
+            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.guildCalendar=S.CleanCalendarRef(e.guildCalendar);row.withdrawn=e.withdrawn==true or nil;row.participants={}
             local m=0;for peer,p in pairs(e.participants)do m=m+1
                 if m>S.MAX_ENTRIES or not validParticipant(e,peer,p,owner)then reject('owned:'..key..':'..tostring(peer),p)else row.participants[peer]=cleanParticipant(p)end
             end
