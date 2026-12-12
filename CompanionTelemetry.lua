@@ -118,14 +118,19 @@ function T.quests()
 end
 -- Points spent per talent tree, in tab order. Nil when the client does not report every tree: the Companion then asks
 -- for the build instead of guessing one. Older clients return name, icon, points; newer ones put an id and a description first.
-local function talents()
-    local out=P.Array()
+function T.TalentPoints()
+    local out={}
     for tab=1,3 do
         local a,_,c,_,e=A.Call(GetTalentTabInfo,tab);local points
         if A.Safe(a)and type(a)=='table'then points=field(a,'pointsSpent')elseif type(text(a))=='string'then points=c else points=e end
         points=number(points);if not points or points<0 or points>100 then return nil end
         out[tab]=points
     end
+    return out
+end
+local function talents()
+    local points=T.TalentPoints();if not points then return nil end
+    local out=P.Array();for tab=1,3 do out[tab]=points[tab]end
     return out
 end
 function T.character()

@@ -122,8 +122,33 @@ function L.ClassName(value,token)
     if ZenialCommunity.Locale then return ZenialCommunity.Locale.Class(value,token)end
     return token or value or"Unknown"
 end
+-- Profile extras (build, raid lockouts, languages): a separate P1 record that follows the S3 profile, like the guild rank.
+-- Clients without it ignore the unknown kind; an S3 profile itself is unchanged.
+L.EXTRA_LANGUAGES={"de","en","fr","es","it","pt","ru","pl"}
+L.MAX_EXTRA_RAIDS=12
+local EXTRA_LANGUAGE_SET={};for _,code in ipairs(L.EXTRA_LANGUAGES)do EXTRA_LANGUAGE_SET[code]=true end
+-- Known codes only, in list order without duplicates; nil when the value is no list at all (default applies then).
+function L.CleanLanguages(raw)
+    if type(raw)~="table"then return nil end
+    local out,seen={},{};for _,code in ipairs(raw)do if type(code)=="string"and EXTRA_LANGUAGE_SET[code]and not seen[code]then seen[code]=true;out[#out+1]=code end end
+    local sorted={};for _,code in ipairs(L.EXTRA_LANGUAGES)do if seen[code]then sorted[#sorted+1]=code end end
+    return sorted
+end
+-- Validated copy of a received or saved extras table (generation, rev, build, raids, langs); nil when unusable.
+function L.CleanExtras(raw)
+    if type(raw)~="table"or not L.Text(raw.generation,32,true)or not L.Int(raw.rev,1,2147483646)then return nil end
+    local out={generation=raw.generation,rev=raw.rev,raids={},langs=L.CleanLanguages(raw.langs)or{}}
+    if type(raw.build)=="table"and L.Int(raw.build[1],0,100)and L.Int(raw.build[2],0,100)and L.Int(raw.build[3],0,100)then out.build={raw.build[1],raw.build[2],raw.build[3]}end
+    for _,r in ipairs(type(raw.raids)=="table"and raw.raids or{})do
+        if #out.raids>=L.MAX_EXTRA_RAIDS then break end
+        if type(r)=="table"and L.Int(r.map,1,100000)and L.Int(r.difficulty,0,255)and L.Int(r.total,0,40)and L.Int(r.killed,0,r.total)and L.Int(r.expires,1,4102444800)then
+            out.raids[#out.raids+1]={map=r.map,difficulty=r.difficulty,killed=r.killed,total=r.total,expires=r.expires}
+        end
+    end
+    return out
+end
 function L.New()
-    return {consent=true,autoDiscovery=true,visible=true,shareProfessions=true,shareGuild=true,shareQuests=true,community="",roles="",note="",professionNote="",availability="AUTO",rev=1,publicRev=1,seq=0,generation="",contacts={},peers={},blocked={},professions={},recipes={},recipeRev=1,recipeScan=0,recipeScans={},recipeStates={},recipeComplete=false,recipeCatalogs={},lfg={},interests={},sentApplications={},quest=nil,questInterests={},sentQuestApplications={},applicationAlerts={group={},quest={}},groupFollows={},groupFollowSeen={},market={},tradeStore={drafts={},paused={},templates={},rules={},alertsSeen={}},groupTemplates={},favorites={},privateNotes={},craftOrders={},craftOrderOps={},craftOrderHistory={},minimapAngle=225}
+    return {consent=true,autoDiscovery=true,visible=true,shareProfessions=true,shareGuild=true,shareQuests=true,shareBuild=true,shareRaids=true,shareLanguages=true,community="",roles="",note="",professionNote="",availability="AUTO",rev=1,publicRev=1,seq=0,generation="",contacts={},peers={},blocked={},professions={},recipes={},recipeRev=1,recipeScan=0,recipeScans={},recipeStates={},recipeComplete=false,recipeCatalogs={},lfg={},interests={},sentApplications={},quest=nil,questInterests={},sentQuestApplications={},applicationAlerts={group={},quest={}},groupFollows={},groupFollowSeen={},market={},tradeStore={drafts={},paused={},templates={},rules={},alertsSeen={}},groupTemplates={},favorites={},privateNotes={},craftOrders={},craftOrderOps={},craftOrderHistory={},minimapAngle=225}
 end
 function L.ValidProfession(p) return type(p)=="table" and L.Int(p.id,1,100000) and L.Text(p.name,64) and L.Int(p.rank,0,10000) and L.Int(p.max,1,10000) and p.rank<=p.max end
 function L.ValidRecipe(r) return type(r)=="table" and L.Int(r.id,1,10000000) and L.Int(r.itemID or 0,0,10000000) and L.Text(r.name,96) and L.Text(r.itemName or "",96,true) and L.Text(r.profession or "",64,true) and L.Text(r.materials or "",320,true) end
@@ -173,6 +198,7 @@ local function loadMemberPeer(p)
             if type(p.data)=="table"and p.data.publicOnly==true then s.publicOnly=true end
         end
     end
+    peer.profileExtras=peer.profileExtras or(peer.data and L.CleanExtras(p.profileExtras))or nil
     local gr=p.guildRank
     if peer.data and type(gr)=="table"and L.Text(gr.generation,32,true)and L.Int(gr.rev,1,2147483646)and L.Text(gr.rank,32)then
         peer.guildRank={generation=gr.generation,rev=gr.rev,rank=gr.rank}
@@ -204,6 +230,8 @@ function L.Load(raw)
     -- Community connection, discovery, guild and quest sharing are always enabled
     -- in the normal configuration. Migrate former off switches when loading.
     for _,k in ipairs({"visible","shareProfessions","minimapHidden"}) do if type(raw[k])=="boolean" then d[k]=raw[k] end end
+    for _,k in ipairs({"shareBuild","shareRaids","shareLanguages"}) do if type(raw[k])=="boolean" then d[k]=raw[k] end end
+    d.languages=L.CleanLanguages(raw.languages)
     for _,k in ipairs({"community","note","professionNote","generation"}) do local max=k=="community" and 32 or (k=="generation" and 32 or 64);if L.Text(raw[k],max,true) then d[k]=raw[k] end end
     if raw.availability=="AUTO"or raw.availability=="AVAILABLE"or raw.availability=="BUSY"then d.availability=raw.availability end
     d.roles=L.Role(raw.roles)or""
@@ -368,6 +396,10 @@ function L.Encode(s)
         for _,r in ipairs(s.results)do put(r.id,r.itemID or 0,r.name,r.itemName or"");if materials then put(r.materials or"")end end
     elseif s.kind=="L1" then put(s.at,s.faction,s.mapID or 0,s.area or "",s.subzone or "")
     elseif s.kind=="G1" then put(s.generation,s.rev,s.rank or "")
+    elseif s.kind=="P1" then
+        put(s.generation or "",s.rev,s.build and 1 or 0);if s.build then put(s.build[1],s.build[2],s.build[3]) end
+        put(#(s.raids or{}));for _,r in ipairs(s.raids or{}) do put(r.map,r.difficulty,r.killed,r.total,r.expires) end
+        put(#(s.langs or{}));for _,code in ipairs(s.langs or{}) do put(code) end
     elseif s.kind=="H1R" then put(s.enabled and 1 or 0,s.scope or "all",s.mapID or 0)
     elseif s.kind=="H1A" or s.kind=="H1D" or s.kind=="H1X" or s.kind=="H2D" then put(s.id)
     elseif s.kind=="H1J" then put(s.id,s.state)
@@ -413,6 +445,17 @@ function L.Decode(wire,now,historical)
             if not L.ValidRecipe(r)or seen[r.id]then return nil end;seen[r.id]=true;s.results[i]=r
         end
     elseif s.kind=="L1" then s.at,s.faction,s.mapID=num(1,4102444800),str(16),num(0,1000000);s.area,s.subzone=str(64,true),str(64,true);if not L.ValidLocation(s,now,historical)or(s.faction~="Alliance"and s.faction~="Horde"and s.faction~="Neutral")then return nil end
+    elseif s.kind=="P1" then
+        s.generation,s.rev=str(32,true),num(1,2147483646);local hasBuild=num(0,1);if not (s.generation and s.rev and hasBuild) then return nil end
+        if hasBuild==1 then local a,b2,c=num(0,100),num(0,100),num(0,100);if not (a and b2 and c) then return nil end;s.build={a,b2,c} end
+        local n=num(0,L.MAX_EXTRA_RAIDS);if not n then return nil end;s.raids={}
+        for i=1,n do
+            local r={map=num(1,100000),difficulty=num(0,255),killed=num(0,40),total=num(0,40),expires=num(1,4102444800)}
+            if not (r.map and r.difficulty and r.killed and r.total and r.expires) or r.killed>r.total then return nil end;s.raids[i]=r
+        end
+        n=num(0,8);if not n then return nil end;local raw={};for i=1,n do raw[i]=str(8,true);if raw[i]==nil then return nil end end
+        -- Codes this version does not know are dropped, not an error.
+        s.langs=L.CleanLanguages(raw)
     elseif s.kind=="H1R" then local enabled=num(0,1);s.scope=str(4);s.mapID=num(0,1000000);if enabled==nil or (s.scope~="all" and s.scope~="zone") or not s.mapID then return nil end;s.enabled=enabled==1
     elseif s.kind=="H1A" or s.kind=="H1D" or s.kind=="H1X" or s.kind=="H2D" then s.id=str(32)
     elseif s.kind=="H1J" then s.id=str(32);s.state=str(9);if s.state~="coming" and s.state~="withdrawn" then return nil end
@@ -515,6 +558,7 @@ function L.Accept(d,key,s,now,wire)
     local peer=old or{};peer.data,peer.wire,peer.received,peer.lastContact=s,wire,now,now;peer.profileGeneration,peer.profileRevision=generation,s.rev;peer.state="reached";peer.cap3=s.kind=="S3";peer.faction=peer.faction or s.faction;peer.location=location
     -- A rank belongs to one profile generation and only exists while the guild is shared.
     if peer.guildRank and(s.guild==""or peer.guildRank.generation~=(s.generation or""))then peer.guildRank=nil end
+    if peer.profileExtras and peer.profileExtras.generation~=(s.generation or"")then peer.profileExtras=nil end
     d.peers[key]=peer;return true
 end
 function L.ApplicationCounts(d,kind,id)
@@ -560,6 +604,15 @@ function L.Engine(d,me,io)
             if rank~=""or peer and peer.guildRankSent then
                 self:Queue(key,{kind="G1",generation=s.generation,rev=s.rev,rank=rank},false,29,"G1:"..key)
                 if peer then peer.guildRankSent=rank~=""or nil end
+            end
+        end
+        -- Profile extras travel behind the profile on the same path. Nothing to say and nothing said before: no message.
+        if id and not legacy and s.kind=="S3" and io.extras then
+            local msg=io.extras(s);local peer=d.peers[key]
+            if msg then
+                self:Queue(key,msg,false,28,"P1:"..key);if peer then peer.extrasSent=true end
+            elseif peer and peer.extrasSent then
+                self:Queue(key,{kind="P1",generation=s.generation,rev=s.rev,raids={},langs={}},false,28,"P1:"..key);peer.extrasSent=nil
             end
         end
         return id,err
@@ -610,6 +663,9 @@ function L.Engine(d,me,io)
         elseif s.kind=="G1" then
             local cur=peer.guildRank
             if not(cur and cur.generation==s.generation and cur.rev>s.rev)then peer.guildRank=s.rank~=""and{generation=s.generation,rev=s.rev,rank=s.rank}or nil;ui()end
+        elseif s.kind=="P1" then
+            local cur=peer.profileExtras
+            if not(cur and cur.generation==s.generation and cur.rev>s.rev)then peer.profileExtras=L.CleanExtras(s);ui()end
         elseif s.kind=="Q3" then peer.profileRequested=true;self:QueueSnapshot(key,false)
         elseif s.kind=="Q" then peer.profileRequested=true;self:QueueSnapshot(key,true)
         elseif s.kind=="S3" or s.kind=="S" then if s.faction==me.faction then

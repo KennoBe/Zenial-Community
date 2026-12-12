@@ -4,7 +4,7 @@ local L = Z.Logic
 local S = U.Shared
 local tr = S.tr
 local HISTORY_PAGE, ADDON_PAGE, ROLE_OPTIONS, ADDON_CATALOG = S.HISTORY_PAGE, S.ADDON_PAGE, S.ROLE_OPTIONS, S.ADDON_CATALOG
-local label, button, edit, selector = S.label, S.button, S.edit, S.selector
+local label, button, edit, selector, checkbox = S.label, S.button, S.edit, S.selector, S.checkbox
 local list, faction = S.list, S.faction
 
 function S.createProfilePage(f)
@@ -15,7 +15,7 @@ function S.createProfilePage(f)
     U.profilePublicFrame:SetPoint('TOPLEFT', 0, -66)
     U.profilePublicFrame:SetSize(856, 414)
     if Z.Kit and Z.Kit.Plate then
-        U.profilePublicPlates = { { Z.Kit.Plate(U.profilePublicFrame, 'surface'), 0, 0, 482, 290 }, { Z.Kit.Plate(U.profilePublicFrame, 'surface'), 494, 0, 356, 290 } }
+        U.profilePublicPlates = { { Z.Kit.Plate(U.profilePublicFrame, 'surface'), 0, 0, 482, 384 }, { Z.Kit.Plate(U.profilePublicFrame, 'surface'), 494, 0, 356, 384 } }
     end
     function U.LayoutProfilePublic()
         local horizontal = U.profilePublicFrame:GetWidth() / 856
@@ -47,8 +47,45 @@ function S.createProfilePage(f)
     U.profileRole = selector(U.profilePublicFrame, 'Preferred role', 282, -70, 184, ROLE_OPTIONS, U.CaptureProfileDraft)
     U.profileFields.note = edit(U.profilePublicFrame, 'Note (optional)', 16, -130, 450, 64, true)
     U.profilePreview = label(U.profilePublicFrame, '|cffffd36bPREVIEW|r', 510, -14, 325, 'GameFontHighlight')
-    U.profilePreview:SetHeight(262)
-    U.profileSave = button(U.profilePublicFrame, 'Save profile', 16, -222, 155, function()
+    U.profilePreview:SetHeight(356)
+    -- What the profile shares besides the texts: build, raid lockouts and languages (applied at once, like the
+    -- switches of the settings page). Languages default to the language of the game client.
+    U.profileExtraShares, U.profileLanguageChecks = {}, {}
+    if Z.ProfileExtras then
+        for index, spec in ipairs({
+            { 'shareBuild', 'Share build' },
+            { 'shareRaids', 'Share raid lockouts' },
+            { 'shareLanguages', 'Share languages' },
+        }) do
+            local name = spec[1]
+            local control = checkbox(U.profilePublicFrame, spec[2], 16 + (index - 1) * 152, -290, 150, function(self)
+                Z.ProfileExtras.SetShare(name, self:GetChecked() == true)
+            end)
+            U.profileExtraShares[name] = control
+        end
+        for index, code in ipairs(L.EXTRA_LANGUAGES) do
+            local column, row = (index - 1) % 4, math.floor((index - 1) / 4)
+            local control = checkbox(U.profilePublicFrame, Z.ProfileExtras.LANGUAGE_NAMES[code], 16 + column * 114, -320 - row * 28, 112, function(self)
+                Z.ProfileExtras.SetLanguage(code, self:GetChecked() == true)
+            end)
+            U.profileLanguageChecks[code] = control
+        end
+        function U.RefreshProfileExtras()
+            for name, control in pairs(U.profileExtraShares) do
+                control:SetChecked(Z.db[name] ~= false)
+            end
+            local chosen = {}
+            for _, code in ipairs(Z.ProfileExtras.Languages()) do
+                chosen[code] = true
+            end
+            for code, control in pairs(U.profileLanguageChecks) do
+                control:SetChecked(chosen[code] == true)
+            end
+        end
+        U.profilePublicFrame:SetScript('OnShow', U.RefreshProfileExtras)
+        U.RefreshProfileExtras()
+    end
+    U.profileSave = button(U.profilePublicFrame, 'Save profile', 16, -248, 155, function()
         local community, note = U.profileFields.community:GetText(), U.profileFields.note:GetText()
         if not L.Text(community, 32, true) or not L.Text(note, 64, true) then
             U.Message('Input is too long.')
@@ -62,7 +99,7 @@ function S.createProfilePage(f)
         U.Publish()
         U.Message('Profile saved.')
     end, 'primary')
-    U.profileShow = button(U.profilePublicFrame, 'Show profile in Members', 181, -222, 250, function()
+    U.profileShow = button(U.profilePublicFrame, 'Show profile in Members', 181, -248, 250, function()
         U.memberKey, U.memberFollowActive = Z.me.key, false
         U.Navigate('members')
     end)

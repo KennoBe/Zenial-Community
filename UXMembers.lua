@@ -419,7 +419,7 @@ local function groupDetailLines(m, g, target)
     lines[#lines + 1] = dimText(tr('Known characters') .. ':')
     local shown = 0
     for _, c in ipairs(g.members) do
-        if shown >= 4 then
+        if shown >= 12 then
             lines[#lines + 1] = dimText(Z.T('+%d more characters', #g.members - shown))
             break
         end
@@ -444,8 +444,215 @@ local function updateContactActions(m)
     U.memberInvite.tipText = target and Z.T('Contact: %s', target.target) or nil
     return target
 end
+-- Known recipes of one profession of a member: count and whether the list is known (own ones from the own catalogue).
+local function recipeCount(m, p)
+    if m.own then
+        local want, n = L.ProfessionName(p.name), 0
+        for _, r in ipairs(Z.db.recipes or {}) do
+            if L.ProfessionName(r.profession or '') == want then
+                n = n + 1
+            end
+        end
+        return n, n > 0
+    end
+    local D = Z.CraftDirectory
+    if D and D.Members then
+        for _, row in ipairs(D.Members(p.id)) do
+            if row.key == m.key then
+                return row.recipes or 0, row.hasList == true
+            end
+        end
+    end
+    return 0, false
+end
+-- Professions with their level and the recipes the member shares; the lines and the recipe links.
+local function professionLines(m, s, fact, actions)
+    local rows = {}
+    for _, p in ipairs(s.professions or {}) do
+        local count, hasList = recipeCount(m, p)
+        local text = tr(p.name) .. (type(p.max) == 'number' and p.max > 1 and (' ' .. p.rank .. '/' .. p.max) or '')
+        if count > 0 then
+            text = text .. ' · ' .. Z.T('%d recipes', count)
+        end
+        rows[#rows + 1] = text
+        local D = Z.CraftDirectory
+        if not m.own and hasList and count > 0 and D and not D.GATHERING[p.id] then
+            actions[#actions + 1] = {
+                text = Z.T('View recipes: %s', tr(p.name)),
+                fn = function()
+                    if U.Navigate('craft', 'p/' .. p.id) and U.CraftBrowse then
+                        U.CraftBrowse.SetCrafter(m.key)
+                    end
+                end,
+            }
+        end
+    end
+    if #rows == 0 then
+        return {}
+    end
+    if #rows == 1 then
+        return { fact(tr('Professions') .. ':', rows[1]) }
+    end
+    local lines = { dimText(tr('Professions') .. ':') }
+    for _, text in ipairs(rows) do
+        lines[#lines + 1] = '  ' .. text
+    end
+    return lines
+end
+-- Build, raid lockouts and languages the member shares with the profile.
+local function extrasLines(m, s, fact)
+    local lines = {}
+    local X = Z.ProfileExtras
+    local e = X and X.ForMember(m.key)
+    if not e then
+        return lines
+    end
+    if e.build then
+        local text = e.build[1] .. '/' .. e.build[2] .. '/' .. e.build[3]
+        local index = X.MainTree(e.build)
+        if index then
+            local name = X.TreeName(s.classFile, index)
+            text = text .. ' (' .. (name and tr(name) or Z.T('Tree %d', index)) .. ')'
+        end
+        lines[#lines + 1] = fact(tr('Build') .. ':', text)
+    end
+    local now, raids = A.Now(), {}
+    for _, r in ipairs(e.raids or {}) do
+        if r.expires > now then
+            local text = X.RaidName(r.map)
+            if r.total > 0 then
+                text = text .. ' ' .. r.killed .. '/' .. r.total
+            end
+            raids[#raids + 1] = '  ' .. text .. ' · ' .. X.Remaining(r.expires - now)
+        end
+    end
+    if #raids > 0 then
+        lines[#lines + 1] = dimText(tr('Raid lockouts') .. ':')
+        for _, text in ipairs(raids) do
+            lines[#lines + 1] = text
+        end
+    end
+    local names = {}
+    for _, code in ipairs(e.langs or {}) do
+        names[#names + 1] = tr(X.LANGUAGE_NAMES[code])
+    end
+    if #names > 0 then
+        lines[#lines + 1] = fact(tr('Languages') .. ':', table.concat(names, ', '))
+    end
+    return lines
+end
+-- The member's open offers and the group they are looking for, with the way to them.
+local function marketLines(m, s, fact, actions)
+    local lines, now = {}, A.Now()
+    local offers = {}
+    for _, o in ipairs(s.market or {}) do
+        if o.expires > now then
+            offers[#offers + 1] = o
+        end
+    end
+    if #offers > 0 then
+        lines[#lines + 1] = fact(tr('Open offers') .. ':', tostring(#offers))
+        if not m.own and m.online and U.OpenTradeAlert then
+            actions[#actions + 1] = {
+                text = tr('Show offers'),
+                fn = function()
+                    if not U.OpenTradeAlert({ peer = m.key, id = offers[1].id, code = 'TRADE_OPEN' }) then
+                        U.Message(tr('This offer is no longer available.'))
+                    end
+                end,
+            }
+        end
+    end
+    local g = s.group or (s.lfg and s.lfg[1])
+    if g and g.expires > now then
+        lines[#lines + 1] = fact(tr('Group') .. ':', Z.Locale.Activity(g.activity))
+        if not m.own and Z.FindForeignGroup(m.key, g.id) and U.SelectGroup then
+            actions[#actions + 1] = {
+                text = tr('Show group'),
+                fn = function()
+                    if Z.FindForeignGroup(m.key, g.id) and U.Navigate('groups', 'browse') then
+                        U.SelectGroup(m.key, g.id)
+                    else
+                        U.Message(tr('The group is no longer active.'))
+                    end
+                end,
+            }
+        end
+    end
+    return lines
+end
+-- Own rating, last shared group and the PvP record against this player; only what exists.
+local function historyLines(m, fact)
+    local lines = {}
+    if m.own then
+        return lines
+    end
+    local D = Z.SocialDiary
+    local stars = D and D.Rating and D.Rating(m.key)
+    if type(stars) == 'number' then
+        lines[#lines + 1] = fact(tr('Rating') .. ':', stars .. '/5')
+    end
+    local met = D and D.Get and D.Get(m.key)
+    local last = type(met) == 'table' and type(met.events) == 'table' and met.events[#met.events]
+    if last and (last.kind == 'group' or last.kind == 'dungeon') then
+        local where = last.zone or ''
+        if type(last.detail) == 'string' and last.detail ~= '' then
+            where = (where ~= '' and where .. ' · ' or '') .. last.detail
+        end
+        if where ~= '' then
+            lines[#lines + 1] = fact(tr('Last group') .. ':', where .. ' · ' .. age(last.at))
+        end
+    end
+    local R = Z.Rivalry
+    local ok, standing = pcall(function()
+        return R and R.Standing and R.Standing(nil, m.target)
+    end)
+    if ok and type(standing) == 'table' and ((standing.kills or 0) > 0 or (standing.deaths or 0) > 0) then
+        lines[#lines + 1] = fact(tr('PvP') .. ':', Z.T('%d kills · %d deaths', standing.kills or 0, standing.deaths or 0))
+    end
+    return lines
+end
+-- Buttons under the fact list. They sit in the scrolling profile; the label reports their height on top of its text so
+-- the layout (CommunityHomeUI.lua) leaves room, and they hang from the label's bottom edge.
+local ACTION_HEIGHT, ACTION_GAP = 26, 4
+local actionButtons = {}
+local function applyDetailActions(actions)
+    local parent, detail = U.memberProfileChild, U.memberDetail
+    if not parent or not detail then
+        U.memberActionHeight = 0
+        return
+    end
+    if not detail.zenialActionsHooked then
+        detail.zenialActionsHooked = true
+        local base = detail.GetStringHeight
+        detail.GetStringHeight = function(self, ...)
+            local height = base(self, ...)
+            return (type(height) == 'number' and height or 0) + (U.memberActionHeight or 0)
+        end
+    end
+    for i, action in ipairs(actions) do
+        local b = actionButtons[i]
+        if not b or b:GetParent() ~= parent then
+            b = T and T.Button(parent, '', 200, ACTION_HEIGHT, nil, 'ghost') or CreateFrame('Button', nil, parent, 'UIPanelButtonTemplate')
+            actionButtons[i] = b
+        end
+        b:SetText(action.text)
+        b:SetScript('OnClick', action.fn)
+        local lift = 4 + (#actions - i) * (ACTION_HEIGHT + ACTION_GAP)
+        b:ClearAllPoints()
+        b:SetPoint('BOTTOMLEFT', detail, 'BOTTOMLEFT', 0, lift)
+        b:SetPoint('BOTTOMRIGHT', detail, 'BOTTOMRIGHT', 0, lift)
+        b:SetHeight(ACTION_HEIGHT)
+        b:Show()
+    end
+    for i = #actions + 1, #actionButtons do
+        actionButtons[i]:Hide()
+    end
+    U.memberActionHeight = #actions > 0 and #actions * (ACTION_HEIGHT + ACTION_GAP) + 8 or 0
+end
 local function refreshMemberDetail()
     local m = memberFor(U.memberKey)
+    local actions = {}
     if m and Z.db.blocked[m.key] then
         m = nil
     end
@@ -453,6 +660,7 @@ local function refreshMemberDetail()
     if not m then
         updateMemberHeader(nil)
         U.memberDetail:SetText(dimText(tr('Select a member.')))
+        applyDetailActions(actions)
         U.memberWhisper:SetEnabled(false)
         U.memberInvite:SetEnabled(false)
         if U.UpdateFavoriteStar then
@@ -475,6 +683,7 @@ local function refreshMemberDetail()
         updateMemberHeader(m, nil)
         groupLines[#groupLines + 1] = dimText(tr('Profile not received yet'))
         U.memberDetail:SetText(table.concat(groupLines, '\n'))
+        applyDetailActions(actions)
         return
     end
     updateMemberHeader(m, s)
@@ -499,9 +708,8 @@ local function refreshMemberDetail()
         local rank = (guild == s.guild or Z.Social.IsGuildMember(m.key)) and Z.Social.GuildRank(m.key)
         lines[#lines + 1] = fact(tr('Guild') .. ':', rank and (guild .. ' (' .. rank .. ')') or guild)
     end
-    local prof = profText(s)
-    if prof ~= '' then
-        lines[#lines + 1] = fact(tr('Professions') .. ':', prof)
+    for _, line in ipairs(professionLines(m, s, fact, actions)) do
+        lines[#lines + 1] = line
     end
     if s.note and s.note ~= '' then
         lines[#lines + 1] = '\n|cff' .. paletteHex('textSoft') .. s.note .. '|r'
@@ -516,7 +724,17 @@ local function refreshMemberDetail()
         lines[#lines + 1] = fact(tr('Social diary') .. ':', Z.T('%d encounters', met.count)
             .. (met.last and ' · ' .. tr('Last encounter') .. ' ' .. age(met.last) or ''))
     end
+    for _, line in ipairs(historyLines(m, fact)) do
+        lines[#lines + 1] = line
+    end
+    for _, line in ipairs(extrasLines(m, s, fact)) do
+        lines[#lines + 1] = line
+    end
+    for _, line in ipairs(marketLines(m, s, fact, actions)) do
+        lines[#lines + 1] = line
+    end
     U.memberDetail:SetText(table.concat(lines, '\n'))
+    applyDetailActions(actions)
 end
 local refreshMembers
 -- Grouping by declared main is a local view preference (account-wide, never published).
