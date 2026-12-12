@@ -88,6 +88,11 @@ local ROUTES = {
     ['rivalry/overview'] = r('rivalry', 'overview', 13, 'rivalry', 'overview', 'opponent'),
     ['rivalry/rivals'] = r('rivalry', 'rivals', 13, 'rivalry', 'rivals', 'opponent'),
     ['companion'] = r('companion', nil, 14, 'companion', nil),
+    -- Page 15 "Guild": own entry in the sidebar after Fellow players.
+    ['guild'] = r('guild', 'overview', 15, 'guild', 'overview'),
+    ['guild/overview'] = r('guild', 'overview', 15, 'guild', 'overview'),
+    ['guild/members'] = r('guild', 'members', 15, 'guild', 'members'),
+    ['guild/appointments'] = r('guild', 'appointments', 15, 'guild', 'appointments'),
 }
 local KNOWN_SECTIONS = {}
 for key in pairs(ROUTES) do

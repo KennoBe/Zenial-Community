@@ -1,0 +1,279 @@
+-- Main-window page "Guild" (page 15): overview, member list and appointments of the own guild.
+-- Reads caches only (Z.Social guild roster cache, Z.ActivityBoard); opening or drawing the page never asks the game
+-- for a roster. The member list is virtualised, so no frame is created per member.
+local Z,U=ZenialCommunity,ZenialCommunity.UI
+local T,K=Z.Theme,Z.Kit
+if type(T)~='table'or type(K)~='table'then return U end
+local H
+local PAGE,TOP,SWITCH,GAP=15,38,130,12
+local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
+local VIEWS={'overview','members','appointments'}
+local function tr(s,...)return Z.T(s,...)end
+local function place(f,x,y,w,h)
+    f:ClearAllPoints();f:SetPoint('TOPLEFT',x,y);if w then f:SetWidth(w)end;if h then f:SetHeight(h)end
+end
+local function sizeList(f,x,y,w,h)
+    local changed=f:GetWidth()~=w or f:GetHeight()~=h
+    place(f,x,y,w,h);f.width=w-24;f.height=h;f.child:SetWidth(f.width);if changed and f.zenialRender then f.zenialRender()end
+end
+local function oneLine(fs)if fs.SetWordWrap then fs:SetWordWrap(false)end;return fs end
+
+-- Data ---------------------------------------------------------------------------------------------------------------
+-- Appointments with a guild reference: ZENIAL events whose organizer is a member of the own guild (own events
+-- included while the player is in a guild). Cached per view revision, guild list revision and minute.
+local dateCache
+local function appointments()
+    local S,B=Z.Social,Z.ActivityBoard
+    if not(S and B and Z.db and S.InGuild())then return{}end
+    local key=table.concat({tostring(Z.viewRevision),S.GuildMembers().revision,math.floor(Z.Adapter.Now()/60),S.GuildName()},'|')
+    if dateCache and dateCache.key==key then return dateCache.rows end
+    local rows={}
+    for _,r in ipairs(B.List({when='ALL'}))do
+        if r.kind=='EVENT'and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
+    end
+    dateCache={key=key,rows=rows};return rows
+end
+-- Free places per role, "Tank 1 · Damage 2". nil when the event does not tell (never guessed).
+local function missingRoles(r)
+    local e=r.data;if type(e)~='table'or type(e.roleSlots)~='table'then return nil end
+    local used=e.participants and Z.ScheduledGroups.Counts(e)or e.used
+    if type(used)~='table'then return nil end
+    local parts={}
+    for _,role in ipairs({'TANK','HEALER','DAMAGER'})do
+        local slots,taken=e.roleSlots[role],used[role]
+        if type(slots)~='number'or type(taken)~='number'then return nil end
+        if slots-taken>0 then parts[#parts+1]=Z.Locale.Role(role)..' '..(slots-taken)end
+    end
+    return table.concat(parts,' · ')
+end
+local function openAnswer(r)
+    local app=r.application
+    return type(app)=='table'and(app.pending~=nil or app.state=='REQUESTED'or app.state=='invited')
+end
+local function timeText(r)return Z.ScheduleTime.Format(r.startsAt)end
+local function activityName(r)return Z.Locale.Activity(r.title)end
+
+-- Members ------------------------------------------------------------------------------------------------------------
+-- ZENIAL contacts by roster identity; rebuilt only when the member model or the roster list changed.
+local zenialCache
+local function zenialByIdentity(revision)
+    local key=tostring(Z.memberRevision)..'|'..revision
+    if zenialCache and zenialCache.key==key and zenialCache.db==Z.db then return zenialCache.map end
+    local map,count={},0
+    for contact in pairs(Z.db.contacts or{})do
+        count=count+1;if count>(Z.Logic.MAX_CONTACTS or 5000)then break end
+        if not Z.db.blocked[contact]then local id=Z.Social.KeyIdentity(contact);if id then map[id]=contact end end
+    end
+    local own=Z.Social.KeyIdentity(Z.me.key);if own then map[own]=Z.me.key end
+    zenialCache={key=key,db=Z.db,map=map};return map
+end
+local function roleOf(contact)
+    local roles
+    if contact==Z.me.key then roles=Z.db.roles
+    else local peer=Z.db.peers[contact];roles=peer and peer.data and peer.data.roles end
+    local role=Z.Logic.Role(roles)
+    return role and role~=''and U.Shared.roleName(role)or nil
+end
+local function memberItem(entry,zenial,now)
+    local contact=entry.id and zenial[entry.id]
+    local hex=entry.online and entry.classFile and T.ClassColorHex(entry.classFile)
+    local display=hex and('|cff'..hex..entry.name..'|r')or K.Paint(entry.online and'text'or'dim',entry.name)
+    local parts={}
+    if entry.online then parts[1]=tr('Online')
+    else parts[1]=tr('Offline');if entry.hours and entry.hours>=1 then parts[1]=parts[1]..' · '..U.Shared.age(now-entry.hours*3600)end end
+    if entry.level then parts[#parts+1]=tr('Level %d',entry.level)end
+    if entry.classFile then
+        local class=Z.Locale.Class(nil,entry.classFile)
+        if class and class~=''then parts[#parts+1]=class end
+    end
+    if not entry.level and not entry.classFile then parts[#parts+1]=tr('Details unknown')end
+    if entry.rank then parts[#parts+1]=entry.rank end
+    if contact then
+        local role=roleOf(contact)
+        parts[#parts+1]=role and('ZENIAL · '..role)or'ZENIAL'
+    end
+    return{text=entry.name,display=display,subtitle=table.concat(parts,' · '),height=MEMBER_ROW,
+        icon=entry.classFile and T.ClassIcon(entry.classFile)or T.IconSpec('characters'),iconColor=not entry.classFile and'muted'or nil,iconSize=26,
+        accent=entry.online and{T.PaletteColor('success')}or nil}
+end
+
+-- Overview -----------------------------------------------------------------------------------------------------------
+local function newCardRow(parent)
+    local b=CreateFrame('Button',nil,parent);b:SetHeight(CARD_ROW)
+    b.hover=b:CreateTexture(nil,'BACKGROUND');b.hover:SetAllPoints();T.Tint(b.hover,'SetColorTexture','hover');b.hover:Hide()
+    b.value=oneLine(K.Text(b,'','body','textSoft'));b.value:SetPoint('RIGHT',-8,0);b.value:SetWidth(150);b.value:SetJustifyH('RIGHT');b.value:SetHeight(14)
+    b.name=oneLine(K.Text(b,'','body'));b.name:SetPoint('LEFT',8,0);b.name:SetPoint('RIGHT',b.value,'LEFT',-6,0);b.name:SetJustifyH('LEFT');b.name:SetHeight(14)
+    b:SetScript('OnEnter',function(self)self.hover:Show()end);b:SetScript('OnLeave',function(self)self.hover:Hide()end)
+    b:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)end end)
+    return b
+end
+local TILES={
+    {key='online',label='Online',icon='members',go='members'},
+    {key='dates',label='Appointments',icon='calendar',go='appointments'},
+    {key='answers',label='Open answers',icon='bell',go='appointments'},
+}
+local ANSWER_ROWS=3
+local function buildOverview(page)
+    local ov=CreateFrame('Frame',nil,page);U.guildOverview=ov
+    U.guildName=oneLine(K.Text(ov,'','title'));U.guildName:SetHeight(22)
+    U.guildTiles={}
+    for _,spec in ipairs(TILES)do
+        local tile=K.StatTile(ov,{icon=spec.icon,label=tr(spec.label),value='0',height=64})
+        tile:SetAction(function()U.SetGuildView(spec.go)end);U.guildTiles[spec.key]=tile
+    end
+    U.guildMessageCard=K.Card(ov,'surface')
+    U.guildMessageCard.header=K.SectionHeader(U.guildMessageCard,tr('Guild message'));U.guildMessageCard.header:SetPoint('TOPLEFT',12,-10)
+    U.guildMessage=K.Text(U.guildMessageCard,'','body','textSoft');U.guildMessage:SetPoint('TOPLEFT',14,-34);U.guildMessage:SetJustifyH('LEFT');U.guildMessage:SetJustifyV('TOP')
+    if U.guildMessage.SetWordWrap then U.guildMessage:SetWordWrap(true)end
+    U.guildNextCard=K.Card(ov,'surface')
+    U.guildNextCard.header=K.SectionHeader(U.guildNextCard,tr('Next appointment'));U.guildNextCard.header:SetPoint('TOPLEFT',12,-10)
+    local nextRow=CreateFrame('Button',nil,U.guildNextCard);U.guildNext=nextRow
+    nextRow.hover=nextRow:CreateTexture(nil,'BACKGROUND');nextRow.hover:SetAllPoints();T.Tint(nextRow.hover,'SetColorTexture','hover');nextRow.hover:Hide()
+    nextRow.title=oneLine(K.Text(nextRow,'','heading'));nextRow.title:SetPoint('TOPLEFT',8,-4);nextRow.title:SetPoint('TOPRIGHT',-8,-4);nextRow.title:SetHeight(16);nextRow.title:SetJustifyH('LEFT')
+    nextRow.line=oneLine(K.Text(nextRow,'','body','textSoft'));nextRow.line:SetPoint('TOPLEFT',8,-24);nextRow.line:SetPoint('TOPRIGHT',-8,-24);nextRow.line:SetHeight(14);nextRow.line:SetJustifyH('LEFT')
+    nextRow.roles=oneLine(K.Text(nextRow,'','body','dim'));nextRow.roles:SetPoint('TOPLEFT',8,-42);nextRow.roles:SetPoint('TOPRIGHT',-8,-42);nextRow.roles:SetHeight(14);nextRow.roles:SetJustifyH('LEFT')
+    nextRow:SetScript('OnEnter',function(self)self.hover:Show()end);nextRow:SetScript('OnLeave',function(self)self.hover:Hide()end)
+    nextRow:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)end end)
+    U.guildNextEmpty=K.Text(U.guildNextCard,tr('No guild appointments.'),'body','dim');U.guildNextEmpty:SetPoint('TOPLEFT',14,-36)
+    U.guildAnswerCard=K.Card(ov,'surface')
+    U.guildAnswerCard.header=K.SectionHeader(U.guildAnswerCard,tr('Waiting for an answer'));U.guildAnswerCard.header:SetPoint('TOPLEFT',12,-10)
+    U.guildAnswerRows={}
+    for index=1,ANSWER_ROWS do
+        local row=newCardRow(U.guildAnswerCard);row:SetPoint('TOPLEFT',6,-(34+(index-1)*CARD_ROW));row:SetPoint('TOPRIGHT',-6,-(34+(index-1)*CARD_ROW))
+        U.guildAnswerRows[index]=row
+    end
+    U.guildAnswerEmpty=K.Text(U.guildAnswerCard,tr('Nothing is waiting for an answer.'),'body','dim');U.guildAnswerEmpty:SetPoint('TOPLEFT',14,-36)
+    for _,card in ipairs({U.guildMessageCard,U.guildNextCard,U.guildAnswerCard})do if card.SetClipsChildren then card:SetClipsChildren(true)end end
+    return ov
+end
+function U.LayoutGuildOverview()
+    local ov=U.guildOverview;if not ov then return end
+    local W,Hh=ov:GetWidth(),ov:GetHeight()
+    place(U.guildName,0,0,W)
+    local tileWidth=math.floor((W-2*8)/3)
+    for index,spec in ipairs(TILES)do place(U.guildTiles[spec.key],(index-1)*(tileWidth+8),-30,tileWidth,64)end
+    local top=104
+    local messageHeight=math.max(60,math.min(110,math.floor((Hh-top-GAP)*0.38)))
+    place(U.guildMessageCard,0,-top,W,messageHeight);U.guildMessageCard.header:SetWidth(W-24);U.guildMessage:SetWidth(W-28);U.guildMessage:SetHeight(messageHeight-40)
+    local cardTop=top+messageHeight+GAP;local cardHeight=math.max(90,Hh-cardTop)
+    local cardWidth=math.floor((W-GAP)/2)
+    place(U.guildNextCard,0,-cardTop,cardWidth,cardHeight);U.guildNextCard.header:SetWidth(cardWidth-24)
+    place(U.guildNext,6,-34,cardWidth-12,64)
+    place(U.guildAnswerCard,cardWidth+GAP,-cardTop,cardWidth,cardHeight);U.guildAnswerCard.header:SetWidth(cardWidth-24)
+end
+local function fillOverview(info,dates)
+    U.guildName:SetText(info.guild)
+    local online=info.loaded and tostring(info.online)..(info.complete and' / '..info.total or'')or'–'
+    U.guildTiles.online:SetValue(online);U.guildTiles.dates:SetValue(#dates)
+    local answers={};for _,r in ipairs(dates)do if openAnswer(r)then answers[#answers+1]=r end end
+    U.guildTiles.answers:SetValue(#answers)
+    U.guildMessage:SetText(info.motd~=''and info.motd or tr('No guild message.'))
+    local first=dates[1]
+    U.guildNext:SetShown(first~=nil);U.guildNextEmpty:SetShown(first==nil)
+    if first then
+        U.guildNext.zenialKey=first.key
+        U.guildNext.title:SetText(activityName(first))
+        U.guildNext.line:SetText(timeText(first)..' · '..(first.own and tr('You')or first.ownerName))
+        local roles=missingRoles(first)
+        U.guildNext.roles:SetText(roles==nil and tr('Free roles unknown')or roles==''and tr('All roles taken')or tr('Missing: %s',roles))
+    end
+    for index,row in ipairs(U.guildAnswerRows)do
+        local r=answers[index];row:SetShown(r~=nil)
+        if r then row.zenialKey=r.key;row.name:SetText(activityName(r));row.value:SetText(timeText(r))end
+    end
+    U.guildAnswerEmpty:SetShown(#answers==0)
+end
+
+-- Members and appointments -------------------------------------------------------------------------------------------
+local function fillMembers(info)
+    local list=U.guildMemberList
+    local items,zenial,now={},zenialByIdentity(info.revision),Z.Adapter.Now()
+    for index,entry in ipairs(info.members)do items[index]=memberItem(entry,zenial,now)end
+    U.SetEmptyHint(list,not info.loaded and'The guild list is loading.'or nil,'members')
+    if info.loaded then
+        local count=tr('%d of %d online',info.online,info.total)
+        U.guildMemberCount:SetText(count)
+        U.guildMemberHint:SetText(info.complete and''or tr('Offline members are hidden in the game, so the list is incomplete.'))
+    else U.guildMemberCount:SetText('');U.guildMemberHint:SetText('')end
+    U.guildMemberIncomplete=info.loaded and not info.complete
+    H.rows(list,items,MEMBER_ROW)
+end
+local function fillDates(dates)
+    local items={}
+    for index,r in ipairs(dates)do
+        local roles=missingRoles(r)
+        local parts={r.own and tr('You')or r.ownerName}
+        if roles and roles~=''then parts[#parts+1]=tr('Missing: %s',roles)elseif roles==''then parts[#parts+1]=tr('All roles taken')end
+        if openAnswer(r)then parts[#parts+1]=tr('Waiting for an answer')end
+        local key=r.key
+        items[index]={text=activityName(r)..' · '..timeText(r),subtitle=table.concat(parts,' · '),height=DATE_ROW,
+            icon=T.IconSpec('calendar'),iconColor='muted',iconSize=22,click=function()U.OpenActivity(key)end}
+    end
+    U.SetEmptyHint(U.guildDateList,'No guild appointments.','calendar')
+    H.rows(U.guildDateList,items,DATE_ROW)
+end
+
+-- Page ---------------------------------------------------------------------------------------------------------------
+function U.LayoutGuild()
+    local page=U.guildPage;if not page then return end
+    local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
+    place(U.guildTabs,0,0)
+    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates})do place(frame,0,-TOP,W,Hh-TOP)end
+    place(U.guildEmpty,math.floor((W-520)/2),-(TOP+120),520)
+    U.LayoutGuildOverview()
+    local mw,mh=W,Hh-TOP
+    place(U.guildMemberCount,0,0,math.floor(mw/2));place(U.guildMemberHint,math.floor(mw/2),0,mw-math.floor(mw/2))
+    sizeList(U.guildMemberList,0,-22,mw,math.max(80,mh-22))
+    sizeList(U.guildDateList,0,0,mw,math.max(80,mh))
+end
+function U.SetGuildView(view)
+    if not U.guildPage then return end
+    local valid;for _,name in ipairs(VIEWS)do valid=valid or name==view end
+    view=valid and view or'overview'
+    U.guildView=view;U.guildTabs:Select(view)
+    if Z.UIState then Z.UIState.Route('guild',view)end
+    U.guildSig=nil;U.RefreshGuildPage()
+end
+-- Draws the page now from the caches (no check whether it is the visible one); never requests a roster.
+function U.RefreshGuildPage()
+    local page=U.guildPage;if not page then return end
+    local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60)},'|')
+    if signature==U.guildSig then return end
+    U.guildSig=signature
+    U.guildTabs:SetShown(inGuild);U.guildEmpty:SetShown(not inGuild)
+    U.guildOverview:SetShown(inGuild and U.guildView=='overview')
+    U.guildMembers:SetShown(inGuild and U.guildView=='members')
+    U.guildDates:SetShown(inGuild and U.guildView=='appointments')
+    if not inGuild then
+        U.guildEmpty:SetState(tr('You are not in a guild.'),'','members');return
+    end
+    U.LayoutGuild()
+    local dates=appointments()
+    if U.guildView=='overview'then fillOverview(info,dates)
+    elseif U.guildView=='members'then fillMembers(info)
+    else fillDates(dates)end
+end
+function U.OpenGuild(view)
+    U.Create();if not U.frame:IsShown()then U.frame:Show()end
+    return U.Navigate('guild',view or'overview')
+end
+function U.CreateGuildPage(helpers)
+    H=helpers;local page=U.pages and U.pages[PAGE];if not page then return end
+    U.guildPage=page;page.zenialOwnLayout=true
+    local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.guild
+    U.guildView='overview';for _,name in ipairs(VIEWS)do if name==saved then U.guildView=saved end end
+    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')}},function(key)U.SetGuildView(key)end)
+    U.guildTabs:SetSegmentWidth(SWITCH);U.guildTabs:Select(U.guildView)
+    buildOverview(page)
+    U.guildMembers=CreateFrame('Frame',nil,page)
+    U.guildMemberCount=K.Text(U.guildMembers,'','caption','dim');U.guildMemberCount:SetHeight(14);oneLine(U.guildMemberCount)
+    U.guildMemberHint=K.Text(U.guildMembers,'','caption','warning');U.guildMemberHint:SetHeight(14);U.guildMemberHint:SetJustifyH('RIGHT');oneLine(U.guildMemberHint)
+    U.guildMemberList=H.list(U.guildMembers,0,-22,600,300)
+    U.guildDates=CreateFrame('Frame',nil,page)
+    U.guildDateList=H.list(U.guildDates,0,0,600,300)
+    U.guildEmpty=K.EmptyState(page,{icon='members',title='',hint='',width=520})
+    U.LayoutGuild()
+    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildEmpty:Hide()
+end
+return U

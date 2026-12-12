@@ -7,7 +7,10 @@ local function scope()
 end
 local ROSTER_ECHO_GAP,ROSTER_SERVER_GAP=5,60
 local ROSTER_REQUEST_GAP,ROSTER_REFRESH_GAP=10,2
-local guild={left=false,name="",names={},ranks={},ownRank="",complete=false,loaded=false,pending=false,wantRequest=false,wantServer=false,serverAt=-math.huge,ids={},requestAt=-math.huge,refreshAt=-math.huge}
+local guild={left=false,name="",names={},ranks={},ownRank="",complete=false,loaded=false,pending=false,wantRequest=false,wantServer=false,serverAt=-math.huge,ids={},requestAt=-math.huge,refreshAt=-math.huge,
+    -- Member list for the guild page, built from the same roster read: every roster entry (other realms too), sorted.
+    members={},memberIds={},membersLoaded=false,membersComplete=false,membersRev=0,totalCount=0,onlineCount=0,motd=""}
+local MAX_GUILD_LIST=1000
 S.guildCache=guild
 local function size(t)local n=0;for _ in pairs(t or{})do n=n+1 end;return n end
 local function snapshot(source)
@@ -52,6 +55,8 @@ local function clearGuild()
     local changed=guild.name~=""or guild.loaded or next(guild.names)~=nil or guild.ownRank~=""
     guild.name,guild.names,guild.complete,guild.loaded,guild.ids="",{},false,false,{}
     guild.ranks,guild.ownRank={},""
+    if guild.membersLoaded or next(guild.members)~=nil or guild.motd~=""then guild.membersRev=guild.membersRev+1 end
+    guild.members,guild.memberIds,guild.membersLoaded,guild.membersComplete,guild.totalCount,guild.onlineCount,guild.motd={},{},false,false,0,0,""
     return changed
 end
 -- Name of the own guild: the cache first, the identity snapshot as fallback.
@@ -71,6 +76,64 @@ function S.RosterIdentity(member)
     if suffix and realmId(suffix)~=realmId(Z.me and Z.me.realm)then return nil end
     if realm~=""and realmId(realm)~=realmId(Z.me and Z.me.realm)then return nil end
     return id
+end
+-- One roster row with every value the guild page needs. A.Call passes on five values only, the class file and the
+-- online flag come later. A secret value anywhere makes the row unusable.
+local function plain(value)
+    if type(issecretvalue)=="function"then local ok,secret=pcall(issecretvalue,value);if not ok or secret then return nil,true end end
+    return value
+end
+local function rosterRow(index)
+    if type(GetGuildRosterInfo)~="function"then return nil end
+    local row={pcall(GetGuildRosterInfo,index)}
+    if not table.remove(row,1)then return nil end
+    for position=1,11 do local value,secret=plain(row[position]);if secret then return nil end end
+    return row
+end
+-- Hours since a member was last online, only when the game says so.
+local function lastOnlineHours(index)
+    if type(GetGuildRosterLastOnline)~="function"then return nil end
+    local ok,years,months,days,hours=pcall(GetGuildRosterLastOnline,index)
+    if not ok then return nil end
+    local total=0
+    for _,part in ipairs({{years,8760},{months,720},{days,24},{hours,1}})do
+        local value=plain(part[1]);if value==nil then value=0 end
+        if type(value)~="number"or value~=value or value<0 or value>1000 then return nil end
+        total=total+math.floor(value)*part[2]
+    end
+    return total
+end
+local function memberEntry(index,row)
+    local member=row[1];if type(member)~="string"or not L.Text(member,113)then return nil end
+    local id,base=L.Identity(member);if not id then return nil end
+    local own=S.RosterIdentity(member)
+    local entry={name=own and base or member,sortKey=string.lower(own and base or member),foreign=own==nil,id=own,
+        online=row[9]==true or row[9]==1,rankIndex=type(row[3])=="number"and row[3]or nil}
+    if L.Text(row[2],32)then entry.rank=row[2]end
+    if type(row[4])=="number"and row[4]>=1 and row[4]<=120 then entry.level=math.floor(row[4])end
+    local classFile=row[11];if type(classFile)=="string"and classFile:match("^%u+$")and#classFile<=16 then entry.classFile=classFile end
+    if not entry.online then entry.hours=lastOnlineHours(index)end
+    return entry
+end
+local MEMBER_FIELDS={"name","foreign","online","rank","rankIndex","level","classFile","hours"}
+local function sameMembers(a,b)
+    if#a~=#b then return false end
+    for index=1,#a do for _,field in ipairs(MEMBER_FIELDS)do if a[index][field]~=b[index][field]then return false end end end
+    return true
+end
+local function setMembers(list,total,onlineTotal,motd)
+    table.sort(list,function(a,b)
+        if a.online~=b.online then return a.online end
+        if a.sortKey~=b.sortKey then return a.sortKey<b.sortKey end
+        return a.name<b.name
+    end)
+    local online=0;for _,entry in ipairs(list)do if entry.online then online=online+1 end end
+    if type(onlineTotal)=="number"and onlineTotal>=online and onlineTotal<=total then online=onlineTotal end
+    local complete=#list==total
+    if guild.membersLoaded and guild.membersComplete==complete and guild.totalCount==total and guild.onlineCount==online and guild.motd==motd and sameMembers(guild.members,list)then return end
+    local ids={};for _,entry in ipairs(list)do if entry.id then ids[entry.id]=true end end
+    guild.members,guild.memberIds,guild.membersLoaded,guild.membersComplete,guild.totalCount,guild.onlineCount,guild.motd=list,ids,true,complete,total,online,motd
+    guild.membersRev=guild.membersRev+1
 end
 -- Reads the roster once and reports whether anything visible changed.
 function S.RefreshGuildRoster()
@@ -98,14 +161,21 @@ function S.RefreshGuildRoster()
         -- Contacts hold the old rank: send the profile (and its rank) again.
         if Z.engine and Z.engine.Publish then Z.engine:Publish() end
     end
-    local total=A.Call(GetNumGuildMembers)
+    local total,onlineTotal=A.Call(GetNumGuildMembers)
     if type(total)~="number"or total<=0 then return changed end
-    local names,ranks,count={},{},0
+    local names,ranks,count,list={},{},0,{}
     for index=1,total do
-        local member,rank=A.Call(GetGuildRosterInfo,index)
+        local row=rosterRow(index)
+        local member,rank
+        if row then member,rank=row[1],row[2]end
         local id=S.RosterIdentity(member)
         if id then names[id]=true;count=count+1;if L.Text(rank,32)then ranks[id]=rank end end
+        if row and#list<MAX_GUILD_LIST then local entry=memberEntry(index,row);if entry then list[#list+1]=entry end end
     end
+    local motd=type(GetGuildRosterMOTD)=="function"and plain(A.Call(GetGuildRosterMOTD))or nil
+    -- Shown as plain text: control characters and escape bars never reach a font string.
+    motd=type(motd)=="string"and#motd<=500 and(motd:gsub("[%z\1-\31\127]"," "):gsub("|","||"))or""
+    setMembers(list,total,onlineTotal,motd)
     if count==0 then
         -- No entry maps to a valid identity of this scope (unexpected format):
         -- treat the roster as not loaded so the profile fallback stays active.
@@ -154,8 +224,20 @@ function S.GuildTick()
     if not guild.pending then return false end
     if clock<guild.refreshAt+ROSTER_REFRESH_GAP then return false end
     guild.pending,guild.refreshAt=false,clock
+    local members=guild.membersRev
     if S.RefreshGuildRoster()then Z.MarkDirty("guild");return true end
+    -- Only the guild page reads the member list: it refreshes without touching the member list model.
+    if guild.membersRev~=members then Z.MarkDirty("guildRoster");return true end
     return false
+end
+-- Guild page (read only, cache only): the member list of the own guild, the guild message and the counts.
+-- Nothing is requested here; the list belongs to the guild of the last roster read and is empty outside a guild.
+local EMPTY_MEMBERS={}
+function S.InGuild()return S.GuildName()~=""end
+function S.GuildMembers()
+    local present=not guild.left and guild.name~=""
+    return{guild=S.GuildName(),members=present and guild.members or EMPTY_MEMBERS,loaded=present and guild.membersLoaded,complete=guild.membersComplete,
+        online=guild.onlineCount,total=guild.totalCount,motd=present and guild.motd or"",revision=guild.membersRev}
 end
 -- Roster identity of a member key, only inside the own world/faction scope.
 local function rosterName(key)
@@ -169,6 +251,18 @@ local function rosterName(key)
     else id=(L.Identity(key))end
     guild.ids[key]=id or false
     return id
+end
+-- Roster identity of a contact key (nil outside the own scope): joins ZENIAL contacts to roster entries.
+function S.KeyIdentity(key)return rosterName(key)end
+-- Guild reference of a member key for the guild page: the complete member list decides. A list with hidden offline
+-- members (or none yet) cannot rule anybody out, so the usual "same guild" answer applies then.
+function S.InGuildList(key)
+    if S.GuildName()==""then return false end
+    if key==Z.me.key then return true end
+    if guild.membersLoaded and guild.membersComplete then
+        local id=rosterName(key);return id~=nil and guild.memberIds[id]==true
+    end
+    return S.IsGuildMember(key)
 end
 -- Pure cache lookup: filtering must never request profiles or a guild roster.
 -- Forever uses one megaserver. A loaded roster decides; without one (not loaded,

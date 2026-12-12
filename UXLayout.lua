@@ -12,10 +12,11 @@ local refreshCharacters = S.refreshCharacters
 -- (U.navGroupLabels: Play, Community, Economy, PvP, Account). Settings and the optional Addon Manager sit
 -- at the bottom of the sidebar.
 local COMPANION_PAGE = 14
-local NAV_ORDER = { 9, 'group', 10, 4, 'group', 1, 'group', 2, 5, 'group', 12, 13, 'group', 6 }
+local GUILD_PAGE = 15
+local NAV_ORDER = { 9, 'group', 10, 4, 'group', 1, GUILD_PAGE, 'group', 2, 5, 'group', 12, 13, 'group', 6 }
 -- Spacing taken away in a low window, from normal to tightest: gap between entries, space above a group
 -- label, label to its first entry, and (last two steps only) the height of an entry.
-local NAV_SQUEEZE = { { 0, 0, 0, 0 }, { 1, 2, 1, 0 }, { 2, 4, 2, 0 }, { 2, 5, 3, 0 }, { 2, 7, 4, 0 }, { 2, 7, 4, 3 }, { 2, 7, 4, 5 } }
+local NAV_SQUEEZE = { { 0, 0, 0, 0 }, { 1, 2, 1, 0 }, { 2, 4, 2, 0 }, { 2, 5, 3, 0 }, { 2, 7, 4, 0 }, { 2, 7, 4, 3 }, { 2, 7, 4, 5 }, { 2, 8, 5, 5 } }
 function U.LayoutMainTabs()
     if not U.tabs or not U.frame then
         return
@@ -335,7 +336,7 @@ function U.FinishResize()
 end
 
 local PAGE_BY_KEY =
-    { members = 1, craft = 2, groups = 3, quests = 4, trade = 5, profile = 6, history = 7, addons = 8, today = 9, activities = 10, settings = 11, pvp = 12, rivalry = 13, companion = 14 }
+    { members = 1, craft = 2, groups = 3, quests = 4, trade = 5, profile = 6, history = 7, addons = 8, today = 9, activities = 10, settings = 11, pvp = 12, rivalry = 13, companion = 14, guild = 15 }
 function S.applyRoute(route)
     local section, subview = route.legacy.section, route.legacy.subview
     U.Page(route.page)
@@ -370,6 +371,8 @@ function S.applyRoute(route)
         U.SetAddonView(route.selection or U.addonIndex or 1)
     elseif section == 'rivalry' then
         U.SetRivalryView(route.view, route.selection)
+    elseif section == 'guild' then
+        U.SetGuildView(route.view)
     end
     if Z.UIState then
         Z.UIState.Route(section, subview)
@@ -418,7 +421,7 @@ function U.Page(n)
         selectNav(U.tabs[i], mainTabSelected(i, n))
     end
     updateNavPath()
-    local key = ({ 'members', 'craft', 'groups', 'quests', 'trade', 'profile', 'history', 'addons', 'today', 'activities', 'settings', 'pvp', 'rivalry', 'companion' })[n]
+    local key = ({ 'members', 'craft', 'groups', 'quests', 'trade', 'profile', 'history', 'addons', 'today', 'activities', 'settings', 'pvp', 'rivalry', 'companion', 'guild' })[n]
     if key and Z.UIState then
         Z.UIState.Route(key)
     end
@@ -681,6 +684,9 @@ function U.Refresh(all, revisionDriven)
     end
     if U.page == 13 and U.RefreshRivalryPage then
         U.RefreshRivalryPage()
+    end
+    if U.page == 15 and U.RefreshGuildPage then
+        U.RefreshGuildPage()
     end
     if all or U.page == HISTORY_PAGE then
         U.RefreshHistory()

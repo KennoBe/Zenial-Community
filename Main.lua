@@ -6,7 +6,7 @@ local uiDirty=false
 -- links, i.e. nothing the member list model reads. Their changes still refresh
 -- the visible page at once and invalidate every other view cache; only the
 -- member list model is reused. Unknown or missing kinds invalidate everything.
-local MEMBER_INDEPENDENT={guild=true,order=true,history=true,materials=true,materialOffers=true,search=true,questHelper=true,scheduled=true,party=true,whispers=true}
+local MEMBER_INDEPENDENT={guild=true,guildRoster=true,order=true,history=true,materials=true,materialOffers=true,search=true,questHelper=true,scheduled=true,party=true,whispers=true}
 function Z.MarkDirty(kind)
     Z.viewRevision=(Z.viewRevision or 0)+1
     if not MEMBER_INDEPENDENT[kind]then Z.memberRevision=(Z.memberRevision or 0)+1 end
