@@ -108,6 +108,42 @@ local function savePlan()
     return id, err
 end
 
+-- Offers for exactly one missing ingredient: saves the list, selects the ingredient and starts the offer search of
+-- the shopping lists (U.RefreshMaterialPlans -> MaterialPlanner.FindOffers). The way back is the existing context.
+local function openOffers(itemID)
+    local id, err = savePlan()
+    if not id then
+        U.Message(tr(err or 'Recipe data is unavailable.'))
+        return
+    end
+    U.materialPlanID, U.materialItemID, U.materialFindID = id, itemID, itemID
+    U.SetCraftView('materials')
+end
+V.OpenOffers = openOffers
+
+-- Rows that open offers are list cells; the others stay flat facts.
+local function weighMaterials(items)
+    for _, item in ipairs(items) do
+        if item.click then
+            item.display = K.Lines(item.text)
+        else
+            S.factRows({ item })
+        end
+    end
+    return items
+end
+
+-- Own characters with their state: online now, or the last login that is known.
+local function ownText(o)
+    local name = B.shortName(o.name)
+    if o.online then
+        return tr('%s (online)', name)
+    elseif o.lastSeen then
+        return tr('%s (last login %s)', name, S.age(o.lastSeen))
+    end
+    return tr('%s (offline)', name)
+end
+
 -- ---------------------------------------------------------------------------------------------
 -- Construction
 -- ---------------------------------------------------------------------------------------------
@@ -242,7 +278,9 @@ function V.Create(parent, browser)
     V.slot:SetPoint('TOPLEFT', 12, -12)
     V.slot:SetScript('OnEnter', showSlotTooltip)
     V.name = K.Text(V.head, '', 'heading', 'text')
-    V.name:SetPoint('TOPLEFT', 64, -23)
+    V.name:SetPoint('TOPLEFT', 64, -13)
+    V.status = K.Text(V.head, '', 'caption', 'textSoft')
+    V.status:SetPoint('TOPLEFT', 64, -36)
     -- Left: materials and the own characters.
     V.materialPane = CreateFrame('Frame', nil, parent)
     V.materialHeader = K.SectionHeader(V.materialPane, tr('Materials'))
@@ -326,7 +364,16 @@ function V:RefreshMaterials()
     st.missingItem = nil
     for _, row in ipairs(result and result.rows or {}) do
         local summary, details = S.materialRow(row, false)
-        items[#items + 1] = { icon = S.itemIcon(row.itemID) or S.NAV_ICONS.crafting, text = summary, tooltip = details }
+        local item = { icon = S.itemIcon(row.itemID) or S.NAV_ICONS.crafting, text = summary, tooltip = details }
+        if (row.missing or 0) > 0 then
+            -- A missing ingredient opens its own offers; the row is a cell then, not a flat fact.
+            local itemID = row.itemID
+            item.text = summary .. ' · ' .. tr('Find offers')
+            item.click = function()
+                openOffers(itemID)
+            end
+        end
+        items[#items + 1] = item
         if not st.missingItem and (row.missing or 0) > 0 then
             st.missingItem = row.itemID
         end
@@ -338,7 +385,7 @@ function V:RefreshMaterials()
     local width, height = list.paneWidth or 100, list.paneHeight or 100
     list:Fit(width, height, #items * MATERIAL_ROW)
     list.width, list.height = math.max(1, width - B.GUTTER), height
-    S.rows(list, S.factRows(items), MATERIAL_ROW)
+    S.rows(list, weighMaterials(items), MATERIAL_ROW)
     local inventory = P.ReadInventory()
     self.bagState:SetText(
         not inventory.known and tr('Bag contents could not be read. Unknown is not zero.')
@@ -382,16 +429,26 @@ end
 
 function V:RefreshCrafters(professionID, recipeID)
     local items, own = {}, {}
+    local known, reachable = 0, 0
     for _, c in ipairs(dir().Crafters(professionID, recipeID)) do
+        known = known + 1
         if c.own then
-            own[#own + 1] = B.shortName(c.name)
+            own[#own + 1] = c
+            if c.online then
+                reachable = reachable + 1
+            end
         else
             items[#items + 1] = c
+            if c.whisperTarget then
+                reachable = reachable + 1
+            end
         end
     end
     table.sort(own, function(a, b)
-        return string.lower(a) < string.lower(b)
+        return string.lower(a.name) < string.lower(b.name)
     end)
+    -- Recipe knowledge, reachability and stock are three states: this line names the first two, the material rows the third.
+    self.status:SetText(tr('Known by %d · %d reachable · %d offline', known, reachable, known - reachable))
     self.crafterItems = items
     self.crafterHeader:SetCount(#items)
     self.crafterEmpty:SetShown(#items == 0)
@@ -400,7 +457,11 @@ function V:RefreshCrafters(professionID, recipeID)
     self:RenderCrafters()
     self.own:SetShown(#own > 0)
     if #own > 0 then
-        self.own:SetText(tr('My characters: %s', table.concat(own, ', ')))
+        local texts = {}
+        for i, o in ipairs(own) do
+            texts[i] = ownText(o)
+        end
+        self.own:SetText(tr('My characters: %s', table.concat(texts, ', ')))
     end
 end
 
@@ -424,6 +485,7 @@ function V:Layout(width, height)
     end
     self.head:SetSize(width, HEAD_HEIGHT)
     oneLine(self.name, width - 64 - 12, 18)
+    oneLine(self.status, width - 64 - 12, 14)
     self.materialPane:ClearAllPoints()
     self.materialPane:SetPoint('TOPLEFT', 0, -top)
     self.materialPane:SetSize(materialWidth, materialHeight)

@@ -151,7 +151,7 @@ local function ownCharacters(st)
                 if id then prof[id]={rank=tonumber(row.rank)or 0,max=tonumber(row.max)or 0}end
             end
             local current=key==Z.accountCharacterKey
-            st.own[#st.own+1]={key=key,name=type(c.target)=="string"and c.target or key,own=true,online=current,classFile=current and me.classFile or nil,prof=prof}
+            st.own[#st.own+1]={key=key,name=type(c.target)=="string"and c.target or key,own=true,online=current,classFile=current and me.classFile or nil,prof=prof,lastSeen=not current and L.Int(c.lastLogin,1,4102444800)and c.lastLogin or nil}
             st.ownByKey[key]=st.own[#st.own]
         end
     end
@@ -330,7 +330,7 @@ function D.Crafters(professionID,recipeID)
             canRequest=contact.requestPeer~=nil and r.resolved==true,source=entry and entry.source,scanAt=entry and entry.scanAt,receivedAt=entry and entry.receivedAt}
     end
     for _,o in ipairs(r.ownChars)do
-        out[#out+1]={key=o.key,name=o.name,classFile=o.classFile,own=true,online=o.online,canRequest=false}
+        out[#out+1]={key=o.key,name=o.name,classFile=o.classFile,own=true,online=o.online,lastSeen=o.lastSeen,canRequest=false}
     end
     table.sort(out,byOnlineName)
     pd.crafterLists[recipeID]=out;return out

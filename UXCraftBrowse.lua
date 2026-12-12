@@ -333,7 +333,7 @@ function B.Create(parent)
     end)
     B.filter = K.Segmented(B.recipePane, {
         { key = 'all', label = tr('All') },
-        { key = 'online', label = tr('Craftable now') },
+        { key = 'online', label = tr('Reachable') },
         { key = 'mine', label = tr('I can craft') },
     }, function(key)
         B.SetMode(key)
@@ -533,7 +533,7 @@ local function renderLevel2(width, height)
             if p and p.recipes == 0 then
                 emptyTitle, emptyHint = tr('No recipes known'), tr('Lists arrive when members are online.')
             else
-                emptyTitle, emptyHint = tr('No recipe found'), tr('Try another name.')
+                emptyTitle, emptyHint = tr('No recipe found'), tr(state.mode == 'online' and 'No crafter is reachable for these recipes.' or 'Try another name.')
             end
         end
     else
