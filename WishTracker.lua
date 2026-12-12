@@ -6,7 +6,7 @@
 -- map and instance IDs, items by item ID. Own frames on UIParent, nothing protected.
 local Z,A,L=ZenialCommunity,ZenialCommunity.Adapter,ZenialCommunity.Logic
 local T,K=Z.Theme,Z.Kit
-local W={WIDTH=270,HEADER=26,ROW=40,ROWS=8,DONE_FOR=6,QUIET=8,done={},offset=0}
+local W={WIDTH=270,HEADER=26,ROW=40,ROWS=8,DONE_FOR=6,QUIET=8,PEEK=8,PEEK_HOLD=2,BUTTON=38,done={},offset=0,seen={},pending={}}
 Z.WishTracker=W
 local function tr(...)return Z.T(...)end
 
@@ -18,7 +18,7 @@ local function wish(row)
     local out={id=row.id,at=row.at,de=text(row.de),en=text(row.en),icon=L.Int(row.icon,1,2147483647)and row.icon or nil,q=L.Int(row.q,0,7)and row.q or nil,level=L.Int(row.level,1,60)and row.level or nil,src={}}
     for _,place in ipairs(type(row.src)=="table"and row.src or{})do
         if #out.src<8 and type(place)=="table"and text(place.de)and text(place.en)then
-            out.src[#out.src+1]={de=place.de,en=place.en,m=L.Int(place.m,1,1000000)and place.m or nil,i=L.Int(place.i,1,1000000)and place.i or nil}
+            out.src[#out.src+1]={de=place.de,en=place.en,m=L.Int(place.m,1,1000000)and place.m or nil,i=L.Int(place.i,1,1000000)and place.i or nil,quest=L.Int(place.quest,1,10000000)and place.quest or nil}
         end
     end
     return out
@@ -49,6 +49,7 @@ function W.Initialize()
     -- What the character already has right after loading is ticked off without a notice.
     W.quietUntil=A.Clock()+W.QUIET
     W.Check()
+    W.Track()
 end
 
 -- The wishes that are still open: a star set again after the item was received opens it again.
@@ -117,6 +118,7 @@ function W.Here()
     return maps,instance
 end
 -- The lines of the window: what was just received, then what is here, then what the character can wear, by level.
+local function onQuest(id)return A.Call(C_QuestLog and C_QuestLog.IsOnQuest,id)==true end
 function W.Lines()
     local out,maps,instance={},W.Here()
     local level=A.Call(UnitLevel,"player");level=A.Safe(level)and type(level)=="number"and level or 60
@@ -125,7 +127,7 @@ function W.Lines()
     for _,entry in ipairs(W.Open())do
         local line={entry=entry,high=entry.level and entry.level>level or false}
         for _,place in ipairs(entry.src)do
-            if place.m and maps[place.m]or place.i and place.i==instance then line.here=true;line.place=german()and place.de or place.en;break end
+            if place.m and maps[place.m]or place.i and place.i==instance or place.quest and onQuest(place.quest)then line.here=true;line.place=german()and place.de or place.en;break end
         end
         if not line.place then local first=entry.src[1];line.place=first and(german()and first.de or first.en)or tr("Source unknown")end
         open[#open+1]=line
@@ -156,20 +158,23 @@ function W.Toggle()
 end
 
 -- ---- Window ----
+-- The window and the small button share one anchor point (top centre, or top right by default), so the button
+-- does not jump when the list opens or closes.
 local function place()
-    local f,pos=W.window,Z.ui and Z.ui.wishPos
-    f:ClearAllPoints()
-    if pos then f:SetPoint("TOP",UIParent,"CENTER",pos.x,pos.y)
-    -- Right half, beside the quest tracker: clear of the Companion strip at the top left.
-    else f:SetPoint("TOPRIGHT",UIParent,"RIGHT",-290,140)end
+    local pos=Z.ui and Z.ui.wishPos
+    for _,f in ipairs({W.window,W.button})do
+        f:ClearAllPoints()
+        if pos then f:SetPoint("TOP",UIParent,"CENTER",pos.x,pos.y)
+        -- Right half, beside the quest tracker: clear of the Companion strip at the top left.
+        else f:SetPoint("TOPRIGHT",UIParent,"RIGHT",-290,140)end
+    end
 end
-local function savePlace()
-    local f=W.window
+local function savePlace(f,width)
     if type(f.GetLeft)=="function"and type(f.GetTop)=="function"then
         local left,top=A.Call(f.GetLeft,f),A.Call(f.GetTop,f)
         local ok,x,y=pcall(UIParent.GetCenter,UIParent)
         if ok and A.Safe(left,top,x,y)and type(left)=="number"and type(top)=="number"and type(x)=="number"and Z.ui then
-            Z.ui.wishPos={x=math.floor(left+W.WIDTH/2-x+.5),y=math.floor(top-y+.5)}
+            Z.ui.wishPos={x=math.floor(left+width/2-x+.5),y=math.floor(top-y+.5)}
         end
     end
     place()
@@ -208,20 +213,69 @@ local function build()
     head.title=K.Text(head,tr("Wish list"),"body","goldBright");head.title:SetPoint("LEFT",10,0)
     head.count=K.Text(head,"","caption","dim");head.count:SetPoint("LEFT",head.title,"RIGHT",8,0)
     head:SetScript("OnDragStart",function()f:StartMoving()end)
-    head:SetScript("OnDragStop",function()f:StopMovingOrSizing();savePlace()end)
-    head:SetScript("OnClick",function()if Z.ui then Z.ui.wishCollapsed=not Z.ui.wishCollapsed end;W.Refresh()end)
+    head:SetScript("OnDragStop",function()f:StopMovingOrSizing();savePlace(f,W.WIDTH)end)
+    -- A click on the head ends a short automatic opening and folds the list; otherwise it folds or unfolds as saved.
+    head:SetScript("OnClick",function()
+        if W.peekUntil then W.EndPeek(true);return end
+        if Z.ui then Z.ui.wishCollapsed=not Z.ui.wishCollapsed end;W.Refresh()
+    end)
     f.close=K.IconButton(head,"close",20,function()W.Toggle()end,tr("Close"));f.close:SetPoint("RIGHT",head,"RIGHT",-4,0)
     f.more=K.Text(f,"","caption","dim");f.more:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",10,5)
     f:SetScript("OnMouseWheel",function(_,delta)W.offset=W.offset-delta;W.Refresh()end)
     f:Hide();place()
     return f
 end
+-- Folded: only a small square with the star and the number of open wishes; gold when one can be found here.
+local function buildButton()
+    if W.button then return W.button end
+    if not(T and K and type(CreateFrame)=="function"and UIParent and build())then return nil end
+    local b=K.Card(UIParent,"raised");W.button=b
+    b:SetSize(W.BUTTON,W.BUTTON);b:SetFrameStrata("MEDIUM");b:SetClampedToScreen(true);b:SetMovable(true)
+    b.glow=b:CreateTexture(nil,"BORDER");b.glow:SetAllPoints(b);T.Tint(b.glow,"SetColorTexture","gold",.18)
+    b.corners=K.Corners(b,"gold",7)
+    b.star=K.Icon(b,"star",20,"dim");b.star:SetPoint("TOP",b,"TOP",0,-4)
+    b.count=K.Text(b,"","caption","text");b.count:SetPoint("BOTTOM",b,"BOTTOM",0,4)
+    -- The card is a plain frame and takes no clicks: a button over it clicks, drags and shows the tooltip.
+    local hit=CreateFrame("Button",nil,b);b.hit=hit;hit:SetAllPoints(b);hit:RegisterForClicks("LeftButtonUp");hit:RegisterForDrag("LeftButton")
+    hit:SetScript("OnDragStart",function()b.dragged=true;b:StartMoving()end)
+    hit:SetScript("OnDragStop",function()b:StopMovingOrSizing();savePlace(b,W.BUTTON)end)
+    hit:SetScript("OnClick",function()
+        if b.dragged then b.dragged=nil;return end
+        if Z.ui then Z.ui.wishCollapsed=false end;hideTooltip();W.Refresh()
+    end)
+    hit:SetScript("OnEnter",function(self)
+        if GameTooltip and GameTooltip.SetOwner and GameTooltip.SetText then
+            GameTooltip:SetOwner(self,"ANCHOR_LEFT");GameTooltip:SetText(tr("Wish list").." ("..(b.open or 0)..")");if GameTooltip.Show then GameTooltip:Show()end
+        end
+    end)
+    hit:SetScript("OnLeave",hideTooltip)
+    b:Hide();place()
+    return b
+end
 function W.Refresh()
     if not W.store then return end
     local lines,open=W.Lines()
-    if #lines==0 or not W.Enabled()then if W.window then W.window:Hide()end;return end
+    if #lines==0 or not W.Enabled()then
+        if W.window then W.window:Hide()end
+        if W.button then W.button:Hide()end
+        return
+    end
     local f=build();if not f then return end
-    local collapsed=Z.ui and Z.ui.wishCollapsed==true and #W.done==0
+    local collapsed=Z.ui and Z.ui.wishCollapsed==true and #W.done==0 and not W.peekUntil
+    if collapsed then
+        local b=buildButton()
+        if b then
+            local here=false
+            for _,line in ipairs(lines)do if line.here then here=true;break end end
+            b.open=open;b.count:SetText(tostring(open))
+            T.Tint(b,"SetBackdropBorderColor",here and"gold"or"highlight");T.Tint(b.star,"SetVertexColor",here and"goldBright"or"dim")
+            b.glow:SetShown(here)
+            for _,piece in ipairs(b.corners)do piece:SetShown(here)end
+            for _,r in ipairs(W.rows)do r:Hide()end
+            f.more:SetShown(false);f:Hide();b:Show();return
+        end
+    end
+    if W.button then W.button:Hide()end
     W.offset=math.max(0,math.min(W.offset,#lines-W.ROWS))
     local shown=collapsed and 0 or math.min(W.ROWS,#lines)
     for index=1,math.max(shown,#W.rows)do
@@ -248,10 +302,61 @@ function W.Refresh()
     f:Show()
 end
 
+-- ---- Short opening when a wish becomes reachable ----
+-- A wish that turns from "not here" to "here" (zone, instance or quest) opens a folded list for a few seconds,
+-- once per arrival. The saved folded state stays as it is.
+local ticker=CreateFrame("Frame");W.ticker=ticker
+local function over()
+    local f=W.window
+    return f and type(f.IsMouseOver)=="function"and A.Call(f.IsMouseOver,f)==true
+end
+local function peekTick()
+    local now=A.Clock()
+    if over()then W.peekUntil=math.max(W.peekUntil or 0,now+W.PEEK_HOLD)end
+    if now>=(W.peekUntil or 0)then W.EndPeek()end
+end
+function W.EndPeek(fold)
+    W.peekUntil=nil;ticker:SetScript("OnUpdate",nil)
+    if fold and Z.ui then Z.ui.wishCollapsed=true end
+    W.Refresh()
+end
+function W.Peek()
+    if not W.Enabled()or not(Z.ui and Z.ui.wishCollapsed==true)or #W.done>0 then return end
+    W.peekUntil=A.Clock()+W.PEEK;ticker:SetScript("OnUpdate",peekTick);W.Refresh()
+end
+function W.UsesQuests()
+    for _,entry in ipairs(W.Open())do for _,place in ipairs(entry.src)do if place.quest then return true end end end
+    return false
+end
+function W.Track()
+    if not W.store then return end
+    local lines=W.Lines();local now,fresh={},{}
+    for _,line in ipairs(lines)do
+        if line.here and not line.done then
+            now[line.entry.id]=true
+            if not W.seen[line.entry.id]then fresh[#fresh+1]=line.entry.id end
+        end
+    end
+    W.seen=now
+    for id in pairs(W.pending)do if not now[id]then W.pending[id]=nil end end
+    if A.Clock()>=(W.quietUntil or 0)and W.Enabled()and fresh[1]then
+        if A.Call(InCombatLockdown)==true then for _,id in ipairs(fresh)do W.pending[id]=true end
+        else W.Peek()end
+    end
+    W.Refresh()
+end
+local function afterCombat()
+    if next(W.pending)==nil then return end
+    local fresh=false
+    for _,line in ipairs((W.Lines()))do if line.here and W.pending[line.entry.id]then fresh=true end end
+    W.pending={}
+    if fresh then W.Peek()end
+end
+
 -- ---- Events ----
 local driver=CreateFrame("Frame");W.driver=driver
 local CHECKS={BAG_UPDATE_DELAYED=true,PLAYER_EQUIPMENT_CHANGED=true}
-for _,event in ipairs({"BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","ZONE_CHANGED_INDOORS","PLAYER_LEVEL_UP"})do pcall(driver.RegisterEvent,driver,event)end
+for _,event in ipairs({"BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","ZONE_CHANGED_INDOORS","PLAYER_LEVEL_UP","QUEST_ACCEPTED","QUEST_REMOVED","QUEST_TURNED_IN","QUEST_LOG_UPDATE","PLAYER_REGEN_ENABLED"})do pcall(driver.RegisterEvent,driver,event)end
 local function expire()
     local now,kept=A.Clock(),{}
     for _,entry in ipairs(W.done)do if entry.untilAt>now then kept[#kept+1]=entry end end
@@ -265,6 +370,12 @@ driver:SetScript("OnEvent",function(_,event)
     if CHECKS[event]then
         W.Check()
         if #W.done>0 then driver:SetScript("OnUpdate",expire)end
-    else W.Refresh()end
+    elseif event=="PLAYER_REGEN_ENABLED"then afterCombat();W.Refresh()
+    elseif event=="QUEST_LOG_UPDATE"then
+        -- Only the follow-up of an accepted, removed or handed-in quest that a wish depends on; the event itself is frequent.
+        if W.questDirty then W.questDirty=nil;W.Track()end
+    elseif event=="QUEST_ACCEPTED"or event=="QUEST_REMOVED"or event=="QUEST_TURNED_IN"then
+        if W.UsesQuests()then W.questDirty=true;W.Track()end
+    else W.Track()end
 end)
 return W
