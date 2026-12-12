@@ -1321,7 +1321,7 @@ local function addSection(items, text, rows, emptyText, limit, opts)
             emptyText = tr(filters and FP and FP.SeekerFilterOn() and 'Nothing matches your filters.' or 'Nobody with this role is looking right now.')
         end
     elseif opts ~= nil and (opts.cut or 0) > 0 and #rows == 0 then
-        emptyText = tr('Nothing matches your filters.')
+        emptyText = U.FinderPublic and U.FinderPublic.FilterEmpty() or tr('Nothing matches your filters.')
     end
     items[#items + 1] = { type = 'section', text = text, count = #rows, seekerRoles = seekerRoles }
     if #rows == 0 then
@@ -1735,7 +1735,7 @@ local function renderCategory(snap, top, width, height)
         public, loaded, publicCut = U.FinderPublic.CategoryRows()
     end
     if public then
-        addSection(items, tr('Public groups'), public, tr(loaded and 'No public group is listed right now.' or 'Load the public groups to see what is listed in the game.'), nil, { cut = publicCut })
+        addSection(items, tr('Public groups'), public, U.FinderPublic.EmptyText(publicCut, tr('No public group is listed right now.')), nil, { cut = publicCut })
     end
     F.stream:ClearAllPoints()
     F.stream:SetPoint('TOPLEFT', 0, -top)
@@ -1843,7 +1843,8 @@ local function renderDetail(snap, top, width, height)
     local columnWidth = math.floor((width - GAP) / 2)
     local listHeight = math.max(60, height - y)
     local left, right = {}, {}
-    addSection(left, tr('Open groups'), groups, tr('No group is open for this instance. Create one, or look for a group and let others find you.'), nil, { cut = groupsCut })
+    local noGroups = tr('No group is open for this instance. Create one, or look for a group and let others find you.')
+    addSection(left, tr('Open groups'), groups, FP and FP.EmptyText(groupsCut, noGroups) or noGroups, nil, { cut = groupsCut })
     if #stats.rows.planned > 0 then
         addSection(left, tr('Planned'), stats.rows.planned)
     end

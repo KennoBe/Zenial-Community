@@ -97,6 +97,92 @@ local function busiest(snap, limit)
     return list
 end
 
+-- Open requests of an own entry: the own group (applications) or an own planned group (participants asking).
+local function openRequests(r)
+    if r.kind == 'EVENT' then
+        local n = 0
+        for _, p in pairs(r.data and r.data.participants or {}) do
+            if p.state == 'REQUESTED' then
+                n = n + 1
+            end
+        end
+        return n
+    end
+    return (L.ApplicationCounts(Z.db, 'group', r.id))
+end
+
+-- The own entry that has requests to work through. With several, the one that starts first (an own live group
+-- started already, so it comes before a planned one); equal starts fall back to the key.
+function S.RequestTarget(snap)
+    if not snap or not snap.own then
+        return nil
+    end
+    local best
+    local function consider(r)
+        if r and r.own and openRequests(r) > 0 then
+            if not best or r.startsAt < best.startsAt or (r.startsAt == best.startsAt and r.key < best.key) then
+                best = r
+            end
+        end
+    end
+    consider(snap.own.group)
+    for _, r in ipairs(snap.planned or {}) do
+        if r.kind == 'EVENT' then
+            consider(r)
+        end
+    end
+    return best
+end
+
+-- The next planned group that is the player's own or that the player has signed up for.
+function S.NextAppointment(snap)
+    local best
+    for _, r in ipairs(snap and snap.planned or {}) do
+        local state = type(r.application) == 'table' and r.application.state
+        if r.kind == 'EVENT' and (r.own or state == 'CONFIRMED' or state == 'WAITLIST' or state == 'REQUESTED') then
+            if not best or r.startsAt < best.startsAt or (r.startsAt == best.startsAt and r.key < best.key) then
+                best = r
+            end
+        end
+    end
+    return best
+end
+
+-- What the status card shows, most pressing first: waiting requests, next appointment, own group or search.
+function S.Priority(snap)
+    local row = S.RequestTarget(snap)
+    if row then
+        return { kind = 'requests', over = 'Requests waiting for you', line = Z.Locale.Activity(row.title) .. ' · ' .. openRequests(row), open = function()
+            U.OpenActivity(row.key)
+        end }
+    end
+    row = S.NextAppointment(snap)
+    if row then
+        return { kind = 'appointment', over = 'Next appointment', line = Z.Locale.Activity(row.title) .. ' · ' .. Z.ScheduleTime.Format(row.startsAt), open = function()
+            U.OpenActivity(row.key)
+        end }
+    end
+    local group, search = snap and snap.own.group, snap and snap.own.search
+    if group or search then
+        local names = {}
+        if group then
+            names[1] = Z.Locale.Activity(group.title)
+        else
+            for index, id in ipairs(C.SearchActivities(search.data)) do
+                names[index] = Z.Locale.Activity(id)
+            end
+        end
+        return { kind = group and 'group' or 'search', over = group and 'My Group' or 'My search', line = table.concat(names, ' · '), open = function()
+            if search and not group and C.Get(search.title) then
+                U.OpenFinderActivity(search.title)
+            else
+                U.Navigate('activities', 'now')
+            end
+        end }
+    end
+    return nil
+end
+
 local TILES = {
     { key = 'online', icon = 'members', label = 'Members online', go = function()
         U.Navigate('members')
@@ -108,14 +194,14 @@ local TILES = {
         U.Navigate('activities', 'now')
     end },
     { key = 'planned', icon = 'calendar', label = 'Planned groups', go = function()
-        U.Navigate('activities', 'now')
+        U.Navigate('activities', 'planned')
     end },
 }
 local SMALL = {
     { key = 'requests', icon = 'invite', label = 'Requests waiting for you', go = function()
-        local snap = S.figures and S.figures.snapshot
-        if snap and snap.own.group then
-            U.OpenActivity(snap.own.group.key)
+        local row = S.RequestTarget(S.figures and S.figures.snapshot)
+        if row then
+            U.OpenActivity(row.key)
         else
             U.Navigate('activities', 'now')
         end
@@ -127,7 +213,7 @@ local SMALL = {
         U.Navigate('activities', 'now')
     end },
     { key = 'partners', icon = 'quests', label = 'Players with quests in common', go = function()
-        U.Navigate('activities', 'quests')
+        U.Navigate('quests', 'shared')
     end },
 }
 local LINKS = {
@@ -189,12 +275,11 @@ function U.CreateStart()
     S.status.line:SetHeight(15)
     call(S.status.line, 'SetWordWrap', false)
     S.status.open = T.Button(S.status, tr('Show'), 130, 24, function()
-        local snap = S.figures and S.figures.snapshot
-        local search = snap and snap.own.search
-        if search and C.Get(search.title) then
-            U.OpenFinderActivity(search.title)
+        local item = S.status.item
+        if item and item.open then
+            item.open()
         else
-            U.Navigate('activities', 'now')
+            U.OpenFinderCreate(nil)
         end
     end, 'secondary')
     S.status.open:SetPoint('RIGHT', -10, 0)
@@ -247,20 +332,22 @@ function U.RefreshStart(layoutOnly)
     S.scope:SetWidth(width - 4)
     S.scope:SetHeight(13)
     local y = 168
-    -- Own group or own search, one line.
-    local group, search = snap.own.group, snap.own.search
-    S.status:SetShown(group ~= nil or search ~= nil)
-    if group or search then
-        local names = {}
-        if group then
-            names[1] = Z.Locale.Activity(group.title)
+    -- Status card, one line: what matters most for the player; with nothing at all, a way to a group.
+    local item = S.Priority(snap)
+    local busy = busiest(snap, 4)
+    local show = item ~= nil or #busy == 0
+    S.status:SetShown(show)
+    if show then
+        S.status.item = item
+        if item then
+            S.status.over:SetText(K.Upper(tr(item.over)))
+            S.status.line:SetText(item.line)
+            S.status.open:SetText(tr('Show'))
         else
-            for index, id in ipairs(C.SearchActivities(search.data)) do
-                names[index] = Z.Locale.Activity(id)
-            end
+            S.status.over:SetText(K.Upper(tr('Today')))
+            S.status.line:SetText(tr('No group yet'))
+            S.status.open:SetText(tr('Create group'))
         end
-        S.status.over:SetText(K.Upper(tr(group and 'My Group' or 'My search')))
-        S.status.line:SetText(table.concat(names, ' · '))
         S.status.line:SetWidth(math.max(80, width - 170))
         S.status:ClearAllPoints()
         S.status:SetPoint('TOPLEFT', 0, -y)
@@ -272,7 +359,6 @@ function U.RefreshStart(layoutOnly)
     S.header:SetWidth(width)
     y = y + 26
     local footer = 34
-    local busy = busiest(snap, 4)
     local tileHeight = math.min(math.floor(tileWidth * 9 / 16), math.max(60, height - y - footer - 8))
     for index = 1, 4 do
         local item = busy[index]

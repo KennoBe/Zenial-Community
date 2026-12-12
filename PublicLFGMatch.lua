@@ -237,13 +237,13 @@ function Q.SeekerKept(f, level, class)
 end
 
 -- Local filter "Only fitting" and the group filters of the bar (filters.group, filters.styleValue). The own group
--- always stays. A second result 'FILTER' says that the group filters hid it.
+-- always stays. A second result says what hid it: 'FITTING' for "Only fitting", 'FILTER' for the group filters.
 function Q.Passes(view, fit, filters)
     if view.own then
         return true
     end
     if filters.fitting and (fit.tier == 'POOR' or fit.tier == 'FULL') then
-        return false
+        return false, 'FITTING'
     end
     if filters.group and not Q.GroupKept(view, filters.group, filters.styleValue) then
         return false, 'FILTER'

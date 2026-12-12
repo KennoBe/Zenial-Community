@@ -1342,6 +1342,13 @@ DE["Nobody is looking for this instance right now."]="Gerade sucht niemand für 
 
 DE["Close group"]="Gruppe schließen"
 DE["My search"]="Meine Suche"
+DE["Next appointment"]="Nächster Termin"
+DE["No group yet"]="Noch keine Gruppe"
+DE["The public search is still running. Groups appear here when it is done."]="Die öffentliche Suche läuft noch."
+DE["Public groups are not loaded yet. Click Refresh to search."]="Öffentliche Gruppen sind noch nicht geladen. Klicke auf Aktualisieren."
+DE["Not all public groups were checked yet. Click Refresh."]="Noch nicht alle öffentlichen Gruppen geprüft. Klicke auf Aktualisieren."
+DE["Nothing matches your filters. Reset them under \"More filters\"."]="Nichts passt zu deinen Filtern. Zurücksetzen unter „Weitere Filter“."
+DE["No group fits your roles. Switch off \"Only fitting\" to see all."]="Keine Gruppe passt zu deinen Rollen. Schalte „Nur passende“ aus."
 
 DE["Show instance"]="Instanz anzeigen"
 DE["My requests"]="Meine Anfragen"

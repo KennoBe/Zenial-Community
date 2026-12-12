@@ -206,6 +206,16 @@ function FP.FilterCount()
     return n
 end
 
+-- The text of an empty list that the filters emptied: what to change.
+function FP.FilterEmpty()
+    if FP.barOn and Q.GroupFilterActive(FP.Filter()) then
+        return tr('Nothing matches your filters. Reset them under "More filters".')
+    elseif FP.Fitting() then
+        return tr('No group fits your roles. Switch off "Only fitting" to see all.')
+    end
+    return tr('Nothing matches your filters.')
+end
+
 -- Back to no filter; the language of the search stays as it is.
 function FP.ResetFilters()
     if Z.uiCharacter then
@@ -489,6 +499,42 @@ function FP.Status()
         text = text .. ' · ' .. tr('only part of the entries')
     end
     return text, true
+end
+
+-- Why a list of groups is empty, in words, when the public search takes part. Four cases that need a different next
+-- step: the filters hid everything (reset them), the search is running or was not done yet (wait, or refresh),
+-- the list is only partly searched (refresh) and the list was searched completely (the default text: create a
+-- group or look for one). Reads state only; never starts a search.
+-- cut: how many groups the filters of the bar hid. default: the text of a completely searched empty list.
+function FP.EmptyText(cut, default)
+    if not FP.Active() or FP.Source() == 'ZENIAL' then
+        return (cut or 0) > 0 and FP.FilterEmpty() or default
+    end
+    if (cut or 0) > 0 then
+        return FP.FilterEmpty()
+    end
+    local query = FP.Query()
+    if not query then
+        return default
+    end
+    if P.State().phase == 'SEARCHING' then
+        return tr('The public search is still running. Groups appear here when it is done.')
+    end
+    local _, info = listing()
+    if not info then
+        local text = FP.Status()
+        if text == tr('Public groups are not loaded yet.') then
+            return tr('Public groups are not loaded yet. Click Refresh to search.')
+        end
+        return text
+    end
+    if languagePart(info.signature) ~= languagePart(P.Signature(query)) then
+        return (FP.Status())
+    end
+    if not info.complete then
+        return tr('Not all public groups were checked yet. Click Refresh.')
+    end
+    return default
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -1362,6 +1408,9 @@ function FP.Describe(row, context)
                 d.roles = paint('dim', tr('Needed') .. ': ') .. K.Roles(wanted)
             elseif remaining then
                 d.roles = paint('dim', tr('Group is full'))
+            else
+                -- The client told who is in the group but not what it still needs: unknown, not guessed.
+                d.roles = paint('dim', tr('Role needs unknown'))
             end
         elseif counts then
             -- A raid or a group without a fixed size: how many of each role are there.
@@ -1618,7 +1667,7 @@ function FP.Merge(rows, activity, sort)
             if kept then
                 FP.fits[entry.view.key] = entry.fit
                 out[#out + 1] = entry.row
-            elseif why == 'FILTER' then
+            elseif why == 'FILTER' or why == 'FITTING' then
                 cut = cut + 1
             end
         end
