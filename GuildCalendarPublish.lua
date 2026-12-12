@@ -1,6 +1,8 @@
 -- Publishes an own ZENIAL scheduled event as a guild event in the WoW calendar (C_Calendar). Only on a click, never
--- automatically. The entry is found again through a language independent marker "[Z:<event id>]" at the end of its
--- description (fallback without readable description: title + start time + creator). "Entered" is shown only after the
+-- automatically. The entry is found again only from the calendar list (GetDayEvent): by its native eventID, else by
+-- title + start time + creator. No event is opened to search (OpenEvent changes the event the player has open and its
+-- data arrives later); the marker "[Z:<event id>]" at the end of the description stays as a note for the player.
+-- Nothing is written before the calendar list has been loaded since login. "Entered" is shown only after the
 -- calendar list has been read back and contains the entry with the expected title and start; the native reference
 -- (eventID and date) is kept locally at the ZENIAL event and counts only for the guild it was made in.
 local Z=ZenialCommunity
@@ -11,7 +13,8 @@ local TYPES={GUILD_EVENT=true,GUILD_ANNOUNCEMENT=true}
 local CREATORS={'CreateGuildSignUpEvent','CreateGuildAnnouncementEvent','CreateGuildAnnouncement'}
 local REQUIRED={'GetMonthInfo','GetNumDayEvents','GetDayEvent','OpenEvent','AddEvent','UpdateEvent','EventSetTitle','EventSetDescription','EventSetDate','EventSetTime'}
 local ERROR_EVENTS={'CALENDAR_UPDATE_ERROR','CALENDAR_UPDATE_ERROR_WITH_COUNT','CALENDAR_UPDATE_ERROR_WITH_PLAYER_NAME'}
-P.pending={};P.result={}
+P.pending={};P.result={};P.notFound={}
+P.listLoaded=false
 local busy=false
 
 -- Calendar access ----------------------------------------------------------------------------------------------------
@@ -56,7 +59,9 @@ end
 function P.RealmCivil(startsAt)
     local y,m,d,h,mi=realmNow();if not y then return nil end
     local base=T.Epoch({year=y,month=m,day=d,hour=h,min=mi,sec=0});local now=A.Now();if not base or now==0 then return nil end
-    local c=T.UTC(base+startsAt-math.floor(now/60)*60)
+    -- The realm clock and the local clock differ by whole zone steps; a clock that is some seconds off must not move the minute.
+    local offset=math.floor((base-now)/900+0.5)*900
+    local c=T.UTC(startsAt+offset)
     return c and{year=c.year,month=c.month,day=c.day,hour=c.hour,min=c.min}or nil
 end
 
@@ -94,16 +99,15 @@ local function startMatches(t,c)
 end
 
 -- Finding the entry --------------------------------------------------------------------------------------------------
--- Looks through the months of the expected start and of the saved reference: first by the native eventID, then by
--- the marker in the description (events the player created are opened one by one, at most MAX_OPEN).
--- Returns the entry, or nil and a reason when the calendar cannot be read.
+-- Looks through the months of the expected start and of the saved reference in the loaded list only: first by the native
+-- eventID, then by title + start time + creator. Returns the entry, or nil and a reason when the calendar cannot be read.
 local function find(e,expected,ref)
     local shown=read('GetMonthInfo',0)
     if not(A.PublicTable(shown)and shown.year and shown.month)then return nil,'unreadable'end
     local months,seen={},{}
     local function add(y,m)local k=y*12+m-1;if not seen[k]then seen[k]=true;months[#months+1]=k end end
     add(expected.year,expected.month);if ref then add(ref.year,ref.month)end
-    local mark,opened,hit=marker(e.id),0,nil
+    local byID,byTitle
     for _,k in ipairs(months)do
         local my,mm=math.floor(k/12),k%12+1
         local offset=my*12+mm-(shown.year*12+shown.month)
@@ -113,24 +117,14 @@ local function find(e,expected,ref)
             for index=1,math.min(count,30)do
                 local ev=read('GetDayEvent',offset,d,index)
                 if A.PublicTable(ev)and TYPES[ev.calendarType]and ev.sequenceType~='ONGOING'and ev.sequenceType~='END'then
-                    local via
-                    if ref and ref.eventID and ev.eventID==ref.eventID then via='id'
-                    elseif mine(ev)and opened<MAX_OPEN then
-                        opened=opened+1
-                        local info2=call('OpenEvent',offset,d,index)and read('GetEventInfo')or nil
-                        if A.PublicTable(info2)and type(info2.description)=='string'then
-                            if info2.description:find(mark,1,true)then via='marker'end
-                        elseif clean(ev.title)==expected.title and startMatches(ev.startTime,expected)then via='title'end
-                    end
-                    if via then hit={offset=offset,day=d,index=index,eventID=ev.eventID,title=clean(ev.title),startTime=ev.startTime,via=via};break end
+                    local hit={offset=offset,day=d,index=index,eventID=ev.eventID,title=clean(ev.title),startTime=ev.startTime}
+                    if ref and ref.eventID and ev.eventID==ref.eventID then hit.via='id';byID=byID or hit
+                    elseif not byTitle and mine(ev)and hit.title==expected.title and startMatches(ev.startTime,expected)then hit.via='title';byTitle=hit end
                 end
             end
-            if hit then break end
         end
-        if hit then break end
     end
-    if opened>0 and not hit then call('CloseEvent')end
-    return hit
+    return byID or byTitle
 end
 local function matches(found,expected)return found~=nil and found.title==expected.title and startMatches(found.startTime,expected)end
 P.Find=function(e)
@@ -193,8 +187,11 @@ function P.Check(listEvent,timeoutOnly)
     busy=false
     if not ok then error(err,0)end
 end
+-- Only an error that follows an own pending action counts; errors of the player's own calendar use stay untouched.
 local function onError()
-    for id in pairs(P.pending)do finish(id,'FAILED')end
+    if not next(P.pending)then return end
+    local ids={};for id in pairs(P.pending)do ids[#ids+1]=id end
+    for _,id in ipairs(ids)do finish(id,'FAILED')end
     P.OpenCalendar()
 end
 local events
@@ -205,7 +202,7 @@ local function listen()
     local function register(name)if pcall(events.RegisterEvent,events,name)then any=true end end
     register('CALENDAR_UPDATE_EVENT_LIST');for _,name in ipairs(ERROR_EVENTS)do register(name)end
     if any then events:SetScript('OnEvent',function(_,event)
-        if event=='CALENDAR_UPDATE_EVENT_LIST'then P.Check(true)else onError()end
+        if event=='CALENDAR_UPDATE_EVENT_LIST'then P.listLoaded=true;P.Check(true)else onError()end
     end)end
 end
 listen()
@@ -233,17 +230,40 @@ local function begin(e,mode,expected,guild)
     arm();changed()
 end
 local function fail(reason)P.OpenCalendar();return false,reason end
+local LOADING='The calendar is loading. Click again in a moment.'
+local NOT_FOUND='Guild calendar: entry not found. Check the calendar, then click again to enter it anew.'
+local NOT_CONFIRMED='Guild calendar: not confirmed. Check the calendar.'
+-- Opens the already identified entry for editing and checks that it is the one meant (when the game answers at once).
+local function openTarget(found)
+    if not call('OpenEvent',found.offset,found.day,found.index)then return false end
+    local info=read('GetEventInfo')
+    if A.PublicTable(info)then
+        if type(info.title)=='string'and clean(info.title)~=found.title then return false end
+        if A.PublicTable(info.time)and A.PublicTable(found.startTime)and not startMatches(info.time,{year=found.startTime.year,month=found.startTime.month,day=found.startTime.monthDay,hour=found.startTime.hour,min=found.startTime.minute})then return false end
+    end
+    return true
+end
 function P.Publish(e)
     local expected=expectation(e);if not expected then return fail('The calendar time is unavailable.')end
     local guild=guildName();if not guild then return false end
     local ok,why=P.Rights();if not ok then return fail(why)end
     call('OpenCalendar')
-    local found,unreadable=find(e,expected,P.Ref(e))
+    -- The list arrives after the request; nothing is written before it has been loaded since login.
+    if not P.listLoaded then return false,LOADING end
+    local ref=P.Ref(e)
+    local found,unreadable=find(e,expected,ref)
     if unreadable then return fail('The calendar is not loaded yet. Open it once and try again.')end
+    if not found and ref then
+        -- A saved entry that is not in the list is never replaced automatically: look first, enter anew on the next click.
+        local flag=P.notFound[e.id]
+        if not(flag and flag.guild==guild)then P.notFound[e.id]={guild=guild};changed();return fail(NOT_FOUND)end
+        e.guildCalendar=nil;P.notFound[e.id]=nil
+    end
+    P.notFound[e.id]=nil
     if found then
         local can=has('ContextMenuEventCanEdit')and read('ContextMenuEventCanEdit',found.offset,found.day,found.index)
         if has('ContextMenuEventCanEdit')and can~=true then return fail('The calendar does not allow you to create this event.')end
-        if not call('OpenEvent',found.offset,found.day,found.index)then return fail('The calendar does not allow you to create this event.')end
+        if not openTarget(found)then call('CloseEvent');return fail(NOT_CONFIRMED)end
     else
         local created=false
         for _,name in ipairs(CREATORS)do if has(name)then created=call(name);break end end
@@ -261,15 +281,17 @@ function P.Remove(e)
     local ref=P.Ref(e);if not ref then return false end
     local expected=expectation(e)or{title='',year=ref.year,month=ref.month,day=ref.day,hour=ref.hour,min=ref.min}
     call('OpenCalendar')
+    if not P.listLoaded then return false,LOADING end
     local found,unreadable=find(e,expected,ref)
     if unreadable then return fail('The calendar is not loaded yet. Open it once and try again.')end
-    if not found then e.guildCalendar=nil;P.result[e.id]=nil;changed();return true,'Removed from the guild calendar.'end
+    if not found then e.guildCalendar=nil;P.result[e.id]=nil;P.notFound[e.id]=nil;changed();return true,'Removed from the guild calendar.'end
     local done=false
     if has('ContextMenuSelectEvent')and has('ContextMenuEventRemove')then
         if has('ContextMenuEventCanRemove')and read('ContextMenuEventCanRemove',found.offset,found.day,found.index)~=true then return fail('The calendar does not allow you to remove this entry.')end
         done=call('ContextMenuSelectEvent',found.offset,found.day,found.index)and call('ContextMenuEventRemove')
     elseif has('RemoveEvent')then
-        done=call('OpenEvent',found.offset,found.day,found.index)and call('RemoveEvent')
+        if not openTarget(found)then call('CloseEvent');return fail(NOT_CONFIRMED)end
+        done=call('RemoveEvent')
     else return fail('The calendar cannot remove the entry. Remove it in the calendar.')end
     if not done then return fail('The calendar does not allow you to remove this entry.')end
     begin(e,'REMOVE',expected,guildName())
@@ -288,10 +310,14 @@ function P.StatusText(e)
     if P.pending[e.id]then return'Guild calendar: waiting for confirmation…'end
     local result=P.result[e.id]
     if result=='FAILED'then return'Guild calendar: the calendar reported an error.'end
-    if result=='UNCONFIRMED'then return'Guild calendar: not confirmed. Check the calendar.'end
+    if result=='UNCONFIRMED'then return NOT_CONFIRMED end
     local ref=P.Ref(e)
     if ref then
+        if P.notFound[e.id]then return NOT_FOUND end
         if ref.startsAt~=e.startsAt then return'Guild calendar: entry has an older time.'end
+        -- A change of the realm clock (summer time) moves the civil time of the same start: offer the update as well.
+        local civil=P.RealmCivil(e.startsAt)
+        if civil and(civil.year~=ref.year or civil.month~=ref.month or civil.day~=ref.day or civil.hour~=ref.hour or civil.min~=ref.min)then return'Guild calendar: entry has an older time.'end
         return'Guild calendar: entered. Responses there are separate from ZENIAL applications.'
     end
 end

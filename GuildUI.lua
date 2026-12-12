@@ -522,6 +522,7 @@ local function activityItem(e,now)
         local place=bossPlace(e);if place then parts[#parts+1]=place end
         if e.count>=2 then parts[#parts+1]=Z.T('%d participants: %s',e.count,table.concat(e.names,', '))
         elseif e.count==1 then parts[#parts+1]=Z.T('Participant: %s',e.names[1])end
+        if(e.more or 0)>0 then parts[#parts+1]=Z.T(e.count>0 and'+%d more'or'%d participants',e.more)end
         if e.unknown then parts[#parts+1]=tr('More participants unknown')end
         if(e.reporters or 0)>=2 then parts[#parts+1]=Z.T('Reported by %d',e.reporters)end
     elseif e.kind=='S'then

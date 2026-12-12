@@ -4,14 +4,15 @@
 -- EVENT_MAX per guild, at most GUILD_MAX guilds; the page only shows the data of the current guild.
 -- Exchange: a hidden addon prefix on the GUILD channel, small bundled messages (at most one per MIN_GAP seconds and
 -- HOURLY_MAX per hour), only while the profile is visible and the guild membership is confirmed. No raw event stream,
--- no regular full transfer. Own events are always recorded locally.
+-- no regular full transfer. Own events are always recorded locally. Names of participants are shown and sent only for
+-- guild members with a known, visible ZENIAL profile; everybody else counts only as a number.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local G={PREFIX="ZENIALGA1",VERSION="1",KEEP_SECONDS=90*86400,EVENT_MAX=500,GUILD_MAX=3,FIRST_MAX=300,NAMES_MAX=8,PEOPLE_KEEP=12,REPORTERS_KEEP=20,
     WINDOW={B=1800,D=1800,P=300,U=60},MAX_AGE=1800,FUTURE=120,MIN_GAP=20,HOURLY_MAX=24,QUEUE_MAX=12,MESSAGE_BYTES=240,PER_MESSAGE=4,
-    SENDER_WINDOW=600,SENDER_MAX=40,SENDERS_KEEP=200,NEWS_GAP=300,NEWS_MAX=50,LIST_MAX=100,ID_MAX=10000000,PURGE_GAP=3600}
+    SENDER_WINDOW=600,SENDER_MAX=40,SENDERS_KEEP=200,DAILY_MAX=50,SELF_WINDOW=120,ENCOUNTER_MAX=20000,NEWS_GAP=300,NEWS_MAX=50,LIST_MAX=100,ID_MAX=10000000,PURGE_GAP=3600}
 Z.GuildActivity=G
 G.rev=0
-G.queue={};G.sentAt={};G.senders={};G.nextSend=0;G.nextPurge=0;G.stats={sent=0,received=0,rejected=0}
+G.queue={};G.sentAt={};G.senders={};G.daily={};G.nextSend=0;G.nextPurge=0;G.stats={sent=0,received=0,rejected=0}
 
 local function fullName(v)return L.Text(v,49)and L.Identity(v)and v:find(" ",1,true)and not v:find("[,;:|]")and true or false end
 local function whole(v,min,max)
@@ -20,7 +21,12 @@ local function whole(v,min,max)
 end
 local function ownKey()return(L.Identity(Z.me and Z.me.target))end
 local function ownName()return Z.me and Z.me.target end
-local function guildKey(name)return type(name)=="string"and name:lower()or nil end
+-- A guild is told apart by world, faction and name (guilds of other worlds may carry the same name), like the social scope.
+local function guildKey(name)
+    if type(name)~="string"or name==""or not Z.me then return nil end
+    return string.lower((Z.me.realm or""):gsub("%s+",""))..'@'..string.lower(Z.me.faction or"")..'@'..name:lower()
+end
+G.GuildKey=guildKey
 local function currentGuild()
     local S=Z.Social;local name=S and S.GuildName and S.GuildName()
     if type(name)=="string"and name~=""and L.Text(name,64)then return name end
@@ -36,7 +42,7 @@ local function cleanEvent(e)
     if type(e)~="table"or not G.WINDOW[e.k]and e.k~="S"then return nil end
     local max=e.k=="U"and 100 or G.ID_MAX
     if not L.Int(e.v,e.k=="U"and 1 or 0,max)or not L.Int(e.i,0,G.ID_MAX)or not L.Int(e.t,1,4102444800)or not L.Int(e.l,e.t,4102444800)then return nil end
-    local out={k=e.k,v=e.v,i=e.i,t=e.t,l=e.l,r=L.Int(e.r,0,999)and e.r or 0,rp={},p={},u=e.u==true}
+    local out={k=e.k,v=e.v,i=e.i,t=e.t,l=e.l,r=L.Int(e.r,0,999)and e.r or 0,rp={},p={},u=e.u==true,x=L.Int(e.x,0,40)and e.x or 0}
     if type(e.rp)=="table"then for _,key in ipairs(e.rp)do if#out.rp<G.REPORTERS_KEEP and L.Text(key,64)then out.rp[#out.rp+1]=key end end end
     if type(e.p)=="table"then for _,name in ipairs(e.p)do if#out.p<G.PEOPLE_KEEP and fullName(name)then out.p[#out.p+1]=name end end end
     if out.r<#out.rp then out.r=#out.rp end
@@ -70,7 +76,8 @@ local function store()
         local fresh={version=1,guilds={}}
         if type(s)=="table"and s.version==1 and type(s.guilds)=="table"then
             for key,raw in pairs(s.guilds)do
-                if type(key)=="string"and#key<=64 and type(raw)=="table"and L.Text(raw.name,64)then fresh.guilds[key]=cleanGuild(raw,now)end
+                -- Keys without world and faction are of an older build and are dropped.
+                if type(key)=="string"and#key<=160 and key:match("^[^@]*@[^@]*@.+$")and type(raw)=="table"and L.Text(raw.name,64)then fresh.guilds[key]=cleanGuild(raw,now)end
             end
         end
         root.guildActivity=fresh;G.cleaned=fresh;s=fresh
@@ -81,7 +88,8 @@ end
 function G.Guild(create)
     local name=currentGuild();if not name then return nil end
     local s=store();if not s then return nil end
-    local key=guildKey(name);local g=s.guilds[key]
+    local key=guildKey(name);if not key then return nil end
+    local g=s.guilds[key]
     if not g then
         if not create then return nil end
         g={name=name,since=A.Now(),seen=A.Now(),first={},events={}};s.guilds[key]=g
@@ -104,10 +112,28 @@ local function peopleSet(e)
     for _,name in ipairs(e.p)do local key=L.Identity(name);if key then set[key]=true end end
     return set
 end
--- ev = {k,v,i,t,p = names of the participants, u = further participants unknown}; reporter = {key,name}.
+-- ev = {k,v,i,t,p = names of the participants, x = further participants without a name, u = further participants
+-- unknown}; reporter = {key,name}.
 -- Returns "new", "merged" (another report of the same event) or "duplicate" (the reporter reported it before).
--- The same event: same kind, value and place, inside the window of the kind, and overlapping participants. Without a
--- proven overlap two reports stay two events.
+-- The same event: same kind, value and place, inside the window of the kind measured from the start of the event, and
+-- overlapping participants. Without a proven overlap two reports stay two events. A reporter who reported the event
+-- already counts again only after SELF_WINDOW seconds (a repeated run), a double report inside it is a duplicate.
+local function ownReported(e)
+    local me=ownKey();if not me then return false end
+    for _,key in ipairs(e.rp)do if key==me then return true end end
+    return false
+end
+-- First kill of a known raid or world boss since the recording began (this guild's own start, never "ever"). Only an own
+-- observation or two independent reporters set it, a single report of somebody else never does.
+local function milestone(g,list,e)
+    if e.k~="B"then return end
+    local data=Z.RealmTickerBosses;local boss=data and data.encounters[e.v]
+    if not boss or g.first[e.v]or not(e.r>=2 or ownReported(e))then return end
+    local count=0;for _ in pairs(g.first)do count=count+1 end
+    if count>=G.FIRST_MAX then return end
+    g.first[e.v]=e.t
+    list[#list+1]={k="S",v=e.v,i=e.i,t=e.t,l=e.t,r=0,rp={},p={},u=false,x=0}
+end
 function G.Ingest(g,reporter,ev,now)
     local window=G.WINDOW[ev.k];if not window or not reporter or not reporter.key then return nil end
     local names,mine={},{[reporter.key]=true}
@@ -116,52 +142,86 @@ function G.Ingest(g,reporter,ev,now)
         local key=L.Identity(name)
         if key and not mine[key]and#names<G.PEOPLE_KEEP then mine[key]=true;names[#names+1]=name end
     end
+    local extra=L.Int(ev.x,0,40)and ev.x or 0
     local list=g.events
     for index=#list,1,-1 do
         local e=list[index]
-        if e.k==ev.k and e.v==ev.v and e.i==ev.i and ev.t>=e.l-window and ev.t<=e.l+window then
-            local have=peopleSet(e);local hit=false
-            for key in pairs(mine)do if have[key]then hit=true;break end end
-            if hit then
-                local known=false;for _,key in ipairs(e.rp)do if key==reporter.key then known=true;break end end
-                if known then
+        if e.k==ev.k and e.v==ev.v and e.i==ev.i and ev.t>=e.t-window and ev.t<=e.t+window then
+            local known=false;for _,key in ipairs(e.rp)do if key==reporter.key then known=true;break end end
+            if known then
+                if math.abs(ev.t-e.t)<=G.SELF_WINDOW then
                     if ev.t>e.l then e.l=ev.t;return"duplicate",true end
                     return"duplicate"
                 end
-                if#e.rp<G.REPORTERS_KEEP then e.rp[#e.rp+1]=reporter.key end
-                e.r=math.min(999,e.r+1)
-                local seen={};for _,name in ipairs(e.p)do local key=L.Identity(name);if key then seen[key]=true end end
-                for _,name in ipairs(names)do local key=L.Identity(name);if key and not seen[key]and#e.p<G.PEOPLE_KEEP then seen[key]=true;e.p[#e.p+1]=name end end
-                e.t=math.min(e.t,ev.t);e.l=math.max(e.l,ev.t);e.u=e.u and ev.u==true
-                return"merged",true
+            else
+                local have=peopleSet(e);local hit=false
+                for key in pairs(mine)do if have[key]then hit=true;break end end
+                if hit then
+                    if#e.rp<G.REPORTERS_KEEP then e.rp[#e.rp+1]=reporter.key end
+                    e.r=math.min(999,e.r+1)
+                    local seen={};for _,name in ipairs(e.p)do local key=L.Identity(name);if key then seen[key]=true end end
+                    for _,name in ipairs(names)do local key=L.Identity(name);if key and not seen[key]and#e.p<G.PEOPLE_KEEP then seen[key]=true;e.p[#e.p+1]=name end end
+                    e.t=math.min(e.t,ev.t);e.l=math.max(e.l,ev.t);e.u=e.u and ev.u==true;e.x=math.max(e.x or 0,extra)
+                    milestone(g,list,e)
+                    return"merged",true
+                end
             end
         end
     end
-    local e={k=ev.k,v=ev.v,i=ev.i,t=ev.t,l=ev.t,r=1,rp={reporter.key},p=names,u=ev.u==true}
+    local e={k=ev.k,v=ev.v,i=ev.i,t=ev.t,l=ev.t,r=1,rp={reporter.key},p=names,u=ev.u==true,x=extra}
     list[#list+1]=e
-    -- First kill of a known raid or world boss since the recording began (this guild's own start, never "ever").
-    if ev.k=="B"then
-        local data=Z.RealmTickerBosses;local boss=data and data.encounters[ev.v]
-        local count=0;for _ in pairs(g.first)do count=count+1 end
-        if boss and not g.first[ev.v]and count<G.FIRST_MAX then
-            g.first[ev.v]=ev.t
-            list[#list+1]={k="S",v=ev.v,i=ev.i,t=ev.t,l=ev.t,r=0,rp={},p={},u=false}
-        end
-    end
+    milestone(g,list,e)
     trim(g,now or A.Now())
     return"new",true
 end
 
 -- Sending ------------------------------------------------------------------------------------------------------------
 -- The profile must be visible, the exchange allowed and the guild membership confirmed by the client.
+-- The guild name the client reports right now must be the one of the roster cache: right after a guild change the
+-- cache is still the former guild.
+local function guildConfirmed()
+    local name=currentGuild();if not name then return nil end
+    local live=A.Call(GetGuildInfo,"player")
+    if not A.Safe(live)or live~=name then return nil end
+    return name
+end
 function G.CanShare()
     local db=Z.db
     if not(db and db.consent and db.visible)or Z.offlineOnly then return false end
     if type(IsInGuild)~="function"or not A.Call(IsInGuild)then return false end
-    return currentGuild()~=nil
+    return guildConfirmed()~=nil
+end
+-- Members of the guild with a known ZENIAL profile that is visible (a hidden profile shows no level), by roster identity.
+-- The own character counts while the own profile is visible.
+local function visibleSet()
+    local set={};local db=Z.db;if not db then return set end
+    local me=ownKey();if me and db.visible then set[me]=true end
+    local S=Z.Social;if not(S and S.KeyIdentity)then return set end
+    local n=0
+    for contact in pairs(db.contacts or{})do
+        n=n+1;if n>(L.MAX_CONTACTS or 5000)then break end
+        if not(db.blocked and db.blocked[contact])then
+            local peer=db.peers and db.peers[contact];local data=type(peer)=="table"and peer.data
+            if type(data)=="table"and L.Int(data.level,1,100)then
+                local id=S.KeyIdentity(contact);if id then set[id]=true end
+            end
+        end
+    end
+    return set
+end
+-- names split into the shown ones (visible profile) and the number of the others.
+local function split(names,set)
+    local shown,hidden={},0
+    for _,name in ipairs(names or{})do
+        local key=L.Identity(name)
+        if key and set[key]then shown[#shown+1]=name else hidden=hidden+1 end
+    end
+    return shown,hidden
 end
 local function encodeEvent(item)
-    return table.concat({item.k,item.v,item.i,item.t,item.u and"1"or"0",table.concat(item.p,",")},":")
+    local text=table.concat({item.k,item.v,item.i,item.t,item.u and"1"or"0",table.concat(item.p,",")},":")
+    if(item.x or 0)>0 then text=text..":"..item.x end
+    return text
 end
 local function enqueue(item)
     local queue=G.queue
@@ -171,12 +231,18 @@ local function enqueue(item)
     queue[#queue+1]=item
     while#queue>G.QUEUE_MAX do table.remove(queue,1)end
 end
-local function sendRaw(text)
+-- The chat transport is usable (no messaging lockdown). Checked before anything leaves the queue.
+local function transportReady()
     local fn=C_ChatInfo and C_ChatInfo.SendAddonMessage
-    if type(fn)~="function"or A.Call(C_ChatInfo.InChatMessagingLockdown)~=false then return false end
-    local r=A.Call(fn,G.PREFIX,text,"GUILD")
+    return type(fn)=="function"and A.Call(C_ChatInfo.InChatMessagingLockdown)==false
+end
+-- Like the addon transport: older chat implementations return nothing for a message that went out, so nil counts as sent.
+local function sendRaw(text)
+    if not transportReady()then return false end
+    local called,r=pcall(C_ChatInfo.SendAddonMessage,G.PREFIX,text,"GUILD")
+    if not called or not A.Safe(r)then return false end
     local e=Enum and Enum.SendAddonMessageResult
-    return r==true or r==(e and e.Success or 0)
+    return r==nil or r==true or r==(e and e.Success or 0)
 end
 function G.Register()
     if G.registered then return true end
@@ -203,16 +269,21 @@ function G.Tick()
     for i=1,#sent do if clock-sent[i]<3600 then w=w+1;sent[w]=sent[i]end end
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=G.HOURLY_MAX then return false end
+    -- Lockdown and budget are checked before the queue is touched; events leave it only when the message went out.
+    if not transportReady()then return false end
     local parts,used,count={},#G.VERSION+1,0
-    while queue[1]and count<G.PER_MESSAGE do
-        local text=encodeEvent(queue[1])
+    while queue[count+1]and count<G.PER_MESSAGE do
+        local text=encodeEvent(queue[count+1])
         if count>0 and used+#text+1>G.MESSAGE_BYTES then break end
-        parts[#parts+1]=text;used=used+#text+1;count=count+1;table.remove(queue,1)
+        parts[#parts+1]=text;used=used+#text+1;count=count+1
     end
     local text=G.VERSION.."|"..table.concat(parts,";")
-    if#text>255 then return false end
+    if#text>255 then table.remove(queue,1);return false end
     G.nextSend=clock+G.MIN_GAP
-    if sendRaw(text)then sent[#sent+1]=clock;G.stats.sent=G.stats.sent+1;return true end
+    if sendRaw(text)then
+        for _=1,count do table.remove(queue,1)end
+        sent[#sent+1]=clock;G.stats.sent=G.stats.sent+1;return true
+    end
     G.nextSend=clock+60
     return false
 end
@@ -252,7 +323,10 @@ function G.Record(k,v,i,names,unknown)
     local result,changed=G.Ingest(g,{key=me,name=name},{k=k,v=v,i=i,t=now,p=names or{name},u=unknown},now)
     if changed then G.Changed()end
     if result=="new"or result=="merged"then
-        if G.CanShare()then enqueue({guild=guildKey(g.name),k=k,v=v,i=i,t=now,p=names or{name},u=unknown==true})end
+        if G.CanShare()then
+            local shown,hidden=split(names or{name},visibleSet())
+            enqueue({guild=guildKey(g.name),k=k,v=v,i=i,t=now,p=shown,x=math.min(40,hidden),u=unknown==true})
+        end
     end
     return result
 end
@@ -260,6 +334,15 @@ local function instanceInfo()local _,kind,_,_,_,_,_,id=GetInstanceInfo();return 
 local function readInstance()
     if type(GetInstanceInfo)~="function"then return nil end
     return A.Call(instanceInfo)
+end
+-- The stay in a dungeon or raid: a new one starts when the instance is entered again (after a stay outside).
+local function enter(kind,id,counted)
+    local stay=G.stay
+    if not stay or stay.kind~=kind or stay.id~=id then
+        G.runs=(G.runs or 0)+1
+        stay={kind=kind,id=id,run=G.runs,counted=counted};G.stay=stay
+    end
+    return stay
 end
 -- ENCOUNTER_END (encounterID, name, difficultyID, groupSize, success) and BOSS_KILL (encounterID, name). A failed
 -- attempt never counts; a kill reported by both events is one event (same reporter inside the window).
@@ -273,8 +356,10 @@ function G.OnEncounter(event,...)
     local names,unknown=G.Participants()
     if kind=="party"or kind=="raid"then
         if not L.Int(instance,1,G.ID_MAX)then return false end
+        local stay=enter(kind,instance,false)
         G.Record("B",id,instance,names,unknown)
-        if kind=="party"then G.Record("D",instance,instance,names,unknown)end
+        -- One dungeon run per stay: further bosses of the same stay add no run, entering again does.
+        if kind=="party"and not stay.counted then stay.counted=true;G.Record("D",instance,instance,names,unknown)end
         return true
     end
     local data=Z.RealmTickerBosses;local boss=data and data.encounters[id]
@@ -287,8 +372,12 @@ function G.OnLevel(level)
 end
 -- PLAYER_ENTERING_WORLD (isInitialLogin, isReloadingUi) and ZONE_CHANGED_NEW_AREA: one battleground visit per stay.
 function G.OnInstance(reload)
-    if not currentGuild()then return false end
     local kind,id=readInstance()
+    if(kind=="party"or kind=="raid")and L.Int(id,1,G.ID_MAX)then
+        -- After /reload the stay is the one that was left: its run counts as recorded already.
+        if reload==true then enter(kind,id,true)else enter(kind,id,false)end
+    else G.stay=nil end
+    if not currentGuild()then return false end
     if kind~="pvp"or not L.Int(id,1,G.ID_MAX)then G.pvpStay=nil;return false end
     if G.pvpStay==id then return false end
     G.pvpStay=id
@@ -297,17 +386,36 @@ function G.OnInstance(reload)
 end
 
 -- Receiving ----------------------------------------------------------------------------------------------------------
--- "1|<events>", events separated by ";": kind:value:place:time:unknown:names (names separated by ",").
+-- "1|<events>", events separated by ";": kind:value:place:time:unknown:names[:others] (names separated by ",", others =
+-- number of participants without a name).
+-- What a client can really report: a dungeon run or battleground visit has the same value and place, a level-up has no
+-- place, a boss is a known raid or world boss of the right place, or a boss id of a plausible range (dungeon bosses).
+local function plausible(k,v,i)
+    if k=="D"or k=="P"then return v>=1 and v==i end
+    if k=="U"then return i==0 end
+    if k=="B"then
+        local data=Z.RealmTickerBosses;local boss=data and data.encounters and data.encounters[v]
+        if boss then if boss.kind=="W"then return i==0 end;return i==boss.map end
+        return v>=1 and v<=G.ENCOUNTER_MAX and i>=1
+    end
+    return false
+end
 function G.Decode(text,now)
     if type(text)~="string"or#text>255 or text:sub(1,#G.VERSION+1)~=G.VERSION.."|"then return nil end
     now=now or A.Now()
     local out={}
     for part in(text:sub(#G.VERSION+2)..";"):gmatch("([^;]*);")do
         if#out>=G.PER_MESSAGE then return nil end
-        local k,v,i,t,u,names=part:match("^(%u):(%d+):(%d+):(%d+):([01]):([^:]*)$")
+        local k,v,i,t,u,names,rest=part:match("^(%u):(%d+):(%d+):(%d+):([01]):([^:]*)(.*)$")
         if not k or not G.WINDOW[k]then return nil end
         v,i,t=whole(v,k=="U"and 1 or 0,k=="U"and 100 or G.ID_MAX),whole(i,0,G.ID_MAX),whole(t,1,4102444800)
         if not v or not i or not t or t>now+G.FUTURE or now-t>G.MAX_AGE then return nil end
+        if not plausible(k,v,i)then return nil end
+        local extra=0
+        if rest~=""then
+            local digits=rest:match("^:(%d+)$");extra=digits and#digits<=2 and tonumber(digits)
+            if not extra or not L.Int(extra,1,40)then return nil end
+        end
         local list,seen={},{}
         if names~=""then
             for name in(names..","):gmatch("([^,]*),")do
@@ -316,7 +424,7 @@ function G.Decode(text,now)
                 seen[key]=true;list[#list+1]=name
             end
         end
-        out[#out+1]={k=k,v=v,i=i,t=t,u=u=="1",p=list}
+        out[#out+1]={k=k,v=v,i=i,t=t,u=u=="1",p=list,x=extra}
     end
     return#out>0 and out or nil
 end
@@ -329,17 +437,31 @@ local function senderAllowed(key,count,clock)
     if size>G.SENDERS_KEEP then for k,r in pairs(s)do if clock-r.at>G.SENDER_WINDOW then s[k]=nil end end end
     return true
 end
+-- At most DAILY_MAX events per sender and day: a client cannot fill the storage of the guild.
+local function dailyAllowed(key,count,now)
+    local day=math.floor(now/86400);local d=G.daily;local row=d[key]
+    if not row or row.day~=day then
+        row={day=day,n=0};d[key]=row
+        local size=0;for _ in pairs(d)do size=size+1 end
+        if size>G.SENDERS_KEEP*2 then for k,r in pairs(d)do if r.day~=day then d[k]=nil end end end
+    end
+    if row.n+count>G.DAILY_MAX then return false end
+    row.n=row.n+count
+    return true
+end
 -- CHAT_MSG_ADDON on the GUILD channel. The channel itself delivers only guild members; the profile of the receiver does
 -- not matter for receiving, the exchange permission does.
 function G.OnAddon(prefix,text,channel,sender)
-    if not A.Safe(prefix,text,channel,sender)or prefix~=G.PREFIX or channel~="GUILD"or type(sender)~="string"then return false end
-    local db=Z.db;if not(db and db.consent)or Z.offlineOnly or not currentGuild()then return false end
+    -- The prefix first: a message of another addon is never looked at any further.
+    if not A.Safe(prefix)or prefix~=G.PREFIX then return false end
+    if not A.Safe(text,channel,sender)or channel~="GUILD"or type(sender)~="string"then return false end
+    local db=Z.db;if not(db and db.consent)or Z.offlineOnly or not guildConfirmed()then return false end
     if type(IsInGuild)~="function"or not A.Call(IsInGuild)then return false end
     local key,name=L.Identity(sender)
     if not key or type(name)~="string"or not name:find(" ",1,true)or key==ownKey()then return false end
     local events=G.Decode(text)
     if not events then G.stats.rejected=G.stats.rejected+1;return false end
-    if not senderAllowed(key,#events,A.Clock())then G.stats.rejected=G.stats.rejected+1;return false end
+    if not senderAllowed(key,#events,A.Clock())or not dailyAllowed(key,#events,A.Now())then G.stats.rejected=G.stats.rejected+1;return false end
     local g=G.Guild(true);if not g then return false end
     local now=A.Now();local changed=false
     for _,ev in ipairs(events)do
@@ -459,10 +581,13 @@ function G.View()
     if G.viewCache and G.viewCache.key==key then return G.viewCache.view end
     local max=A.Call(GetMaxPlayerLevel)
     local entries={}
+    local visible=visibleSet()
     for _,e in ipairs(g and g.events or{})do
         local boss=data and data.encounters[e.v]
         if e.k=="B"and boss and e.t>=now-G.KEEP_SECONDS then
-            entries[#entries+1]={source="ZENIAL",kind="B",at=e.t,id=e.v,boss=boss,count=#e.p,names=e.p,unknown=e.u,reporters=e.r}
+            -- Names only of members with a visible ZENIAL profile; everybody else is a number ("more").
+            local shown,hidden=split(e.p,visible)
+            entries[#entries+1]={source="ZENIAL",kind="B",at=e.t,id=e.v,boss=boss,count=#shown,names=shown,more=hidden+(e.x or 0),unknown=e.u,reporters=e.r}
         elseif e.k=="S"and boss then
             entries[#entries+1]={source="ZENIAL",kind="S",at=e.t,id=e.v,boss=boss}
         elseif e.k=="U"and L.Int(max,1,100)and e.v>=max then
@@ -495,7 +620,10 @@ if type(CreateFrame)=="function"then
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA","PLAYER_LEVEL_UP","ENCOUNTER_END","BOSS_KILL","CHAT_MSG_ADDON","GUILD_NEWS_UPDATE"})do pcall(frame.RegisterEvent,frame,event)end
     frame:SetScript("OnEvent",function(_,event,...)
         if not Z.db then return end
-        if event=="CHAT_MSG_ADDON"then pcall(G.OnAddon,...)
+        if event=="CHAT_MSG_ADDON"then
+            -- Only a message of our own prefix goes any further (the prefix is checked before anything else is touched).
+            local prefix=...
+            if A.Safe(prefix)and prefix==G.PREFIX then pcall(G.OnAddon,...)end
         elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then pcall(G.OnEncounter,event,...)
         elseif event=="PLAYER_LEVEL_UP"then pcall(G.OnLevel,(...))
         elseif event=="GUILD_NEWS_UPDATE"then pcall(G.OnGuildNews)
