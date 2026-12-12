@@ -118,6 +118,7 @@ local function applyResponsiveLayout(activePage)
     if U.LayoutQuestsVisual and(not activePage or activePage==U.pages[4])then U.LayoutQuestsVisual()end
     if U.LayoutTradeVisual and(not activePage or activePage==U.pages[5])then U.LayoutTradeVisual()end
     if U.LayoutRivalry and(not activePage or activePage==U.pages[13])then U.LayoutRivalry()end
+    if U.LayoutCompanionPage and(not activePage or activePage==U.pages[14])then U.LayoutCompanionPage()end
     if U.LayoutSettings and(not activePage or activePage==U.pages[11])then U.LayoutSettings()end
 end
 function U.ApplyResponsiveLayout(activePage)

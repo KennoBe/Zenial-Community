@@ -87,6 +87,7 @@ local ROUTES = {
     ['rivalry'] = r('rivalry', 'overview', 13, 'rivalry', 'overview', 'opponent'),
     ['rivalry/overview'] = r('rivalry', 'overview', 13, 'rivalry', 'overview', 'opponent'),
     ['rivalry/rivals'] = r('rivalry', 'rivals', 13, 'rivalry', 'rivals', 'opponent'),
+    ['companion'] = r('companion', nil, 14, 'companion', nil),
 }
 local KNOWN_SECTIONS = {}
 for key in pairs(ROUTES) do

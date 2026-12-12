@@ -9,56 +9,108 @@ end
 local function button(parent,value,x,y,w,fn)
     local b=CreateFrame('Button',nil,parent,'UIPanelButtonTemplate');b:SetPoint('TOPLEFT',x,y);b:SetSize(w,28);b:SetText(value);b:SetScript('OnClick',fn);if Z.Theme then Z.Theme.StyleButton(b)end;return b
 end
+function C.PageShown()
+    local page=Z.UI and Z.UI.companionPage
+    return page~=nil and page:IsVisible()==true
+end
 function C.RefreshUI()
     if Z.UI and Z.UI.RefreshSettingsCompanionSummary then Z.UI.RefreshSettingsCompanionSummary()end
     local join=Z.NetworkSetup and Z.NetworkSetup.joinFrame;if join and join.companionEnable then join.companionEnable:SetChecked(C.settings and C.settings.enabled==true)end
     C.RefreshEvents()
-    local f=C.ui;if not f or not f:IsShown()then return end
-    local s=C.Status();local state=tr(states[s.state]or s.state)
-    f.statusSummary:SetText(state)
-    local reason=s.reason;if reasons[reason]then reason=tr(reasons[reason])end
-    f.status:SetText(state..'\n'..tr('Pixel packets: %d · data lines: %d · timer-origin: %d',s.pixelPackets,s.sent,s.automatic)..'\n'..reason..(C.settings.questAreasEnabled and'\n'..tr('Quest areas: ')..(C.QuestAreas.state or'waiting')..' · '..tostring(C.QuestAreas.completed or 0)..'/'..tostring(#(C.QuestAreas.ids or{}))..' · '..string.format('%.2f ms',C.QuestAreas.maxStepMs or 0)..(C.QuestAreas.reason and' · '..C.QuestAreas.reason or'')or''))
-    f.enable:SetChecked(C.settings and C.settings.enabled==true)
-    if f.questAreaEnable then f.questAreaEnable:SetChecked(C.settings and C.settings.questAreasEnabled==true)end
+    if Z.UI and Z.UI.RefreshCompanionPage then Z.UI.RefreshCompanionPage()end
 end
+-- The Companion page of the Community window (page 14): the only place with the export switch. Opening it changes
+-- nothing about the export state; only the buttons on it do.
+local DOWNLOAD_LINK='https://discord.zenial.net/zenial-companion'
+function Z.UI.CreateCompanionPage(helpers)
+    local U=Z.UI;local T,K=Z.Theme,Z.Kit
+    local page=U.pages and U.pages[14];if not page then return end
+    local pLabel,pButton,pCheck=helpers.label,helpers.button,helpers.checkbox
+    page.zenialOwnLayout=true;U.companionPage=page
+    local specs,plates={},{}
+    local function put(frame,x,y,w,extra)specs[#specs+1]={frame=frame,x=x,y=y,w=w,extra=extra};return frame end
+    local function plate(x,y,w,h)if K and K.Plate then plates[#plates+1]={K.Plate(page,'surface'),x,y,w,h}end end
+    local function heading(key,x,y,w)
+        local text=tr(key);local caption=pLabel(page,K and K.Upper(text)or text,0,0,w,'GameFontHighlightSmall');caption:SetHeight(12)
+        if T and T.Font then T.Font(caption,'overline','goldDim')end
+        return put(caption,x,y,w)
+    end
+    local function text(value,x,y,w,height,font)
+        local line=pLabel(page,value,0,0,w,font or 'GameFontHighlightSmall');line:SetHeight(height)
+        if line.SetWordWrap then line:SetWordWrap(true)end
+        if T and T.Tint then T.Tint(line,'SetTextColor','dim')end
+        return put(line,x,y,w)
+    end
+    plate(0,0,850,118);plate(0,130,414,160);plate(426,130,424,160);plate(0,302,850,104)
+    -- Export
+    heading('Export',16,14,300)
+    page.exportStatus=put(pLabel(page,'',0,0,540,'GameFontNormalLarge'),16,32,540);page.exportStatus:SetHeight(18)
+    text('Account and character data are exported, including chat and private notes.',16,58,560,28,'GameFontHighlight')
+    page.introText=text('',16,92,560,14);page.introText:Hide()
+    page.exportButton=put(pButton(page,tr('Enable export'),0,0,234,function()
+        C.SetExportEnabled(not(C.settings and C.settings.enabled==true));C.RefreshUI()
+    end,'primary'),600,34,234);page.exportButton:SetHeight(44)
+    -- Download and PC
+    heading('Companion on your PC',16,142,380)
+    text('Download companion:',16,164,380,14,'GameFontHighlight')
+    local link=CreateFrame('EditBox',nil,page,'InputBoxTemplate');page.downloadLink=link;link:SetHeight(24);link:SetAutoFocus(false);link:SetText(DOWNLOAD_LINK)
+    link:SetScript('OnEditFocusGained',function(self)self:HighlightText()end);link:SetScript('OnEscapePressed',function(self)self:ClearFocus()end)
+    put(link,22,184,378)
+    text('Pairing happens in the Companion on your PC.',16,216,382,28)
+    text('Read only: the browser and external devices execute nothing in the game. Pixels must be visibly rendered. The companion marks data as stale when minimized or reception stops.',16,246,382,40)
+    -- Options
+    heading('Options',442,142,380)
+    local areas=pCheck(page,tr('Show quest objective areas · paused in combat'),0,0,396,function(self)C.SetQuestAreasEnabled(self:GetChecked()==true);C.RefreshUI()end)
+    page.questAreaEnable=areas;put(areas,438,164,396,'check')
+    page.eventsButton=put(pButton(page,tr('Choose events'),0,0,190,function()C.ShowEvents()end),442,196,190)
+    page.detailsToggle=put(pButton(page,tr('Technical details'),0,0,190,function()
+        page.detailsExpanded=not page.detailsExpanded
+        page.status:SetShown(page.detailsExpanded)
+        page.detailsToggle:SetText(tr(page.detailsExpanded and 'Hide technical details' or 'Technical details'))
+    end),642,196,190)
+    page.detailsExpanded=false
+    page.status=text('',442,232,392,56);page.status:Hide()
+    -- Recap and wish list
+    heading('Recap and wish list',16,314,400)
+    page.recapSave=put(pButton(page,tr('Save for recap'),0,0,230,function()Z.RecapPortrait.Save(U.Message)end),16,336,230)
+    text('Recap values come from the game file after /reload or logging out.',262,340,572,28)
+    text('New wishes from the browser arrive in the game when you log in or /reload.',16,376,818,14)
+    function U.LayoutCompanionPage()
+        local f=page:GetWidth();f=(type(f)=='number'and f>0)and f/856 or 1
+        for _,spec in ipairs(plates)do spec[1]:Place(spec[2]*f,spec[3],spec[4]*f,spec[5])end
+        for _,spec in ipairs(specs)do
+            local frame=spec.frame;frame:ClearAllPoints();frame:SetPoint('TOPLEFT',page,'TOPLEFT',spec.x*f,-spec.y)
+            if spec.extra=='check'then
+                frame:SetWidth(24);local caption=frame.text
+                if caption then caption:ClearAllPoints();caption:SetPoint('TOPLEFT',page,'TOPLEFT',(spec.x+27)*f,-(spec.y+4));caption:SetWidth((spec.w-27)*f)end
+            else frame:SetWidth(spec.w*f)end
+        end
+    end
+    function U.RefreshCompanionPage()
+        if not C.settings or not page:IsShown()then return end
+        local s=C.Status();local on=C.settings.enabled==true
+        page.exportStatus:SetText(tr(on and(s.state=='blocked'and'Export stopped'or'Export active')or'Export disabled'))
+        page.exportButton:SetText(tr(on and'Disable export'or'Enable export'))
+        page.questAreaEnable:SetChecked(C.settings.questAreasEnabled==true)
+        local state=tr(states[s.state]or s.state);local reason=s.reason;if reasons[reason]then reason=tr(reasons[reason])end
+        page.status:SetText(state..'\n'..tr('Pixel packets: %d · data lines: %d · timer-origin: %d',s.pixelPackets,s.sent,s.automatic)..'\n'..reason..(C.settings.questAreasEnabled and'\n'..tr('Quest areas: ')..(C.QuestAreas.state or'waiting')..' · '..tostring(C.QuestAreas.completed or 0)..'/'..tostring(#(C.QuestAreas.ids or{}))..' · '..string.format('%.2f ms',C.QuestAreas.maxStepMs or 0)..(C.QuestAreas.reason and' · '..C.QuestAreas.reason or'')or''))
+    end
+    page:HookScript('OnShow',function()U.LayoutCompanionPage();U.RefreshCompanionPage()end)
+    page:HookScript('OnHide',function()page.introText:Hide();page.downloadLink:ClearFocus()end)
+    if U.frame and U.frame.HookScript then U.frame:HookScript('OnHide',function()page.introText:Hide()end)end
+    U.LayoutCompanionPage()
+end
+-- Opens the Companion page in the Community window (the window opens if it is closed). `introduction` adds the
+-- sentence for the one-time introduction.
 function C.Show(introduction)
     if Z.NetworkSetup and Z.NetworkSetup.IsUnsupportedBeta()then return Z.NetworkSetup.ShowBetaNotice()end
     if not C.settings then if Z.Initialize then Z.Initialize()end;if not C.settings then return end end
-    if not C.ui then
-        local f=CreateFrame('Frame','ZenialCompanionSettings',UIParent,BackdropTemplateMixin and'BackdropTemplate'or nil);C.ui=f
-        local footerY=-515
-        f:SetSize(750,-footerY+52);f:SetPoint('CENTER');f:SetFrameStrata('FULLSCREEN_DIALOG');f:SetFrameLevel(300);f:SetToplevel(true);f:EnableMouse(true);f:SetMovable(true);f:SetClampedToScreen(true);f:RegisterForDrag('LeftButton')
-        local height=A and A.Call and A.Call(UIParent.GetHeight,UIParent)or UIParent:GetHeight();if type(height)=='number'and height<-footerY+70 then f:SetScale(math.max(.65,height/(-footerY+85)))end
-        f:SetScript('OnDragStart',function(self)self:StartMoving()end);f:SetScript('OnDragStop',function(self)self:StopMovingOrSizing()end)
-        if Z.Theme then Z.Theme.Shell(f)end
-        label(f,'ZENIAL Companion',24,-22,630,28)
-        f.subtitle=label(f,tr('Set up once. Your data appears in your browser or on an external device.'),24,-60,630,35)
-        f.statusSummary=label(f,'',24,-100,700,22)
-        local check=CreateFrame('CheckButton',nil,f,'UICheckButtonTemplate');f.enable=check;check:SetPoint('TOPLEFT',24,-132);check:SetSize(26,26)
-        label(f,tr('Enable companion export · all data'),58,-136,630,24);check:SetScript('OnClick',function(self)C.SetExportEnabled(self:GetChecked()==true);C.RefreshUI()end)
-        label(f,tr('Export applies to your whole account and every character, including chat and private notes. Categories cannot be enabled separately.'),58,-162,650,42)
-        local areas=CreateFrame('CheckButton',nil,f,'UICheckButtonTemplate');f.questAreaEnable=areas;areas:SetPoint('TOPLEFT',24,-210);areas:SetSize(26,26)
-        label(f,tr('Show quest objective areas · paused in combat'),58,-214,650,24)
-        areas:SetScript('OnClick',function(self)C.SetQuestAreasEnabled(self:GetChecked()==true);C.RefreshUI()end)
-        if Z.Theme then Z.Theme.StyleCheckbox(areas)end
-        f.detailsToggle=button(f,tr('Technical details'),24,-250,190,function()
-            f.detailsExpanded=not f.detailsExpanded
-            f.status:SetShown(f.detailsExpanded)
-            f.detailsToggle:SetText(tr(f.detailsExpanded and 'Hide technical details' or 'Technical details'))
-        end)
-        f.detailsExpanded=false
-        f.eventsButton=button(f,tr('Choose events'),230,-250,190,function()C.ShowEvents()end)
-        f.status=label(f,'',24,-284,700,96);f.status:Hide()
-        label(f,tr('Read only: the browser and external devices execute nothing in the game. Pixels must be visibly rendered. The companion marks data as stale when minimized or reception stops.'),24,-390,700,50)
-        label(f,tr('Download companion:'),24,-450,700,22)
-        local link=CreateFrame('EditBox',nil,f,'InputBoxTemplate');f.downloadLink=link;link:SetPoint('TOPLEFT',30,-474);link:SetSize(660,24);link:SetAutoFocus(false);link:SetText('https://discord.zenial.net/zenial-companion')
-        link:SetScript('OnEditFocusGained',function(self)self:HighlightText()end);link:SetScript('OnEscapePressed',function(self)self:ClearFocus()end)
-        button(f,tr('Close'),590,footerY,125,function()if f.downloadLink then f.downloadLink:ClearFocus()end;f:Hide()end)
-        if Z.Theme then Z.Theme.StyleCheckbox(check)end
-        f:SetScript('OnShow',C.RefreshUI);UISpecialFrames=UISpecialFrames or{};UISpecialFrames[#UISpecialFrames+1]='ZenialCompanionSettings'
-    end
-    C.ui.subtitle:SetText(introduction and tr('New in 5.x: your WoW in a browser and on external devices. The companion is optional.')or tr('Set up once. Your data appears in your browser or on an external device.'))
-    C.ui:SetFrameStrata('FULLSCREEN_DIALOG');C.ui:SetFrameLevel(300);C.ui:Show();if C.ui.Raise then C.ui:Raise()end
+    local U=Z.UI;if not U or not U.Create then return end
+    U.Create();if not U.frame:IsShown()then U.frame:Show()end
+    local page=U.companionPage;if not page then return end
+    if introduction then page.introText:SetText(tr('New in 5.x: your WoW in a browser and on external devices. The companion is optional.'));page.introText:Show()else page.introText:Hide()end
+    if not U.Navigate('companion')then return end
+    if U.frame.Raise then U.frame:Raise()end
     C.MarkIntroductionSeen();C.RefreshUI()
 end
 

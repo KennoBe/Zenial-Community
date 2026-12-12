@@ -38,7 +38,6 @@ function S.ShowBetaNotice()
     end
     if S.joinFrame then S.joinFrame:Hide()end
     if S.frame then S.frame:Hide()end
-    if Z.Companion and Z.Companion.ui then Z.Companion.ui:Hide()end
     S.betaFrame:Show()
     -- Separate from release onboarding so beta acknowledgement cannot suppress it.
     Z.db.betaUnsupportedNoticeSeen=true
@@ -354,7 +353,7 @@ function S.Tick()
         return
     end
     if not Z.db.consent or not Z.db.autoDiscovery then if S.joinFrame then S.joinFrame:Hide()end;return end
-    if Z.Companion and Z.Companion.ui and Z.Companion.ui:IsShown()then return end
+    if Z.Companion and Z.Companion.PageShown and Z.Companion.PageShown()then return end
     local row,ready=S.MissingGroup();if not ready then return end
     if not row then if S.joinFrame then S.joinFrame:Hide()end;return end
     if Z.Adapter.Call(InCombatLockdown)==true then return end

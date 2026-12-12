@@ -11,10 +11,11 @@ local refreshCharacters = S.refreshCharacters
 -- Sidebar order from the top: numbers are page indices, 'group' starts the next labelled group
 -- (U.navGroupLabels: Play, Community, Economy, PvP, Account). Settings and the optional Addon Manager sit
 -- at the bottom of the sidebar.
+local COMPANION_PAGE = 14
 local NAV_ORDER = { 9, 'group', 10, 4, 'group', 1, 'group', 2, 5, 'group', 12, 13, 'group', 6 }
 -- Spacing taken away in a low window, from normal to tightest: gap between entries, space above a group
--- label, label to its first entry.
-local NAV_SQUEEZE = { { 0, 0, 0 }, { 1, 2, 1 }, { 2, 4, 2 }, { 2, 5, 3 }, { 2, 7, 4 } }
+-- label, label to its first entry, and (last two steps only) the height of an entry.
+local NAV_SQUEEZE = { { 0, 0, 0, 0 }, { 1, 2, 1, 0 }, { 2, 4, 2, 0 }, { 2, 5, 3, 0 }, { 2, 7, 4, 0 }, { 2, 7, 4, 3 }, { 2, 7, 4, 5 } }
 function U.LayoutMainTabs()
     if not U.tabs or not U.frame then
         return
@@ -29,10 +30,12 @@ function U.LayoutMainTabs()
     -- Availability is based on installed providers, never leftover SavedVariables.
     local addons = (U.addonAvailableCount or 0) > 0 and (not Z.ui or Z.ui.showAddonManager ~= false)
     local positions, captions
+    local entryHeight = entry
     -- The first spacing that leaves 12 px between the groups and the entries at the foot is used.
     for _, squeeze in ipairs(NAV_SQUEEZE) do
         local gap = math.max(0, (M.navGap or 2) - squeeze[1])
-        local pitch = entry + gap
+        entryHeight = entry - squeeze[4]
+        local pitch = entryHeight + gap
         local y = -((M.brand or 64) + 8)
         local group = 0
         positions, captions = {}, {}
@@ -47,11 +50,13 @@ function U.LayoutMainTabs()
                 y = y - pitch
             end
         end
-        -- The entries at the foot keep their normal spacing.
-        local foot = -(height - bottom - entry)
+        -- The entries at the foot keep their normal spacing: Settings, Companion above it, the Addon Manager on top.
+        local foot = -(height - bottom - entryHeight)
         positions[11] = foot
+        foot = foot + entryHeight + (M.navGap or 2)
+        positions[COMPANION_PAGE] = foot
         if addons then
-            foot = foot + entry + (M.navGap or 2)
+            foot = foot + entryHeight + (M.navGap or 2)
             positions[ADDON_PAGE] = foot
         end
         if y + gap >= foot + 12 then
@@ -83,8 +88,8 @@ function U.LayoutMainTabs()
                 tab:ClearAllPoints()
                 tab:SetPoint('TOPLEFT', x, target)
             end
-            if tab:GetWidth() ~= width or tab:GetHeight() ~= entry then
-                tab:SetSize(width, entry)
+            if tab:GetWidth() ~= width or tab:GetHeight() ~= entryHeight then
+                tab:SetSize(width, entryHeight)
             end
             if not tab:IsShown() then
                 tab:Show()
@@ -330,7 +335,7 @@ function U.FinishResize()
 end
 
 local PAGE_BY_KEY =
-    { members = 1, craft = 2, groups = 3, quests = 4, trade = 5, profile = 6, history = 7, addons = 8, today = 9, activities = 10, settings = 11, pvp = 12, rivalry = 13 }
+    { members = 1, craft = 2, groups = 3, quests = 4, trade = 5, profile = 6, history = 7, addons = 8, today = 9, activities = 10, settings = 11, pvp = 12, rivalry = 13, companion = 14 }
 function S.applyRoute(route)
     local section, subview = route.legacy.section, route.legacy.subview
     U.Page(route.page)
@@ -413,7 +418,7 @@ function U.Page(n)
         selectNav(U.tabs[i], mainTabSelected(i, n))
     end
     updateNavPath()
-    local key = ({ 'members', 'craft', 'groups', 'quests', 'trade', 'profile', 'history', 'addons', 'today', 'activities', 'settings', 'pvp', 'rivalry' })[n]
+    local key = ({ 'members', 'craft', 'groups', 'quests', 'trade', 'profile', 'history', 'addons', 'today', 'activities', 'settings', 'pvp', 'rivalry', 'companion' })[n]
     if key and Z.UIState then
         Z.UIState.Route(key)
     end

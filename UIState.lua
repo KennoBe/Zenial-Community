@@ -1,7 +1,7 @@
 local Z,L=ZenialCommunity,ZenialCommunity.Logic
 local S={VERSION=5};Z.UIState=S
 
-local SECTIONS={members=true,craft=true,groups=true,quests=true,trade=true,history=true,profile=true,addons=true,today=true,activities=true,settings=true,pvp=true,rivalry=true}
+local SECTIONS={members=true,craft=true,groups=true,quests=true,trade=true,history=true,profile=true,addons=true,today=true,activities=true,settings=true,pvp=true,rivalry=true,companion=true}
 local SUBVIEWS={
     craft={search=true,mine=true,orders=true,materials=true},
     groups={browse=true,mine=true,outgoing=true,follow=true,today=true,scheduled=true},
