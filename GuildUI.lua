@@ -77,7 +77,7 @@ local function readCalendar()
                             local id=tostring(e.eventID or title)..'|'..at
                             if not seen[id]and#rows<CAL_MAX then
                                 seen[id]=true
-                                rows[#rows+1]={kind='WOW',title=title,startsAt=now+(at-nowEpoch),calendar=true,own=false,ownerName=''}
+                                rows[#rows+1]={kind='WOW',title=title,startsAt=now+(at-nowEpoch),calendar=true,own=false,ownerName='',ref=Z.GuildCalendar and Z.GuildCalendar.MakeRef(e)or nil}
                             end
                         end
                     end
@@ -181,6 +181,13 @@ local function roleOf(contact)
     else local peer=Z.db.peers[contact];roles=peer and peer.data and peer.data.roles end
     local role=Z.Logic.Role(roles)
     return role and role~=''and U.Shared.roleName(role)or nil
+end
+-- Whether a name of the guild calendar is a ZENIAL contact (or the own character), and the role of its profile.
+function U.GuildZenialRole(name)
+    local S=Z.Social;if not(S and S.RosterIdentity and Z.db)then return false end
+    local id=S.RosterIdentity(name);if not id then return false end
+    local contact=zenialByIdentity(S.GuildMembers().revision)[id];if not contact then return false end
+    return true,roleOf(contact)
 end
 -- Note shortened for the row (the tooltip has it in full). The text is already escaped, so a cut must not split "||".
 local NOTE_ROW=24
@@ -341,7 +348,7 @@ local function newCardRow(parent)
     b.value=oneLine(K.Text(b,'','body','textSoft'));b.value:SetPoint('RIGHT',-8,0);b.value:SetWidth(150);b.value:SetJustifyH('RIGHT');b.value:SetHeight(14)
     b.name=oneLine(K.Text(b,'','body'));b.name:SetPoint('LEFT',8,0);b.name:SetPoint('RIGHT',b.value,'LEFT',-6,0);b.name:SetJustifyH('LEFT');b.name:SetHeight(14)
     b:SetScript('OnEnter',function(self)self.hover:Show()end);b:SetScript('OnLeave',function(self)self.hover:Hide()end)
-    b:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)elseif self.calendarRow then U.OpenGuildCalendar()end end)
+    b:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)elseif self.calendarRow then U.OpenGuildCalendarEvent(self.calendarRow)end end)
     return b
 end
 local TILES={
@@ -371,7 +378,7 @@ local function buildOverview(page)
     nextRow.line=oneLine(K.Text(nextRow,'','body','textSoft'));nextRow.line:SetPoint('TOPLEFT',8,-24);nextRow.line:SetPoint('TOPRIGHT',-8,-24);nextRow.line:SetHeight(14);nextRow.line:SetJustifyH('LEFT')
     nextRow.roles=oneLine(K.Text(nextRow,'','body','dim'));nextRow.roles:SetPoint('TOPLEFT',8,-42);nextRow.roles:SetPoint('TOPRIGHT',-8,-42);nextRow.roles:SetHeight(14);nextRow.roles:SetJustifyH('LEFT')
     nextRow:SetScript('OnEnter',function(self)self.hover:Show()end);nextRow:SetScript('OnLeave',function(self)self.hover:Hide()end)
-    nextRow:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)elseif self.calendarRow then U.OpenGuildCalendar()end end)
+    nextRow:SetScript('OnClick',function(self)if self.zenialKey then U.OpenActivity(self.zenialKey)elseif self.calendarRow then U.OpenGuildCalendarEvent(self.calendarRow)end end)
     U.guildNextEmpty=K.Text(U.guildNextCard,tr('No guild appointments.'),'body','dim');U.guildNextEmpty:SetPoint('TOPLEFT',14,-36)
     U.guildAnswerCard=K.Card(ov,'surface')
     U.guildAnswerCard.header=K.SectionHeader(U.guildAnswerCard,tr('Waiting for an answer'));U.guildAnswerCard.header:SetPoint('TOPLEFT',12,-10)
@@ -414,7 +421,7 @@ local function fillOverview(info,dates)
     local first=dates[1]
     U.guildNext:SetShown(first~=nil);U.guildNextEmpty:SetShown(first==nil)
     if first then
-        U.guildNext.zenialKey=first.key;U.guildNext.calendarRow=first.calendar
+        U.guildNext.zenialKey=first.key;U.guildNext.calendarRow=first.calendar and first or nil
         U.guildNext.title:SetText(activityName(first))
         if first.calendar then
             U.guildNext.line:SetText(timeText(first)..' · '..sourceName(first));U.guildNext.roles:SetText('')
@@ -426,7 +433,7 @@ local function fillOverview(info,dates)
     end
     for index,row in ipairs(U.guildAnswerRows)do
         local r=answers[index];row:SetShown(r~=nil)
-        if r then row.zenialKey=r.key;row.calendarRow=r.calendar;row.name:SetText(activityName(r));row.value:SetText(timeText(r))end
+        if r then row.zenialKey=r.key;row.calendarRow=r.calendar and r or nil;row.name:SetText(activityName(r));row.value:SetText(timeText(r))end
     end
     U.guildAnswerEmpty:SetShown(#answers==0)
 end
@@ -453,7 +460,7 @@ local function fillDates(dates)
     for index,r in ipairs(dates)do
         local parts,click={}
         if r.calendar then
-            parts[1]=sourceName(r);click=function()U.OpenGuildCalendar()end
+            parts[1]=sourceName(r);click=function()U.OpenGuildCalendarEvent(r)end
         else
             local roles=missingRoles(r)
             parts[1]=r.own and tr('You')or r.ownerName
@@ -467,6 +474,13 @@ local function fillDates(dates)
     end
     U.SetEmptyHint(U.guildDateList,'No guild appointments.','calendar')
     H.rows(U.guildDateList,items,DATE_ROW)
+    -- Header row: create button (its reason as tooltip) and the result of the last calendar write.
+    if U.guildDateCreate:IsShown()then
+        local G=Z.GuildCalendar;local ok,why=G.CanCreate()
+        U.guildDateCreate:SetEnabled(ok==true);U.guildDateCreate.zenialReason=not ok and why or nil
+        local n=G.notice
+        if n then U.guildDateNote:SetText(tr(n.text));T.Tint(U.guildDateNote,'SetTextColor',n.kind=='error'and'warning'or'success')else U.guildDateNote:SetText('')end
+    end
 end
 
 -- Activity -----------------------------------------------------------------------------------------------------------
@@ -597,13 +611,19 @@ function U.LayoutGuild()
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
     place(U.guildTabs,0,0)
     for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity})do place(frame,0,-TOP,W,Hh-TOP)end
+    place(U.guildEvent,0,-TOP,W,Hh-TOP);place(U.guildEventForm,0,-TOP,W,Hh-TOP)
     place(U.guildEmpty,math.floor((W-520)/2),-(TOP+120),520)
     U.LayoutGuildOverview()
     local mw,mh=W,Hh-TOP
     place(U.guildMemberCount,0,0,math.floor(mw/2));place(U.guildMemberHint,math.floor(mw/2),0,mw-math.floor(mw/2))
     local listTop=U.LayoutGuildFilter(mw)
     sizeList(U.guildMemberList,0,-listTop,mw,math.max(80,mh-listTop))
-    sizeList(U.guildDateList,0,0,mw,math.max(80,mh))
+    local calendarOn=Z.GuildCalendar~=nil and Z.GuildCalendar.Available()
+    U.guildDateCreate:SetShown(calendarOn)
+    local header=calendarOn and 34 or 0
+    place(U.guildDateCreate,mw-230,0,230);place(U.guildDateNote,0,-4,math.max(100,mw-242),26)
+    sizeList(U.guildDateList,0,-header,mw,math.max(80,mh-header))
+    U.LayoutGuildEvent(mw,mh);U.LayoutGuildEventForm(mw,mh)
     if U.guildActivity then
         place(U.guildActivityNote,0,0,mw)
         local cw=math.floor(mw*0.44);local top=20;local body=math.max(80,mh-top)
@@ -616,6 +636,7 @@ function U.SetGuildView(view)
     if not U.guildPage then return end
     local valid;for _,name in ipairs(VIEWS)do valid=valid or name==view end
     view=valid and view or'overview'
+    if U.LeaveGuildEvent then U.LeaveGuildEvent()end
     U.guildView=view;U.guildTabs:Select(view)
     if Z.UIState then Z.UIState.Route('guild',view)end
     U.guildSig=nil;U.RefreshGuildPage()
@@ -624,14 +645,18 @@ end
 function U.RefreshGuildPage()
     local page=U.guildPage;if not page then return end
     local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
-    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0},'|')
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm)},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
     if U.guildMenu and U.guildView~='members'and U.guildMenu.popup:IsShown()then U.guildMenu.popup:Hide();U.Shared.openPopup=nil end
     U.guildTabs:SetShown(inGuild);U.guildEmpty:SetShown(not inGuild)
     U.guildOverview:SetShown(inGuild and U.guildView=='overview')
     U.guildMembers:SetShown(inGuild and U.guildView=='members')
-    U.guildDates:SetShown(inGuild and U.guildView=='appointments')
+    if U.guildView~='appointments'or not inGuild then U.LeaveGuildEvent()end
+    local mode=U.guildEventMode
+    U.guildDates:SetShown(inGuild and U.guildView=='appointments'and not mode)
+    U.guildEvent:SetShown(inGuild and U.guildView=='appointments'and mode=='detail')
+    U.guildEventForm:SetShown(inGuild and U.guildView=='appointments'and mode=='form')
     U.guildActivity:SetShown(inGuild and U.guildView=='activity')
     if not inGuild then
         U.guildEmpty:SetState(tr('You are not in a guild.'),'','members');return
@@ -642,6 +667,7 @@ function U.RefreshGuildPage()
     if U.guildView=='overview'then fillOverview(info,dates)
     elseif U.guildView=='members'then fillMembers(info)
     elseif U.guildView=='activity'then fillActivity()
+    elseif U.guildEventMode then U.FillGuildEvent()
     else fillDates(dates)end
 end
 function U.OpenGuild(view)
@@ -678,6 +704,10 @@ function U.CreateGuildPage(helpers)
     U.guildMenu.caption:Hide();U.guildMenu.button:Hide();U.guildMenu:SetPopupWidth(170)
     U.guildDates=CreateFrame('Frame',nil,page)
     U.guildDateList=H.list(U.guildDates,0,0,600,300)
+    U.guildDateCreate=H.button(U.guildDates,'Create guild appointment',0,0,230,function()U.OpenGuildEventForm(false)end,'primary')
+    if U.GuildEventReasonTooltip then U.GuildEventReasonTooltip(U.guildDateCreate)end
+    U.guildDateNote=oneLine(K.Text(U.guildDates,'','body','textSoft'));U.guildDateNote:SetHeight(26);U.guildDateNote:SetJustifyH('LEFT')
+    U.BuildGuildEventViews(page,helpers)
     buildActivity(page)
     U.guildEmpty=K.EmptyState(page,{icon='members',title='',hint='',width=520})
     U.LayoutGuild()

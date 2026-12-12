@@ -55,6 +55,7 @@ local function realmNow()
     local hour,minute=A.Call(GetGameTime)
     if year and month and day and hour and minute then return year,month,day,hour,minute end
 end
+P.RealmNow=realmNow
 -- Realm civil time of a server timestamp: the realm clock now plus the distance to the start.
 function P.RealmCivil(startsAt)
     local y,m,d,h,mi=realmNow();if not y then return nil end
@@ -75,6 +76,7 @@ local function cut(text,max)
     local n=max;while n>0 do local b=text:byte(n+1);if b and b>=128 and b<192 then n=n-1 else break end end
     return text:sub(1,n)
 end
+P.Clean=clean;P.Cut=cut
 local function marker(id)return'[Z:'..tostring(id)..']'end
 function P.Marker(e)return marker(e.id)end
 local function expectation(e)

@@ -62,6 +62,7 @@ CraftDirectory.lua
 ScheduleTime.lua
 ScheduledGroups.lua
 GuildCalendarPublish.lua
+GuildCalendar.lua
 ScheduledRelay.lua
 ActivityParty.lua
 ActivityBoard.lua
@@ -81,6 +82,7 @@ CompanionLinkReader.lua
 DungeonData.lua
 CompanionQuestLocations.lua
 CompanionTelemetry.lua
+ProfileExtras.lua
 CompanionViews.lua
 CompanionItemDetails.lua
 CompanionMapCatalog.lua
@@ -153,6 +155,7 @@ ProfessionHistoryUI.lua
 NetworkSetup.lua
 CompanionUI.lua
 GuildActivity.lua
+GuildCalendarUI.lua
 GuildUI.lua
 RecapPortrait.lua
 DeckUI.lua
