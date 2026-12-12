@@ -42,6 +42,15 @@ function M.ActivityOf(id)
     return owner[id]
 end
 
+-- Map id of an instance (8th value of GetInstanceInfo) -> catalogue activity. nil when the instance is not
+-- known or belongs to several activities (wings of one instance): no guess.
+function M.ActivityForInstance(mapID)
+    if type(mapID) ~= 'number' then
+        return nil
+    end
+    return D.instances and D.instances[mapID] or nil
+end
+
 -- Group size from the game data; nil when the activity has no fixed size or is unknown.
 function M.Size(id)
     local row = D.activities[id]

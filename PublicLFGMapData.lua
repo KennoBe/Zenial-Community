@@ -5,6 +5,7 @@
 -- catalog: activity id of the finder = activity ids of the public group search.
 -- extra: activities the catalogue of GroupFinder.lua does not have = { kind, min level, max level, players, twin }.
 --   They become catalogue activities while the client offers them. twin: the English name alone is taken.
+-- instances: map id of an instance (GetInstanceInfo) = catalogue activity; only maps with exactly one activity.
 -- none: catalogue activities the public group search does not know.
 ZenialCommunity.PublicLFGMapData = {
     build = '1.60.1.70938',
@@ -103,6 +104,16 @@ ZenialCommunity.PublicLFGMapData = {
         ['Sunken Temple (Raid)'] = { 'RAID', 50, 60, 20, true },
         ['The Crystal Vale'] = { 'RAID', 60, 60, 40 },
         ['The Tainted Scar'] = { 'RAID', 60, 60, 40 },
+    },
+    instances = {
+        [33] = 'Shadowfang Keep', [34] = 'The Stockade', [36] = 'The Deadmines', [43] = 'Wailing Caverns',
+        [47] = 'Razorfen Kraul', [48] = 'Blackfathom Deeps', [70] = 'Uldaman', [90] = 'Gnomeregan',
+        [109] = 'Sunken Temple', [129] = 'Razorfen Downs', [209] = "Zul'Farrak", [230] = 'Blackrock Depths',
+        [249] = "Onyxia's Lair", [289] = 'Scholomance', [309] = "Zul'Gurub", [349] = 'Maraudon',
+        [389] = 'Ragefire Chasm', [409] = 'Molten Core', [469] = 'Blackwing Lair', [509] = "Ruins of Ahn'Qiraj",
+        [531] = "Temple of Ahn'Qiraj", [533] = 'Naxxramas', [2959] = 'City of Dalaran', [2970] = 'The Drowned City',
+        [2974] = 'Blackmaw Hold', [2994] = 'Alcaz Prison', [2998] = 'Excavation Site', [2999] = 'Ruins of Lordaeron',
+        [3001] = "Shaper's Terrace", [3039] = "Krol'dok", [3065] = 'Hall of Thanes',
     },
     none = {
         ['Deepgrove Tomb'] = true, ['Mount Hyjal Summit'] = true, ['Open World PvP'] = true,

@@ -117,6 +117,28 @@ function W.Here()
     end
     return maps,instance
 end
+-- "Find a group": the catalogue activity of the instance shown for the wish, or else of the first source whose
+-- instance belongs to exactly one activity. Returns the activity and the name of that place; nil without a sure match.
+function W.GroupFor(entry,shown)
+    local map=Z.PublicLFGMap
+    if not(map and map.ActivityForInstance)then return nil end
+    local first
+    for _,place in ipairs(entry.src)do
+        local activity=place.i and map.ActivityForInstance(place.i)
+        if activity then
+            local name=german()and place.de or place.en
+            if name==shown then return activity,name end
+            first=first or{activity,name}
+        end
+    end
+    if first then return first[1],first[2]end
+end
+function W.FindGroup(activity)
+    local U=Z.UI
+    if not(activity and U and U.Create and U.OpenFinderActivity)then return false end
+    U.Create();if U.frame then U.frame:Show()end
+    return U.OpenFinderActivity(activity)==true
+end
 -- The lines of the window: what was just received, then what is here, then what the character can wear, by level.
 local function onQuest(id)return A.Call(C_QuestLog and C_QuestLog.IsOnQuest,id)==true end
 function W.Lines()
@@ -130,6 +152,7 @@ function W.Lines()
             if place.m and maps[place.m]or place.i and place.i==instance or place.quest and onQuest(place.quest)then line.here=true;line.place=german()and place.de or place.en;break end
         end
         if not line.place then local first=entry.src[1];line.place=first and(german()and first.de or first.en)or tr("Source unknown")end
+        line.activity,line.activityPlace=W.GroupFor(entry,line.place)
         open[#open+1]=line
     end
     table.sort(open,function(a,b)
@@ -198,6 +221,9 @@ local function row(index)
     f.level=K.Text(f,"","caption","warning");f.level:SetPoint("TOPRIGHT",f,"TOPRIGHT",-10,-6);f.level:SetJustifyH("RIGHT")
     f:SetScript("OnEnter",function(self)tooltip(self,self.slot.zenialItemID)end)
     f:SetScript("OnLeave",hideTooltip)
+    -- Small icon at the lower right: opens the group finder for the instance of the wish.
+    f.group=K.IconButton(f,"members",22,function(self)W.FindGroup(self.activity)end,tr("Find a group"))
+    f.group:SetPoint("BOTTOMRIGHT",f,"BOTTOMRIGHT",-6,3);f.group:Hide()
     return f
 end
 local function build()
@@ -292,6 +318,9 @@ function W.Refresh()
             r.level:SetText(line.high and tr("Level %d",entry.level)or"")
             r.name:SetWidth(W.WIDTH-58-(line.high and 56 or 0))
             r.glow:SetShown(line.here==true);r.bar:SetShown(line.here==true)
+            local group=line.activity and not line.done and line.activity or nil
+            r.group.activity=group;r.group.zenialTooltip=group and tr("Find a group: %s",line.activityPlace)or nil;r.group:SetShown(group~=nil)
+            r.place:SetWidth(W.WIDTH-58-(group and 28 or 0))
             r:Show()
         elseif r then r:Hide()end
     end
