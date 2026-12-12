@@ -247,6 +247,9 @@ local function fillCrafterRow(row, c, width)
     else
         row.status:SetText(tr('Offline'))
     end
+    if c.guild then
+        row.status:SetText(row.status:GetText() .. ' · ' .. tr('Guild'))
+    end
     local member = Z.db.contacts[c.key] ~= nil
     row.favorite:SetShown(member)
     row.whisper:SetShown(c.whisperTarget ~= nil)

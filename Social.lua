@@ -103,7 +103,19 @@ local function lastOnlineHours(index)
     end
     return total
 end
-local function memberEntry(index,row)
+-- Zone and notes are shown as plain text: control characters and escape bars never reach a font string.
+local function cleanText(value,limit)
+    if type(value)~="string"or#value>limit*4 then return nil end
+    value=value:gsub("[%z\1-\31\127]"," "):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
+    if#value>limit then
+        local cut=limit
+        while cut>0 and value:byte(cut+1)>=128 and value:byte(cut+1)<192 do cut=cut-1 end
+        value=value:sub(1,cut)
+    end
+    if value==""then return nil end
+    return(value:gsub("|","||"))
+end
+local function memberEntry(index,row,officer)
     local member=row[1];if type(member)~="string"or not L.Text(member,113)then return nil end
     local id,base=L.Identity(member);if not id then return nil end
     local own=S.RosterIdentity(member)
@@ -113,9 +125,11 @@ local function memberEntry(index,row)
     if type(row[4])=="number"and row[4]>=1 and row[4]<=120 then entry.level=math.floor(row[4])end
     local classFile=row[11];if type(classFile)=="string"and classFile:match("^%u+$")and#classFile<=16 then entry.classFile=classFile end
     if not entry.online then entry.hours=lastOnlineHours(index)end
+    entry.zone,entry.note=cleanText(row[6],64),cleanText(row[7],96)
+    if officer then entry.officerNote=cleanText(row[8],96)end
     return entry
 end
-local MEMBER_FIELDS={"name","foreign","online","rank","rankIndex","level","classFile","hours"}
+local MEMBER_FIELDS={"name","foreign","online","rank","rankIndex","level","classFile","hours","zone","note","officerNote"}
 local function sameMembers(a,b)
     if#a~=#b then return false end
     for index=1,#a do for _,field in ipairs(MEMBER_FIELDS)do if a[index][field]~=b[index][field]then return false end end end
@@ -164,13 +178,14 @@ function S.RefreshGuildRoster()
     local total,onlineTotal=A.Call(GetNumGuildMembers)
     if type(total)~="number"or total<=0 then return changed end
     local names,ranks,count,list={},{},0,{}
+    local officer=type(CanViewOfficerNote)=="function"and A.Call(CanViewOfficerNote)==true
     for index=1,total do
         local row=rosterRow(index)
         local member,rank
         if row then member,rank=row[1],row[2]end
         local id=S.RosterIdentity(member)
         if id then names[id]=true;count=count+1;if L.Text(rank,32)then ranks[id]=rank end end
-        if row and#list<MAX_GUILD_LIST then local entry=memberEntry(index,row);if entry then list[#list+1]=entry end end
+        if row and#list<MAX_GUILD_LIST then local entry=memberEntry(index,row,officer);if entry then list[#list+1]=entry end end
     end
     local motd=type(GetGuildRosterMOTD)=="function"and plain(A.Call(GetGuildRosterMOTD))or nil
     -- Shown as plain text: control characters and escape bars never reach a font string.

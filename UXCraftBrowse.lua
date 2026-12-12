@@ -184,15 +184,20 @@ local function professionMap()
     return map
 end
 
-local function recipeItem(entry, professions, withProfession)
+local function recipeItem(entry, professions, withProfession, guildOnly)
     local p = professions[entry.professionID]
     -- Same words as the status line of the recipe ("Known by %d · %d reachable · %d offline").
-    local who = entry.crafters == 1 and tr('1 crafter') or tr('%d crafters', entry.crafters)
-    local info = who .. ' · ' .. (entry.online > 0 and tr('%d reachable', entry.online) or tr('offline'))
+    -- The guild filter counts only crafters of the own guild.
+    local crafters, reachable = entry.crafters, entry.online
+    if guildOnly then
+        crafters, reachable = entry.guild or 0, entry.guildOnline or 0
+    end
+    local who = crafters == 1 and tr('1 crafter') or tr('%d crafters', crafters)
+    local info = who .. ' · ' .. (reachable > 0 and tr('%d reachable', reachable) or tr('offline'))
     if withProfession then
         info = (p and p.name or '') .. ' · ' .. info
     end
-    if #entry.own > 0 then
+    if #entry.own > 0 and not guildOnly then
         local names = {}
         for i, name in ipairs(entry.own) do
             names[i] = shortName(name)
@@ -337,10 +342,27 @@ function B.Create(parent)
         { key = 'all', label = tr('All') },
         { key = 'online', label = tr('Reachable') },
         { key = 'mine', label = tr('I can craft') },
+        { key = 'guild', label = tr('Guild') },
     }, function(key)
         B.SetMode(key)
     end)
-    B.filter:SetSegmentWidth(120)
+    B.filter:SetSegmentWidth(110)
+    -- Without a guild the segment cannot be chosen; the reason shows on hover.
+    local guildSegment = B.filter.segments[4]
+    if guildSegment and guildSegment.HookScript then
+        guildSegment:HookScript('OnEnter', function(self)
+            if not dir().HasGuild() and GameTooltip and GameTooltip.SetOwner then
+                GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM')
+                GameTooltip:SetText(tr('You are not in a guild.'))
+                GameTooltip:Show()
+            end
+        end)
+        guildSegment:HookScript('OnLeave', function()
+            if GameTooltip and GameTooltip.Hide then
+                GameTooltip:Hide()
+            end
+        end)
+    end
     B.crafterBar = CreateFrame('Frame', nil, B.recipePane)
     B.crafterBar:SetHeight(CRAFTER_BAR)
     B.crafterBar.text = K.Text(B.crafterBar, '', 'caption', 'goldText')
@@ -502,7 +524,16 @@ local function renderLevel2(width, height)
         if B.search2:GetText() ~= (state.query2 or '') then
             B.search2:SetText(state.query2 or '')
         end
-        local searchWidth = math.max(120, math.min(300, width - 372))
+        -- The guild filter follows the current guild cache; outside a guild it falls back to "all".
+        local hasGuild = D.HasGuild()
+        if state.mode == 'guild' and not hasGuild then
+            state.mode = 'all'
+        end
+        local guildSegment = B.filter.segments[4]
+        if guildSegment and guildSegment.SetEnabled then
+            guildSegment:SetEnabled(hasGuild)
+        end
+        local searchWidth = math.max(120, math.min(300, width - 452))
         B.search2:SetWidth(searchWidth)
         B.filter:ClearAllPoints()
         B.filter:SetPoint('TOPLEFT', searchWidth + 12, 0)
@@ -526,7 +557,7 @@ local function renderLevel2(width, height)
             local out = {}
             local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter })
             for index, entry in ipairs(rows) do
-                out[index] = recipeItem(entry, professions, false)
+                out[index] = recipeItem(entry, professions, false, state.mode == 'guild')
             end
             return out
         end)
@@ -535,7 +566,8 @@ local function renderLevel2(width, height)
             if p and p.recipes == 0 then
                 emptyTitle, emptyHint = tr('No recipes known'), tr('Lists arrive when members are online.')
             else
-                emptyTitle, emptyHint = tr('No recipe found'), tr(state.mode == 'online' and 'No crafter is reachable for these recipes.' or 'Try another name.')
+                emptyTitle, emptyHint = tr('No recipe found'), tr(state.mode == 'online' and 'No crafter is reachable for these recipes.'
+                    or state.mode == 'guild' and 'No guild member knows these recipes.' or 'Try another name.')
             end
         end
     else
@@ -619,7 +651,7 @@ function B.SetTab(tab)
 end
 
 function B.SetMode(mode)
-    B.state.mode = (mode == 'online' or mode == 'mine') and mode or 'all'
+    B.state.mode = (mode == 'online' or mode == 'mine' or mode == 'guild') and mode or 'all'
     B.Refresh()
 end
 

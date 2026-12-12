@@ -52,6 +52,12 @@ local function readCalendar()
     local nowEpoch=calEpoch(year,month,day,hour,minute);if not nowEpoch then return nil end
     local shown=A.Call(C.GetMonthInfo,0);if not(A.PublicTable(shown)and shown.year and shown.month)then return nil end
     local now=A.Now();local rows,seen={},{}
+    -- Own ZENIAL appointments published to the guild calendar are listed as ZENIAL appointments already.
+    local own={};local guildName=Z.Social and Z.Social.GuildName()or''
+    for _,e in pairs(Z.ScheduledGroups and Z.ScheduledGroups.store and Z.ScheduledGroups.store.owned or{})do
+        local ref=type(e)=='table'and e.guildCalendar
+        if type(ref)=='table'and ref.eventID~=nil and ref.guild==guildName then own[ref.eventID]=true end
+    end
     for add=0,2 do
         local abs=year*12+(month-1)+add
         local my,mm=math.floor(abs/12),abs%12+1
@@ -63,7 +69,7 @@ local function readCalendar()
                 local count=tonumber(A.Call(C.GetNumDayEvents,offset,d))or 0
                 for index=1,math.min(count,30)do
                     local e=A.Call(C.GetDayEvent,offset,d,index)
-                    if A.PublicTable(e)and CAL_TYPES[e.calendarType]and e.sequenceType~='ONGOING'and e.sequenceType~='END'and A.PublicTable(e.startTime)then
+                    if A.PublicTable(e)and CAL_TYPES[e.calendarType]and not(e.eventID~=nil and own[e.eventID])and e.sequenceType~='ONGOING'and e.sequenceType~='END'and A.PublicTable(e.startTime)then
                         local t=e.startTime
                         local at=calEpoch(t.year,t.month,t.monthDay,t.hour,t.minute)
                         local title=calClean(e.title)
@@ -176,6 +182,29 @@ local function roleOf(contact)
     local role=Z.Logic.Role(roles)
     return role and role~=''and U.Shared.roleName(role)or nil
 end
+-- Note shortened for the row (the tooltip has it in full). The text is already escaped, so a cut must not split "||".
+local NOTE_ROW=24
+local function shortNote(note)
+    if#note<=NOTE_ROW then return note end
+    local cut=NOTE_ROW
+    while cut>0 and note:byte(cut+1)>=128 and note:byte(cut+1)<192 do cut=cut-1 end
+    local text=note:sub(1,cut)
+    local bars=#text:match('|*$');if bars%2==1 then text=text:sub(1,-2)end
+    return text..'…'
+end
+local function isOwn(entry,contact)
+    if contact and contact==Z.me.key then return true end
+    local own=Z.Social.KeyIdentity(Z.me.key)
+    return entry.id~=nil and entry.id==own
+end
+local function memberTooltip(entry,parts)
+    local lines={entry.name,table.concat(parts,' · ')}
+    if entry.zone then lines[#lines+1]=tr('Zone: %s',entry.zone)end
+    if entry.note then lines[#lines+1]=tr('Note: %s',entry.note)end
+    if entry.officerNote then lines[#lines+1]=tr('Officer note: %s',entry.officerNote)end
+    return table.concat(lines,'\n'),lines
+end
+local onMemberClick
 local function memberItem(entry,zenial,now)
     local contact=entry.id and zenial[entry.id]
     local hex=entry.online and entry.classFile and T.ClassColorHex(entry.classFile)
@@ -194,9 +223,115 @@ local function memberItem(entry,zenial,now)
         local role=roleOf(contact)
         parts[#parts+1]=role and('ZENIAL · '..role)or'ZENIAL'
     end
-    return{text=entry.name,display=display,subtitle=table.concat(parts,' · '),height=MEMBER_ROW,
+    local tooltip,lines=memberTooltip(entry,parts)
+    local row={}
+    for index,part in ipairs(parts)do row[index]=part end
+    if entry.zone then row[#row+1]=entry.zone end
+    if entry.note then row[#row+1]='"'..shortNote(entry.note)..'"'end
+    local info={entry=entry,contact=contact,own=isOwn(entry,contact),lines=lines}
+    return{text=entry.name,display=display,subtitle=table.concat(row,' · '),height=MEMBER_ROW,tooltip=tooltip,
         icon=entry.classFile and T.ClassIcon(entry.classFile)or T.IconSpec('characters'),iconColor=not entry.classFile and'muted'or nil,iconSize=26,
-        accent=entry.online and{T.PaletteColor('success')}or nil}
+        accent=entry.online and{T.PaletteColor('success')}or nil,member=info,
+        click=function(self,button)onMemberClick(self,button,info)end}
+end
+
+-- Filter ---------------------------------------------------------------------------------------------------------------
+-- Only changes what the list shows; the roster itself and its cache stay as read.
+local LEVEL_OPTIONS={'ALL_LEVELS','LEVEL_MAX','LEVEL_1_19','LEVEL_20_39','LEVEL_40_59'}
+local LEVEL_RANGES={LEVEL_1_19={1,19},LEVEL_20_39={20,39},LEVEL_40_59={40,59}}
+local filter={query='',class='ALL_CLASSES',level='ALL_LEVELS',online=false,zenial=false}
+U.guildFilter=filter
+local function filterActive()
+    return filter.query~=''or filter.class~='ALL_CLASSES'or filter.level~='ALL_LEVELS'or filter.online or filter.zenial
+end
+local function maxLevel()
+    local value=Z.Adapter.Call(GetMaxPlayerLevel)
+    return type(value)=='number'and value>=1 and value<=100 and value or 60
+end
+local function levelMatches(level)
+    if filter.level=='ALL_LEVELS'then return true end
+    if not level then return false end
+    if filter.level=='LEVEL_MAX'then return level>=maxLevel()end
+    local range=LEVEL_RANGES[filter.level];return range==nil or level>=range[1]and level<=range[2]
+end
+local function memberMatches(entry,zenial)
+    if filter.online and not entry.online then return false end
+    if filter.class~='ALL_CLASSES'and entry.classFile~=filter.class then return false end
+    if not levelMatches(entry.level)then return false end
+    if filter.zenial and not(entry.id and zenial[entry.id])then return false end
+    if filter.query~=''then
+        local query=filter.query
+        local hit=false
+        for _,field in ipairs({entry.name,entry.zone,entry.note})do
+            if field and field:lower():find(query,1,true)then hit=true;break end
+        end
+        if not hit then return false end
+    end
+    return true
+end
+function U.SetGuildFilter(key,value)
+    if filter[key]==nil then return end
+    if key=='query'then value=tostring(value or''):gsub('^%s+',''):gsub('%s+$',''):lower()
+    elseif key=='online'or key=='zenial'then value=value==true end
+    if filter[key]==value then return end
+    filter[key]=value;U.guildSig=nil
+    if U.guildPage and U.guildPage:IsShown()then U.RefreshGuildPage()end
+end
+
+-- Actions on a member: left click opens the profile (ZENIAL) or shows all fields; right click the small menu.
+local MENU_LABELS={WHISPER='Whisper',INVITE='Invite to group',PROFILE='Profile'}
+local function menuChoice(value)
+    local info=U.guildMenuInfo;if not info then return end
+    local A=Z.Adapter;local entry=info.entry
+    if value=='WHISPER'then
+        if not A.Whisper(entry.name)then U.Message(tr('Whisper is unavailable.'))end
+    elseif value=='INVITE'then
+        if not entry.online or info.own then return end
+        local ok,why=A.InviteName(entry.name)
+        U.Message(ok and tr('Invitation sent.')or tr(why or'Inviting is unavailable.'))
+    elseif value=='PROFILE'and info.contact then
+        U.memberKey,U.memberFollowActive=info.contact,false;U.Navigate('members')
+    end
+end
+function U.GuildMemberMenuOptions(info)
+    local options={}
+    if info.own then return options end
+    options[#options+1]='WHISPER'
+    if info.entry.online then options[#options+1]='INVITE'end
+    if info.contact then options[#options+1]='PROFILE'end
+    return options
+end
+onMemberClick=function(row,button,info)
+    if button=='RightButton'then
+        local options=U.GuildMemberMenuOptions(info)
+        if#options==0 or not U.guildMenu then return end
+        local menu=U.guildMenu;local popup=menu.popup
+        local same=popup:IsShown()and U.guildMenuInfo==info
+        if popup:IsShown()then popup:Hide();U.Shared.openPopup=nil end
+        if same then return end
+        U.guildMenuInfo=info
+        menu:SetOptions(options,nil);menu:SetText('')
+        popup:ClearAllPoints();popup:SetPoint('TOPLEFT',row,'BOTTOMLEFT',48,6)
+        menu.button:GetScript('OnClick')(menu.button)
+        return
+    end
+    if info.contact and not info.own then
+        U.memberKey,U.memberFollowActive=info.contact,false;U.Navigate('members');return
+    end
+    if GameTooltip and GameTooltip.SetOwner then
+        GameTooltip:SetOwner(row,'ANCHOR_RIGHT')
+        for _,line in ipairs(info.lines)do GameTooltip:AddLine(line,1,.9,.7,true)end
+        GameTooltip:Show()
+    end
+end
+-- The list rows only take the left button by default; the guild list takes the right one for its menu as well.
+local function takeRightClicks(list)
+    local draw=list.zenialRender;if not draw then return end
+    list.zenialRender=function(...)
+        draw(...)
+        for _,row in ipairs(list.rows)do row:RegisterForClicks('LeftButtonUp','RightButtonUp')end
+    end
+    list.zenialRender()
 end
 
 -- Overview -----------------------------------------------------------------------------------------------------------
@@ -218,6 +353,7 @@ local ANSWER_ROWS=3
 local function buildOverview(page)
     local ov=CreateFrame('Frame',nil,page);U.guildOverview=ov
     U.guildName=oneLine(K.Text(ov,'','title'));U.guildName:SetHeight(22)
+    U.guildZenial=oneLine(K.Text(ov,'','heading'));U.guildZenial:SetHeight(16);U.guildZenial:SetJustifyH('LEFT')
     U.guildTiles={}
     for _,spec in ipairs(TILES)do
         local tile=K.StatTile(ov,{icon=spec.icon,label=tr(spec.label),value='0',height=64})
@@ -251,10 +387,10 @@ end
 function U.LayoutGuildOverview()
     local ov=U.guildOverview;if not ov then return end
     local W,Hh=ov:GetWidth(),ov:GetHeight()
-    place(U.guildName,0,0,W)
+    place(U.guildName,0,0,W);place(U.guildZenial,0,-26,W)
     local tileWidth=math.floor((W-2*8)/3)
-    for index,spec in ipairs(TILES)do place(U.guildTiles[spec.key],(index-1)*(tileWidth+8),-30,tileWidth,64)end
-    local top=104
+    for index,spec in ipairs(TILES)do place(U.guildTiles[spec.key],(index-1)*(tileWidth+8),-50,tileWidth,64)end
+    local top=124
     local messageHeight=math.max(60,math.min(110,math.floor((Hh-top-GAP)*0.38)))
     place(U.guildMessageCard,0,-top,W,messageHeight);U.guildMessageCard.header:SetWidth(W-24);U.guildMessage:SetWidth(W-28);U.guildMessage:SetHeight(messageHeight-40)
     local cardTop=top+messageHeight+GAP;local cardHeight=math.max(90,Hh-cardTop)
@@ -265,6 +401,11 @@ function U.LayoutGuildOverview()
 end
 local function fillOverview(info,dates)
     U.guildName:SetText(info.guild)
+    if info.loaded then
+        local zenial,count=zenialByIdentity(info.revision),0
+        for _,entry in ipairs(info.members)do if entry.id and zenial[entry.id]then count=count+1 end end
+        U.guildZenial:SetText(info.complete and tr('ZENIAL in your guild: %d of %d',count,#info.members)or tr('ZENIAL in your guild: %d of %d (list incomplete)',count,#info.members))
+    else U.guildZenial:SetText('')end
     local online=info.loaded and tostring(info.online)..(info.complete and' / '..info.total or'')or'–'
     U.guildTiles.online:SetValue(online);U.guildTiles.dates:SetValue(#dates)
     local answers={};for _,r in ipairs(dates)do if openAnswer(r)then answers[#answers+1]=r end end
@@ -294,15 +435,18 @@ end
 local function fillMembers(info)
     local list=U.guildMemberList
     local items,zenial,now={},zenialByIdentity(info.revision),Z.Adapter.Now()
-    for index,entry in ipairs(info.members)do items[index]=memberItem(entry,zenial,now)end
-    U.SetEmptyHint(list,not info.loaded and'The guild list is loading.'or nil,'members')
+    for _,entry in ipairs(info.members)do
+        if memberMatches(entry,zenial)then items[#items+1]=memberItem(entry,zenial,now)end
+    end
+    local filtered=filterActive()
+    U.SetEmptyHint(list,not info.loaded and'The guild list is loading.'or filtered and#items==0 and'No members match.'or nil,'members')
     if info.loaded then
-        local count=tr('%d of %d online',info.online,info.total)
-        U.guildMemberCount:SetText(count)
+        U.guildMemberCount:SetText(filtered and tr('%d of %d members',#items,#info.members)or tr('%d of %d online',info.online,info.total))
         U.guildMemberHint:SetText(info.complete and''or tr('Offline members are hidden in the game, so the list is incomplete.'))
     else U.guildMemberCount:SetText('');U.guildMemberHint:SetText('')end
     U.guildMemberIncomplete=info.loaded and not info.complete
     H.rows(list,items,MEMBER_ROW)
+    takeRightClicks(list)
 end
 local function fillDates(dates)
     local items={}
@@ -422,6 +566,31 @@ function U.OnGuildActivityChanged()
 end
 
 -- Page ---------------------------------------------------------------------------------------------------------------
+-- Filter row above the member list: search, class, level and the two switches. Wide pages keep all in one row, narrower
+-- ones put the switches on a second row. Returns the top of the list.
+local FILTER_TOP,CLASS_W,LEVEL_W,CHECK_W,FIELD_GAP,WIDE=20,120,130,112,8,780
+local function placeSelector(s,x,y,w)
+    s:SetWidth(w);place(s.caption,x,y,w);place(s.button,x,y-17,w)
+end
+local function placeCheck(c,x,y)
+    place(c,x,y);place(c.text,x+27,y-4,CHECK_W-27)
+end
+function U.LayoutGuildFilter(mw)
+    local wide=mw>=WIDE
+    local fixed=CLASS_W+LEVEL_W+FIELD_GAP*2+(wide and 2*CHECK_W+FIELD_GAP*2 or 0)
+    local searchW=mw-fixed
+    place(U.guildSearch.caption,0,-FILTER_TOP,searchW);place(U.guildSearch,0,-(FILTER_TOP+17),searchW)
+    local x=searchW+FIELD_GAP
+    placeSelector(U.guildClass,x,-FILTER_TOP,CLASS_W);x=x+CLASS_W+FIELD_GAP
+    placeSelector(U.guildLevel,x,-FILTER_TOP,LEVEL_W);x=x+LEVEL_W+FIELD_GAP
+    local rowY=-(FILTER_TOP+17)
+    if wide then
+        placeCheck(U.guildOnlineOnly,x,rowY);placeCheck(U.guildZenialOnly,x+CHECK_W+FIELD_GAP,rowY)
+        return FILTER_TOP+17+24+8
+    end
+    placeCheck(U.guildOnlineOnly,0,rowY-24-6);placeCheck(U.guildZenialOnly,CHECK_W+FIELD_GAP,rowY-24-6)
+    return FILTER_TOP+17+24+6+24+6
+end
 function U.LayoutGuild()
     local page=U.guildPage;if not page then return end
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
@@ -431,7 +600,8 @@ function U.LayoutGuild()
     U.LayoutGuildOverview()
     local mw,mh=W,Hh-TOP
     place(U.guildMemberCount,0,0,math.floor(mw/2));place(U.guildMemberHint,math.floor(mw/2),0,mw-math.floor(mw/2))
-    sizeList(U.guildMemberList,0,-22,mw,math.max(80,mh-22))
+    local listTop=U.LayoutGuildFilter(mw)
+    sizeList(U.guildMemberList,0,-listTop,mw,math.max(80,mh-listTop))
     sizeList(U.guildDateList,0,0,mw,math.max(80,mh))
     if U.guildActivity then
         place(U.guildActivityNote,0,0,mw)
@@ -456,6 +626,7 @@ function U.RefreshGuildPage()
     local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
+    if U.guildMenu and U.guildView~='members'and U.guildMenu.popup:IsShown()then U.guildMenu.popup:Hide();U.Shared.openPopup=nil end
     U.guildTabs:SetShown(inGuild);U.guildEmpty:SetShown(not inGuild)
     U.guildOverview:SetShown(inGuild and U.guildView=='overview')
     U.guildMembers:SetShown(inGuild and U.guildView=='members')
@@ -487,7 +658,23 @@ function U.CreateGuildPage(helpers)
     U.guildMembers=CreateFrame('Frame',nil,page)
     U.guildMemberCount=K.Text(U.guildMembers,'','caption','dim');U.guildMemberCount:SetHeight(14);oneLine(U.guildMemberCount)
     U.guildMemberHint=K.Text(U.guildMembers,'','caption','warning');U.guildMemberHint:SetHeight(14);U.guildMemberHint:SetJustifyH('RIGHT');oneLine(U.guildMemberHint)
+    local filterChanged=function(key)return function(value)U.SetGuildFilter(key,value)end end
+    U.guildSearch=H.edit(U.guildMembers,'Search',0,-20,300,64)
+    U.guildSearch:SetScript('OnTextChanged',function(self)U.SetGuildFilter('query',self:GetText())end)
+    U.guildClass=H.selector(U.guildMembers,'Class',0,-20,CLASS_W,U.Shared.CLASSES,filterChanged('class'))
+    U.guildClass:SetText('ALL_CLASSES')
+    U.guildLevel=H.selector(U.guildMembers,'Level',0,-20,LEVEL_W,LEVEL_OPTIONS,filterChanged('level'),function(value)
+        if value=='ALL_LEVELS'then return tr('All levels')end
+        if value=='LEVEL_MAX'then return tr('Max level')end
+        local range=LEVEL_RANGES[value];return range and tr('Level %d–%d',range[1],range[2])or value
+    end)
+    U.guildLevel:SetText('ALL_LEVELS')
+    U.guildOnlineOnly=H.checkbox(U.guildMembers,tr('Only online'),0,-20,CHECK_W,function(self)U.SetGuildFilter('online',self:GetChecked()==true)end)
+    U.guildZenialOnly=H.checkbox(U.guildMembers,tr('Only ZENIAL'),0,-20,CHECK_W,function(self)U.SetGuildFilter('zenial',self:GetChecked()==true)end)
     U.guildMemberList=H.list(U.guildMembers,0,-22,600,300)
+    -- Menu of a member (right click): the addon's usual selector list, opened by the click and anchored to the row.
+    U.guildMenu=H.selector(U.guildMembers,'',0,0,170,{},menuChoice,function(value)return tr(MENU_LABELS[value]or value)end)
+    U.guildMenu.caption:Hide();U.guildMenu.button:Hide();U.guildMenu:SetPopupWidth(170)
     U.guildDates=CreateFrame('Frame',nil,page)
     U.guildDateList=H.list(U.guildDates,0,0,600,300)
     buildActivity(page)

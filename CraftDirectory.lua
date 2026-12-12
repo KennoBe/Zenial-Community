@@ -21,10 +21,17 @@ end
 
 -- Changes with the cache, the own characters' recipes, the member lists and D.Invalidate(). Names that are still
 -- unresolved add a coarse clock, so they are tried again every few seconds but never every frame.
+-- Own guild as the guild cache knows it: a change of guild, roster or roster state rebuilds the guild marks.
+local function guildSig()
+    local S=Z.Social;local cache=S and S.guildCache
+    if not cache then return""end
+    return S.GuildName()..tostring(cache.membersRev)..(cache.loaded and"l"or"-")..(cache.complete and"c"or"-")
+end
+function D.HasGuild()local S=Z.Social;return S~=nil and S.InGuild()==true end
 function D.Revision()
     local C,R=Z.RecipeCache,Z.AccountRecipes
     local index=R and R.Index()
-    return(C and C.revision or 0)..":"..(index and index.sig or"")..":"..D.counter..":"..(Z.memberRevision or 0)
+    return(C and C.revision or 0)..":"..(index and index.sig or"")..":"..D.counter..":"..(Z.memberRevision or 0)..":"..guildSig()
         ..(memo and memo.unresolved and":"..math.floor(A.Clock()/10)or"")
 end
 function D.Invalidate()D.counter=D.counter+1 end
@@ -186,8 +193,9 @@ local function build()
             local entry=C and C.Get(key,id)
             if c.prof[id]or entry then
                 local prof=c.prof[id]or{rank=0,max=0}
+                if c.guild==nil then c.guild=Z.Social~=nil and Z.Social.IsGuildMember(key)==true end
                 pd.members[#pd.members+1]={key=key,name=c.name,classFile=c.classFile,online=c.online,lastSeen=c.lastSeen,rank=prof.rank,max=prof.max,
-                    note=c.note,hasList=entry~=nil,recipes=entry and entry.count or 0,char=c,entry=entry}
+                    note=c.note,hasList=entry~=nil,recipes=entry and entry.count or 0,char=c,entry=entry,guild=c.guild}
                 if entry then
                     local names=entry.names and C.Names(key,id)or nil
                     for _,row in ipairs(C.Rows(key,id))do
@@ -251,9 +259,13 @@ local function named(st,r)
     return r
 end
 local function requestable(st,r)
-    local n=0
-    for _,h in ipairs(r.holders)do if contactOf(st,h.char).requestPeer then n=n+1 end end
-    return n
+    local n,guildN,guildOnline=0,0,0
+    for _,h in ipairs(r.holders)do
+        local reachable=contactOf(st,h.char).requestPeer~=nil
+        if reachable then n=n+1 end
+        if h.guild then guildN=guildN+1;if reachable then guildOnline=guildOnline+1 end end
+    end
+    return n,guildN,guildOnline
 end
 
 -- ===== Public queries =====
@@ -282,8 +294,10 @@ local function recipeRows(st,pd)
     for _,r in pairs(pd.recipes)do
         named(st,r)
         local own={};for i,o in ipairs(r.ownChars)do own[i]=o.name end
+        local reachable,guildN,guildOnline=requestable(st,r)
+        -- guild / guildOnline: crafters of the own guild (never the own characters, those are "own").
         r.row={id=r.id,professionID=pd.id,itemID=r.itemID,name=r.name,resolved=r.resolved,materials=r.materials,crafters=#r.holders+#r.ownChars,
-            online=r.resolved and requestable(st,r)or 0,own=own}
+            online=r.resolved and reachable or 0,own=own,guild=guildN,guildOnline=r.resolved and guildOnline or 0}
         rows[#rows+1]=r
     end
     table.sort(rows,function(a,b)
@@ -297,19 +311,19 @@ local function hasCrafter(r,key)
     for _,o in ipairs(r.ownChars)do if o.key==key then return true end end
     return false
 end
--- filter: {query=string, mode="all"|"online"|"mine", crafter=memberKey|nil}
+-- filter: {query=string, mode="all"|"online"|"mine"|"guild", crafter=memberKey|nil}
 function D.Recipes(professionID,filter)
     local st=state();local pd=st.professions[professionID]
     if not pd then return{}end
     filter=type(filter)=="table"and filter or{}
-    local mode=filter.mode=="online"and"online"or filter.mode=="mine"and"mine"or"all"
+    local mode=(filter.mode=="online"or filter.mode=="mine"or filter.mode=="guild")and filter.mode or"all"
     local query=lower(filter.query);local crafter=type(filter.crafter)=="string"and filter.crafter or nil
     local id=mode.."|"..(crafter or"").."|"..query
     local hit=pd.filters[id];if hit then return hit end
     local out={}
     for _,r in ipairs(recipeRows(st,pd))do
         local row=r.row
-        if(mode=="all"or mode=="online"and row.online>0 or mode=="mine"and#row.own>0)and(not crafter or hasCrafter(r,crafter))
+        if(mode=="all"or mode=="online"and row.online>0 or mode=="mine"and#row.own>0 or mode=="guild"and row.guild>0)and(not crafter or hasCrafter(r,crafter))
             and(query==""or r.lname:find(query,1,true))then out[#out+1]=row end
     end
     pd.nFilters=(pd.nFilters or 0)+1
@@ -325,14 +339,18 @@ function D.Crafters(professionID,recipeID)
     local out={}
     for _,h in ipairs(r.holders)do
         local c=h.char;local contact=contactOf(st,c);local entry=h.entry
-        out[#out+1]={key=c.key,name=c.name,classFile=c.classFile,own=false,online=c.online,lastSeen=c.lastSeen,via=c.via,
+        out[#out+1]={key=c.key,name=c.name,classFile=c.classFile,own=false,guild=h.guild==true,online=c.online,lastSeen=c.lastSeen,via=c.via,
             playerOnlineKey=contact.playerOnlineKey,whisperTarget=contact.whisperTarget,requestPeer=contact.requestPeer,
             canRequest=contact.requestPeer~=nil and r.resolved==true,source=entry and entry.source,scanAt=entry and entry.scanAt,receivedAt=entry and entry.receivedAt}
     end
     for _,o in ipairs(r.ownChars)do
         out[#out+1]={key=o.key,name=o.name,classFile=o.classFile,own=true,online=o.online,lastSeen=o.lastSeen,canRequest=false}
     end
-    table.sort(out,byOnlineName)
+    -- Guild members first, then reachable ones, then by name.
+    table.sort(out,function(a,b)
+        if(a.guild==true)~=(b.guild==true)then return a.guild==true end
+        return byOnlineName(a,b)
+    end)
     pd.crafterLists[recipeID]=out;return out
 end
 
