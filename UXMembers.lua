@@ -442,7 +442,6 @@ local function groupDetailLines(m, g, target)
     if shown > 0 then
         table.insert(lines, caption, dimText(tr('Known characters') .. ':'))
     end
-    lines[#lines + 1] = dimText(tr('Main and alts as declared by their addon; not verified.'))
     return lines
 end
 local function updateContactActions(m)

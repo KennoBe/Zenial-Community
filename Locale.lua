@@ -1153,7 +1153,6 @@ DE["%d known character"]="%d bekannter Charakter"
 DE["%d known characters"]="%d bekannte Charaktere"
 DE["not seen yet"]="noch nicht gesehen"
 DE["No character online"]="Kein Charakter online"
-DE["Acts on"]="Wirkt auf"
 DE["Online: %s - select the row to contact"]="Online: %s - Zeile wählen zum Kontaktieren"
 DE["Contact: %s"]="Kontakt: %s"
 DE["Invitation submitted to %s; awaiting response."]="Einladung an %s angefordert; warte auf Antwort."
@@ -1167,7 +1166,6 @@ DE["%d character"]="%d Charakter"
 DE["%d characters"]="%d Charaktere"
 DE["Match"]="Treffer"
 DE["%s has not been seen with ZENIAL yet."]="ZENIAL hat %s noch nicht erfasst."
-DE["Main and alts as declared by their addon; not verified."]="Hauptcharakter und Twinks laut Addon; nicht geprüft."
 
 
 
@@ -1179,7 +1177,6 @@ DE["Inventory search"]="Inventarsuche"
 DE["Search the recorded bags and bank compartments of your characters."]="Durchsuche aufgezeichnete Taschen und Bankfächer deiner Charaktere."
 DE["Bag and bank recording must be on. Bank contents exist only after you opened the bank while recording. Saved amounts can be older than your current inventory."]="Aktiviere die Erfassung von Taschen und Bank. Bankbestände werden nur aufgenommen, wenn du die Bank bei aktiver Erfassung öffnest. Gespeicherte Mengen können veraltet sein."
 DE["%d characters · Bags %d · Bank %d"]="%d Charaktere · Taschen %d · Bank %d"
-DE["Private for %s"]="Privat für %s"
 DE["Advanced"]="Erweitert"
 DE["Quick filter"]="Schnellfilter"
 
@@ -1553,7 +1550,6 @@ local EN={
     ["Ingredient list completeness is unverified."]="This ingredient list may be incomplete.",
     ["Local time conversion is unavailable or this clock time does not exist. Use an explicit UTC time."]="That local time is invalid or unavailable. Enter a UTC time instead.",
     ["Local time conversion is unavailable."]="This local time cannot be converted.",
-    ["Main and alts as declared by their addon; not verified."]="Main and alt links are reported by the addon and have not been verified.",
     ["Manual marks do not confirm inventory or handoff."]="Checked items are not proof of ownership or delivery.",
     ["Nothing stored locally. Drafts, templates and finished offers appear after you create an offer."]="No offers saved yet. Drafts, templates, and completed offers will appear here.",
     ["Number of instances"]="Number of dates",
