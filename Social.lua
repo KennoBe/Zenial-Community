@@ -187,9 +187,14 @@ function S.RefreshGuildRoster()
         if id then names[id]=true;count=count+1;if L.Text(rank,32)then ranks[id]=rank end end
         if row and#list<MAX_GUILD_LIST then local entry=memberEntry(index,row,officer);if entry then list[#list+1]=entry end end
     end
-    local motd=type(GetGuildRosterMOTD)=="function"and plain(A.Call(GetGuildRosterMOTD))or nil
-    -- Shown as plain text: control characters and escape bars never reach a font string.
-    motd=type(motd)=="string"and#motd<=500 and(motd:gsub("[%z\1-\31\127]"," "):gsub("|","||"))or""
+    -- The game blocks GetGuildRosterMOTD in combat (taint log 2026-12-13): there the last known message stays.
+    local motd
+    if A.Call(InCombatLockdown)==true then motd=guild.motd or""
+    else
+        motd=type(GetGuildRosterMOTD)=="function"and plain(A.Call(GetGuildRosterMOTD))or nil
+        -- Shown as plain text: control characters and escape bars never reach a font string.
+        motd=type(motd)=="string"and#motd<=500 and(motd:gsub("[%z\1-\31\127]"," "):gsub("|","||"))or""
+    end
     setMembers(list,total,onlineTotal,motd)
     if count==0 then
         -- No entry maps to a valid identity of this scope (unexpected format):
