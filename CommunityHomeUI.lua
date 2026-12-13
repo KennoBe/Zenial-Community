@@ -106,6 +106,8 @@ function U.RefreshMemberCategories()
     -- The fact list is a page child like the card: it lies above the card background, never under it.
     if card and profile.SetFrameLevel then profile:SetFrameLevel(card:GetFrameLevel()+1)end
     local w=profile:GetWidth()-24;U.memberProfileChild:SetWidth(w);U.memberDetail:ClearAllPoints();U.memberDetail:SetPoint('TOPLEFT',0,0);U.memberDetail:SetWidth(w)
+    -- Free height before measuring: a height left from the previous member must not cut the text or the measurement.
+    U.memberDetail:SetHeight(0)
     local measured=U.memberDetail.GetStringHeight and A.Call(U.memberDetail.GetStringHeight,U.memberDetail)or nil
     local textHeight=type(measured)=='number'and measured or math.ceil(#(U.memberDetail:GetText()or'')/35)*14
     U.memberDetail:SetHeight(math.max(40,textHeight+8));U.memberProfileChild:SetHeight(math.max(40,textHeight+8))
@@ -201,6 +203,8 @@ function U.CreateCommunityHome(helpers)
     U.memberProfileScroll=CreateFrame('ScrollFrame',nil,U.pages[1],'UIPanelScrollFrameTemplate');U.memberProfileChild=CreateFrame('Frame',nil,U.memberProfileScroll);U.memberProfileScroll:SetScrollChild(U.memberProfileChild);U.memberDetail:SetParent(U.memberProfileChild)
     if Z.Theme and Z.Theme.Font then Z.Theme.Font(U.memberDetail,'body','textSoft')end
     if U.memberDetail.SetSpacing then U.memberDetail:SetSpacing(3)end
+    -- Text from the top; the buttons hang from the bottom edge of the label (UXMembers.lua applyDetailActions).
+    if U.memberDetail.SetJustifyV then U.memberDetail:SetJustifyV('TOP')end
     if Z.Theme then Z.Theme.StyleScroll(U.memberProfileScroll);Z.Theme.AttachScrollWheel(U.memberProfileScroll,32)end
     U.memberCategories:Hide();button(U.pages[1],tr('Contact history'),140,-407,180,function()if U.memberKey then U.OpenHistory(U.memberKey)end end)
     U.memberContactDiary=button(U.pages[1],tr('Social diary'),330,-407,180,function()local m=U.memberKey and U.Shared.memberFor(U.memberKey);U.OpenSocialDiary(U.memberKey,m and m.target)end)

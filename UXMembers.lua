@@ -824,6 +824,10 @@ local function selectMember(memberKey, m, follow)
     end
     refreshMembers()
     refreshMemberDetail()
+    -- New text and buttons need a new height of the card, or the buttons land on the text.
+    if U.RefreshMemberCategories then
+        U.RefreshMemberCategories()
+    end
     -- No compact detail on top: the card beside the list shows the selected player at every window size.
 end
 local function locationLine(m)
