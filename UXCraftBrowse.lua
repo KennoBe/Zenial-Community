@@ -11,13 +11,21 @@ if type(U) ~= 'table' or type(T) ~= 'table' or type(K) ~= 'table' then
 end
 local S = U.Shared
 
-local B = { state = { level = 1, tab = 'recipes', mode = 'all', query = '', query2 = '' }, tiles = {}, columns = 1 }
+local B = { state = { level = 1, tab = 'recipes', mode = 'all', query = '', query2 = '', sort = 'skill' }, tiles = {}, columns = 1,
+    collapsed = {}, collapseRev = 0 }
 U.CraftBrowse = B
 
 local GAP, GUTTER = 12, 18 -- gap between tiles; room of the scroll bar inside a scroll area
 local TILE_MIN, TILE_HEIGHT, ICON = 280, 112, 64
 local ROW_HEIGHT, MIN_QUERY, DIM = 44, 2, 0.45
 local SEARCH_TOP, SEARCH_DELAY = 34, 0.25
+-- Grouped recipe lists: header rows, columns on the right (level, difficulty dot, skill), second control row.
+local HEADER_HEIGHT, SORT_ROW, SORT_X = 28, 32, 84
+-- The game data hold no learn rank, only where a recipe turns yellow: no skill figure, the dot shows the colour.
+local SKILL_W, LEVEL_W, DOT = 0, 60, 8
+local RIGHT_W = 8 + SKILL_W + 6 + DOT + 6 + LEVEL_W + 6
+local DIFFICULTY = { orange = { 1, 0.5, 0.25 }, yellow = { 1, 1, 0 }, green = { 0.25, 0.75, 0.25 }, grey = { 0.5, 0.5, 0.5 } }
+local G = Z.CraftGrouping
 local BACK_TOP, HEAD_TOP, HEAD_HEIGHT, SWITCH_HEIGHT, CRAFTER_BAR = 0, 32, 64, 26, 24
 
 local function tr(value, ...)
@@ -166,13 +174,18 @@ local function showList(view, width, height, key, build)
         view.browseItems, view.browseKey = build(), key
     end
     local items = view.browseItems
-    view:Fit(width, height, #items * ROW_HEIGHT)
+    local contentHeight = 0
+    for _, item in ipairs(items) do
+        contentHeight = contentHeight + (item.height or ROW_HEIGHT)
+    end
+    view:Fit(width, height, contentHeight)
     view.width, view.height = math.max(1, width - GUTTER), height
     if rebuild or not view.zenialRender then
         S.rows(view, items, ROW_HEIGHT)
     else
         view.zenialRender()
     end
+    B.Decorate(view)
     return items
 end
 
@@ -182,6 +195,15 @@ local function professionMap()
         map[p.id] = p
     end
     return map
+end
+
+-- Highest own skill in a profession (0 = unknown), for the difficulty dot.
+local function ownRank(p)
+    local best = 0
+    for _, o in ipairs(p and p.own or {}) do
+        best = math.max(best, tonumber(o.rank) or 0)
+    end
+    return best
 end
 
 local function recipeItem(entry, professions, withProfession, guildOnly)
@@ -209,10 +231,59 @@ local function recipeItem(entry, professions, withProfession, guildOnly)
         subtitle = info,
         icon = S.itemIcon(entry.itemID) or (p and p.icon and { file = p.icon }) or nil,
         entry = entry,
+        craft = { itemID = entry.itemID or 0, spellID = entry.id, info = G.Info(entry.professionID, entry.id), rank = ownRank(p) },
         click = function()
             B.ShowRecipe(entry.professionID, entry.id)
         end,
     }
+end
+
+-- Collapsed groups are remembered per profession (scope) for the session.
+local function isCollapsed(scope, key)
+    local set = B.collapsed[scope]
+    return set ~= nil and set[key] == true
+end
+local function toggleGroup(scope, key)
+    local set = B.collapsed[scope]
+    if not set then
+        set = {}
+        B.collapsed[scope] = set
+    end
+    set[key] = (not set[key]) or nil
+    B.collapseRev = B.collapseRev + 1
+    B.Refresh()
+end
+local function headerItem(scope, key, text, count, indent, captions)
+    local closed = isCollapsed(scope, key)
+    return {
+        header = true,
+        text = text,
+        display = (closed and '+ ' or '- ') .. text .. ' (' .. count .. ')',
+        height = HEADER_HEIGHT,
+        indent = indent,
+        captions = captions,
+        groupKey = key,
+        click = function()
+            toggleGroup(scope, key)
+        end,
+    }
+end
+
+-- Recipes of one profession as header rows and recipe rows. A list that has only the group "other" gets no header.
+local function addGroups(out, rows, scope, keyPrefix, professions, withProfession, guildOnly, indent)
+    local groups = G.Build(rows, B.state.sort)
+    local plain = #groups == 1 and groups[1].key == 'other'
+    for _, g in ipairs(groups) do
+        local key = keyPrefix .. g.key
+        if not plain then
+            out[#out + 1] = headerItem(scope, key, g.label, #g.rows, indent, true)
+        end
+        if plain or not isCollapsed(scope, key) then
+            for _, entry in ipairs(g.rows) do
+                out[#out + 1] = recipeItem(entry, professions, withProfession, guildOnly)
+            end
+        end
+    end
 end
 
 -- Short character name in its class colour (members of level 2, crafters of level 3).
@@ -363,6 +434,15 @@ function B.Create(parent)
             end
         end)
     end
+    B.sortLabel = K.Text(B.recipePane, tr('Sort:'), 'caption', 'textSoft')
+    B.sort = K.Segmented(B.recipePane, {
+        { key = 'skill', label = tr('Skill') },
+        { key = 'level', label = tr('Req. level') },
+        { key = 'name', label = tr('Name') },
+    }, function(key)
+        B.SetSort(key)
+    end)
+    B.sort:SetSegmentWidth(90)
     B.crafterBar = CreateFrame('Frame', nil, B.recipePane)
     B.crafterBar:SetHeight(CRAFTER_BAR)
     B.crafterBar.text = K.Text(B.crafterBar, '', 'caption', 'goldText')
@@ -388,11 +468,182 @@ function B.Create(parent)
     if U.CraftRecipe then
         B.recipeView = U.CraftRecipe.Create(B.l3, B)
     end
+    B.events = CreateFrame('Frame')
+    B.events:RegisterEvent('GET_ITEM_INFO_RECEIVED')
+    B.events:RegisterEvent('MODIFIER_STATE_CHANGED')
+    B.events:SetScript('OnEvent', function(_, event, ...)
+        if event == 'GET_ITEM_INFO_RECEIVED' then
+            if G.OnItemInfo((...)) then
+                B.ItemDataArrived()
+            end
+        elseif B.tipRow and B.tipRow:IsShown() then
+            B.ShowTip(B.tipRow)
+        end
+    end)
     return B
 end
 
 -- Building blocks that level 3 (UXCraftRecipe.lua) uses as well.
 B.createList, B.createEdit, B.shortName, B.coloredName, B.GUTTER = createList, createEdit, shortName, coloredName, GUTTER
+
+-- ---------------------------------------------------------------------------------------------
+-- Recipe rows: columns, quality colour and the tooltip of the hovered row
+-- ---------------------------------------------------------------------------------------------
+local function tipKey(craft)
+    return craft.itemID > 0 and ('i' .. craft.itemID) or ('s' .. craft.spellID)
+end
+
+function B.HideTip(row)
+    if B.tipRow == row then
+        B.tipRow = nil
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end
+    row.zenialTipKey = nil
+end
+
+-- Item tooltip of the crafted item, spell tooltip for recipes without an item. Shift adds the comparison as usual.
+function B.ShowTip(row)
+    local craft = row.zenialItem and row.zenialItem.craft
+    if not craft or not GameTooltip or not GameTooltip.SetOwner then
+        return
+    end
+    GameTooltip:SetOwner(row, 'ANCHOR_RIGHT')
+    local ok = false
+    if craft.itemID > 0 then
+        ok = GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, craft.itemID) or false
+        if not ok and GameTooltip.SetHyperlink then
+            ok = pcall(GameTooltip.SetHyperlink, GameTooltip, 'item:' .. craft.itemID)
+        end
+    else
+        ok = GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, craft.spellID) or false
+        if not ok and GameTooltip.SetHyperlink then
+            ok = pcall(GameTooltip.SetHyperlink, GameTooltip, 'spell:' .. craft.spellID)
+        end
+    end
+    if not ok then
+        GameTooltip:Hide()
+        return
+    end
+    B.tipRow, row.zenialTipKey = row, tipKey(craft)
+    GameTooltip:Show()
+    if craft.itemID > 0 and IsShiftKeyDown and IsShiftKeyDown() and GameTooltip_ShowCompareItem then
+        pcall(GameTooltip_ShowCompareItem, GameTooltip)
+    end
+end
+
+local function extras(row)
+    local x = row.zenialCraft
+    if x then
+        return x
+    end
+    x = {}
+    x.skill = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    x.skill:SetSize(SKILL_W, 14)
+    x.skill:SetJustifyH('RIGHT')
+    x.skill:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -5)
+    x.level = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    x.level:SetSize(LEVEL_W, 14)
+    x.level:SetJustifyH('RIGHT')
+    x.level:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -(8 + SKILL_W + 6 + DOT + 6), -5)
+    x.dot = row:CreateTexture(nil, 'OVERLAY')
+    x.dot:SetSize(DOT, DOT)
+    x.dot:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -(8 + SKILL_W + 6), -8)
+    row.zenialCraft = x
+    if row.HookScript then
+        row:HookScript('OnEnter', function(self)
+            B.ShowTip(self)
+        end)
+        row:HookScript('OnLeave', function(self)
+            if B.tipRow == self then
+                B.tipRow, self.zenialTipKey = nil, nil
+            end
+        end)
+    end
+    return x
+end
+
+local function paintRow(row, view)
+    local item = row.zenialItem
+    local craft = item and item.craft
+    local x = extras(row)
+    local columns = craft ~= nil or (item ~= nil and item.captions == true)
+    x.skill:Hide()
+    x.level:SetShown(columns)
+    x.dot:Hide()
+    if not columns then
+        return
+    end
+    local left = (item.icon ~= nil and (item.header and 30 or 46) or 8) + (item.indent or 0)
+    row.text:SetWidth(math.max(40, view.width - left - RIGHT_W))
+    if not craft then
+        x.level:SetText(tr('Req. level'))
+        x.skill:SetTextColor(0.6, 0.6, 0.6)
+        x.level:SetTextColor(0.6, 0.6, 0.6)
+        return
+    end
+    local data = G.ItemData(craft.itemID)
+    local color = data and G.QualityColor(data.quality)
+    if color then
+        row.text:SetText(color .. (item.text or '') .. '|r')
+    end
+    x.level:SetText(data and data.minLevel > 0 and tr('Req. level %d', data.minLevel) or '')
+    x.level:SetTextColor(0.8, 0.8, 0.8)
+    local info = craft.info
+    local c = DIFFICULTY[G.Difficulty(info, craft.rank) or '']
+    if c then
+        x.dot:SetColorTexture(c[1], c[2], c[3], 1)
+        x.dot:Show()
+    end
+end
+
+-- Runs after every draw of a virtual list (also after scrolling): columns, colours and the tooltip of the row that was
+-- re-assigned under the mouse (it follows the new recipe or closes).
+function B.Decorate(view)
+    if not view.zenialRender then
+        return
+    end
+    if view.craftWrapped ~= view.zenialRender then
+        local base = view.zenialRender
+        local function wrapped()
+            base()
+            B.Decorate(view)
+        end
+        view.zenialRender, view.craftWrapped = wrapped, wrapped
+    end
+    for _, row in ipairs(view.rows) do
+        local shown = row:IsShown()
+        if shown then
+            paintRow(row, view)
+        end
+        if B.tipRow == row then
+            local craft = shown and row.zenialItem and row.zenialItem.craft
+            if not craft or (row.IsMouseOver and not row:IsMouseOver()) then
+                B.HideTip(row)
+            elseif row.zenialTipKey ~= tipKey(craft) then
+                B.ShowTip(row)
+            end
+        end
+    end
+end
+
+-- Item data arrived: redraw once in a while (colours, levels; the level sort rebuilds through its key).
+function B.ItemDataArrived()
+    if B.itemRedraw then
+        return
+    end
+    B.itemRedraw = true
+    local function run()
+        B.itemRedraw = false
+        B.Refresh()
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.4, run)
+    else
+        run()
+    end
+end
 
 -- ---------------------------------------------------------------------------------------------
 -- Rendering
@@ -411,6 +662,11 @@ local function searching()
     return #query >= MIN_QUERY
 end
 
+-- Part of the list key that changes the grouping: sort order, folded groups and (level sort) arrived item data.
+local function groupStamp()
+    return B.state.sort .. '|' .. B.collapseRev .. (B.state.sort == 'level' and '|' .. G.itemRev or '')
+end
+
 local function renderLevel1(width, height)
     local D = dir()
     local inner = math.max(1, width - GUTTER)
@@ -424,10 +680,24 @@ local function renderLevel1(width, height)
     B.grid:SetShown(not isSearch)
     if isSearch then
         local professions = professionMap()
-        local items = showList(B.hits, width, gridHeight, D.Revision() .. '|' .. B.state.query, function()
-            local out = {}
-            for index, entry in ipairs(D.Search(B.state.query)) do
-                out[index] = recipeItem(entry, professions, true)
+        local items = showList(B.hits, width, gridHeight, D.Revision() .. '|' .. B.state.query .. '|' .. groupStamp(), function()
+            -- Search hits: first by profession, in it by kind.
+            local out, byProfession, order = {}, {}, {}
+            for _, entry in ipairs(D.Search(B.state.query)) do
+                local list = byProfession[entry.professionID]
+                if not list then
+                    list = {}
+                    byProfession[entry.professionID] = list
+                    order[#order + 1] = entry.professionID
+                end
+                list[#list + 1] = entry
+            end
+            for _, id in ipairs(order) do
+                local key, list, p = 'P' .. id, byProfession[id], professions[id]
+                out[#out + 1] = headerItem('search', key, p and p.name or '', #list, 0, false)
+                if not isCollapsed('search', key) then
+                    addGroups(out, list, 'search', key .. ':', professions, true, false, 12)
+                end
             end
             return out
         end)
@@ -538,27 +808,30 @@ local function renderLevel2(width, height)
         B.filter:ClearAllPoints()
         B.filter:SetPoint('TOPLEFT', searchWidth + 12, 0)
         B.filter:Select(state.mode)
-        local listTop = SEARCH_TOP
+        local listTop = SEARCH_TOP + SORT_ROW
+        B.sortLabel:ClearAllPoints()
+        B.sortLabel:SetPoint('TOPLEFT', 0, -(SEARCH_TOP + 7))
+        B.sort:ClearAllPoints()
+        B.sort:SetPoint('TOPLEFT', SORT_X, -SEARCH_TOP)
+        B.sort:Select(state.sort)
         B.crafterBar:SetShown(state.crafter ~= nil)
         if state.crafter then
+            local barX = SORT_X + 3 * 90 + 16
             B.crafterBar:ClearAllPoints()
-            B.crafterBar:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
-            B.crafterBar:SetWidth(width)
+            B.crafterBar:SetPoint('TOPLEFT', barX, -(SEARCH_TOP + 1))
+            B.crafterBar:SetWidth(math.max(60, width - barX))
             B.crafterBar.text:SetText(tr('Only from %s', shortName(memberName(id, state.crafter))))
             B.crafterClose:ClearAllPoints()
             B.crafterClose:SetPoint('LEFT', B.crafterBar.text, 'RIGHT', 6, 0)
-            listTop = SEARCH_TOP + CRAFTER_BAR + 6
         end
         B.recipeList:ClearAllPoints()
         B.recipeList:SetPoint('TOPLEFT', 0, -listTop)
         local professions = professionMap()
-        local key = table.concat({ revision, id, state.mode, state.query2 or '', state.crafter or '' }, '|')
+        local key = table.concat({ revision, id, state.mode, state.query2 or '', state.crafter or '', groupStamp() }, '|')
         local items = showList(B.recipeList, width, math.max(60, paneHeight - listTop), key, function()
             local out = {}
             local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter })
-            for index, entry in ipairs(rows) do
-                out[index] = recipeItem(entry, professions, false, state.mode == 'guild')
-            end
+            addGroups(out, rows, tostring(id), '', professions, false, state.mode == 'guild', 0)
             return out
         end)
         if #items == 0 then
@@ -647,6 +920,11 @@ end
 
 function B.SetTab(tab)
     B.state.tab = tab == 'members' and 'members' or 'recipes'
+    B.Refresh()
+end
+
+function B.SetSort(sort)
+    B.state.sort = (sort == 'level' or sort == 'name') and sort or 'skill'
     B.Refresh()
 end
 
