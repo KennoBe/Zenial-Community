@@ -103,6 +103,8 @@ function U.RefreshMemberCategories()
     end
     local profile=U.memberProfileScroll
     profile:ClearAllPoints();profile:SetPoint('TOPLEFT',x0+pad,-factsTop);profile:SetSize(inner-6,factsHeight)
+    -- The fact list is a page child like the card: it lies above the card background, never under it.
+    if card and profile.SetFrameLevel then profile:SetFrameLevel(card:GetFrameLevel()+1)end
     local w=profile:GetWidth()-24;U.memberProfileChild:SetWidth(w);U.memberDetail:ClearAllPoints();U.memberDetail:SetPoint('TOPLEFT',0,0);U.memberDetail:SetWidth(w)
     local measured=U.memberDetail.GetStringHeight and A.Call(U.memberDetail.GetStringHeight,U.memberDetail)or nil
     local textHeight=type(measured)=='number'and measured or math.ceil(#(U.memberDetail:GetText()or'')/35)*14

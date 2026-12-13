@@ -394,7 +394,8 @@ local function contactTarget(m)
     return nil
 end
 S.memberContactTarget = contactTarget
--- Identity block of a linked group: main headline, active character, action targets and known characters.
+-- Identity block of a linked group: main headline, then only what the card header does not already say.
+-- The header names the selected character, so lines repeating that name are left out.
 local function groupDetailLines(m, g, target)
     local lines = {}
     local function fact(caption, value)
@@ -402,36 +403,44 @@ local function groupDetailLines(m, g, target)
     end
     local active = g.activeMember
     lines[#lines + 1] = fact(tr('Main'), g.mainName .. (g.virtual and not g.isOwn and ' ' .. dimText('(' .. tr('not seen yet') .. ')') or ''))
-    lines[#lines + 1] = fact(tr('Active'), active and active.target or tr('Offline'))
-    lines[#lines + 1] = fact(tr('Acts on'), m.target)
-    -- Own characters are never contacted: no contact line for them.
-    if not m.own then
-        lines[#lines + 1] = fact(tr('Whisper') .. ' / ' .. tr('Invite to group'), target and target.target or tr('No character online'))
-    end
+    local hinted = false
     if not m.online and U.memberFollowActive ~= true then
         for _, a in ipairs(g.activeMembers) do
             if not a.own and not Z.db.blocked[a.key] then
                 lines[#lines + 1] = dimText(Z.T('Online: %s - select the row to contact', a.target))
+                hinted = true
                 break
             end
         end
     end
-    lines[#lines + 1] = dimText(tr('Known characters') .. ':')
+    if active and active ~= m and not hinted then
+        lines[#lines + 1] = fact(tr('Active'), active.target)
+    end
+    -- Own characters are never contacted. The contact line only appears when the buttons reach someone else or nobody.
+    if not m.own and (not target or target ~= m) then
+        lines[#lines + 1] = fact(tr('Whisper') .. ' / ' .. tr('Invite to group'), target and target.target or tr('No character online'))
+    end
+    local caption = #lines + 1
     local shown = 0
     for _, c in ipairs(g.members) do
-        if shown >= 12 then
-            lines[#lines + 1] = dimText(Z.T('+%d more characters', #g.members - shown))
-            break
+        if c ~= m then
+            if shown >= 12 then
+                lines[#lines + 1] = dimText(Z.T('+%d more characters', #g.members - 1 - shown))
+                break
+            end
+            shown = shown + 1
+            local where = c.online and locationText(c.location) or ''
+            lines[#lines + 1] = '  '
+                .. c.target
+                .. ' · '
+                .. (c.data and (c.cn .. ' ' .. (type(c.data.level) == 'number' and c.data.level > 0 and c.data.level or tr('Unknown'))) or tr('Profile not received yet'))
+                .. ' · '
+                .. (c.online and tr('Online') or age(c.seen))
+                .. (where ~= '' and ' · ' .. where or '')
         end
-        shown = shown + 1
-        local where = locationText(c.location)
-        lines[#lines + 1] = (c == m and '> ' or '  ')
-            .. c.target
-            .. ' · '
-            .. (c.data and (c.cn .. ' ' .. (type(c.data.level) == 'number' and c.data.level > 0 and c.data.level or tr('Unknown'))) or tr('Profile not received yet'))
-            .. ' · '
-            .. (c.online and tr('Online') or age(c.seen))
-            .. (where ~= '' and ' · ' .. where or '')
+    end
+    if shown > 0 then
+        table.insert(lines, caption, dimText(tr('Known characters') .. ':'))
     end
     lines[#lines + 1] = dimText(tr('Main and alts as declared by their addon; not verified.'))
     return lines
@@ -674,7 +683,6 @@ local function refreshMemberDetail()
     local target = updateContactActions(m)
     local group = linkedGroupOf(m)
     local groupLines = group and groupDetailLines(m, group, target) or {}
-    groupLines[#groupLines + 1] = dimText(Z.T('Private for %s', m.target or U.memberKey or m.key))
     if U.UpdateFavoriteStar then
         U.UpdateFavoriteStar(not m.own, Z.Social.IsFavorite(m.key))
     end
@@ -714,7 +722,8 @@ local function refreshMemberDetail()
     if s.note and s.note ~= '' then
         lines[#lines + 1] = '\n|cff' .. paletteHex('textSoft') .. s.note .. '|r'
     end
-    local main = m.own and Z.PublicLinks().main or Z.ConfirmedMain(m.key)
+    -- With a linked group the main already heads the list.
+    local main = not group and (m.own and Z.PublicLinks().main or Z.ConfirmedMain(m.key))
     if main then
         lines[#lines + 1] = fact(tr('Main') .. ':', main)
     end
