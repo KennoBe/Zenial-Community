@@ -255,25 +255,38 @@ function D.RequestScan(reset,presenceOnly)
 end
 function D.OnEvent(event)
     D.projectUntil=0
-    if event=="BN_DISCONNECTED"then D.candidates={};D.scan=nil;D.scanDirty=false;D.scanHard=false;D.state="Battle.net disconnected";D.nextScan=math.huge
+    if event=="BN_DISCONNECTED"then D.focusLost=true;D.candidates={};D.scan=nil;D.scanDirty=false;D.scanHard=false;D.state="Battle.net disconnected";D.nextScan=math.huge
     else D.RequestScan(false,PRESENCE_EVENTS[event]==true)end
 end
+-- Presence subscription and member focus are server requests: the game answers a burst with "Ihr macht das zu schnell"
+-- (probe 2026-12-13). Each group is asked once, again after FOCUS_GAP seconds or after the native Communities window
+-- had the shared focus; never on every scan.
+D.FOCUS_GAP=300
+D.focusedAt={}
+local function focusGroup(id,clock)
+    if A.Call(InCombatLockdown)==true then return end
+    if CommunitiesFrame and CommunitiesFrame:IsShown()then D.focusLost=true;return end
+    local last=D.focusedAt[id]
+    if last and not D.focusLost and clock-last<D.FOCUS_GAP then return end
+    A.Call(C_Club and C_Club.SetClubPresenceSubscription,id);A.Call(C_Club and C_Club.FocusMembers,id)
+    D.focusedAt[id]=clock
+end
 local function beginScan()
-    D.available,D.rosterReady=D.AvailableGroups();D.groups={};local joined={}
+    D.available,D.rosterReady=D.AvailableGroups();D.groups={};local joined={};local clock=A.Clock();local lost=D.focusLost
     for _,row in ipairs(D.available)do joined[row.id]=true end
     local scan={groups={},group=1,index=1,found={},foundCount=0,scanned=0,total=0,unresolved=0,reasons={},loading=not D.rosterReady}
     for _,id in ipairs(D.config.assignment)do
         local row={id=id,joined=joined[id]==true};D.groups[id]=row
         if row.joined then
             -- Do not steal the native Communities window's shared presence focus.
-            if A.Call(InCombatLockdown)~=true and not(CommunitiesFrame and CommunitiesFrame:IsShown())then
-                A.Call(C_Club and C_Club.SetClubPresenceSubscription,id);A.Call(C_Club and C_Club.FocusMembers,id)
-            end
+            focusGroup(id,clock)
             local members=A.Call(C_Club and C_Club.GetClubMembers,id)
             if A.PublicTable(members)and #members>0 then row.members=#members;scan.total=scan.total+#members;scan.groups[#scan.groups+1]={id=id,members=members}
             else row.loading=true;scan.loading=true end
         end
     end
+    -- Every group was asked again after the native window: the loss is settled.
+    if lost and not(CommunitiesFrame and CommunitiesFrame:IsShown())and A.Call(InCombatLockdown)~=true then D.focusLost=false end
     D.scan=scan;D.state=scan.loading and"Group roster loading"or"Scanning group members"
 end
 function D.Tick()
