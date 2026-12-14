@@ -7,7 +7,7 @@ local T=Z.Theme
 local B={SLOTS=3,MAX_QUEUE=8,FADE_IN=.18,FADE_OUT=.35,GAP=6,SOUND_GAP=.5,DEFAULT_X=0,DEFAULT_Y=180,active={},queue={},rows={}}
 Z.RivalryBanner=B
 local STYLE={
-    standard={width=300,height=48,icon=30},
+    standard={width=300,height=58,icon=30},
     compact={width=280,height=26,icon=18},
 }
 -- kind -> label, palette key, settings switch, sound kits (first one the client knows is played)
@@ -75,7 +75,8 @@ local function buildRow(index)
     f.index=index;f:Hide()
     return f
 end
--- Positions the parts of one row for the chosen style.
+-- Positions the parts of one row for the chosen style. Standard: kind and tag on the top line, the name
+-- on its own line, the record below; long names end at the right edge instead of running into the tag.
 local function layoutRow(f,style)
     local spec=STYLE[style]or STYLE.standard
     f.style=style;f:SetSize(spec.width,spec.height)
@@ -86,14 +87,15 @@ local function layoutRow(f,style)
     for _,part in ipairs({f.label,f.name,f.stats,f.tag})do part:ClearAllPoints()end
     if style=="compact"then
         f.label:SetPoint("LEFT",f,"LEFT",left,0)
-        f.name:SetPoint("LEFT",f.label,"RIGHT",6,0)
         f.stats:SetPoint("RIGHT",f,"RIGHT",-10,0);try(f.stats,"SetJustifyH","RIGHT")
+        f.name:SetPoint("LEFT",f.label,"RIGHT",6,0);f.name:SetPoint("RIGHT",f.stats,"LEFT",-6,0)
         f.tag:Hide()
     else
         f.label:SetPoint("TOPLEFT",f,"TOPLEFT",left,-8)
-        f.name:SetPoint("LEFT",f.label,"RIGHT",6,0)
-        f.stats:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",left,8);try(f.stats,"SetJustifyH","LEFT")
         f.tag:SetPoint("TOPRIGHT",f,"TOPRIGHT",-10,-8)
+        f.name:SetPoint("TOPLEFT",f,"TOPLEFT",left,-21);f.name:SetPoint("TOPRIGHT",f,"TOPRIGHT",-10,-21)
+        f.stats:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",left,8);f.stats:SetPoint("BOTTOMRIGHT",f,"BOTTOMRIGHT",-10,8)
+        try(f.stats,"SetJustifyH","LEFT")
     end
 end
 local function classColored(name,classFile)
