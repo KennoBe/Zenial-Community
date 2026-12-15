@@ -34,6 +34,7 @@ local function place()
     local spec=STYLE[s.style]or STYLE.standard
     root:SetScale(scale);root:SetSize(spec.width,spec.height)
     root:ClearAllPoints()
+    if B.host then root:SetPoint("CENTER",B.host,"CENTER",0,0);return end
     root:SetPoint("CENTER",UIParent,"CENTER",(pos and pos.x or B.DEFAULT_X)/scale,(pos and pos.y or B.DEFAULT_Y)/scale)
 end
 -- The main window sits on DIALOG. A preview or the move handle must stay visible above it; banners of real
@@ -218,7 +219,7 @@ end
 function B.Push(data)
     if type(data)~="table"or not KIND[data.kind]then return false end
     local s=settings()
-    if not data.preview and(not s.banner or not s[KIND[data.kind].switch])then return false end
+    if not data.preview and(not s.banner or B.hidden or not s[KIND[data.kind].switch])then return false end
     if not ensureRoot()then return false end
     if data.replaces and data.key and replaceAssist(data)then
         if not B.running then B.running=true;B.root:SetScript("OnUpdate",onUpdate)end
@@ -232,14 +233,65 @@ function B.Push(data)
 end
 -- Applies size, style and position after a settings change.
 function B.Apply()
+    B.Sync()
     if not B.root then return end
     place()
     local style=settings().style
+    if B.sample then layoutRow(B.sample,style);fill(B.sample,B.SAMPLE,style)end
     for slot,f in pairs(B.rows)do
         layoutRow(f,style)
         local a=B.active[slot];if a then fill(f,a.data,style)end
     end
     if B.mover then B.mover:SetAllPoints(B.root)end
+end
+
+-- ZENIAL UI: while it runs, the banner is an element of its layout editor and hangs on a holder there. The place stored here is the
+-- default of the element; a banner that is switched off is no element.
+B.ELEMENT="community_rivalry"
+B.SAMPLE={kind="K",name="Shadowblade",classFile="ROGUE",kills=8,deaths=5,assists=3,tag="RIVAL"}
+local function entries()
+    local function entry(key,row)
+        row.key=key
+        row.get=row.get or function()return settings()[key]end
+        row.set=row.set or function(value)Z.Rivalry.SetSetting(key,value)end
+        return row
+    end
+    return{
+        entry("style",{label=Z.T("Style"),kind="select",values={{"standard",Z.T("Standard")},{"compact",Z.T("Compact")}}}),
+        entry("scale",{label=Z.T("Size").." %",kind="number",min=60,max=160,step=5,
+            get=function()return settings().scale*100 end,set=function(value)Z.Rivalry.SetSetting("scale",value/100)end}),
+        entry("duration",{label=Z.T("Display time"),kind="number",min=1,max=15,step=1}),
+    }
+end
+local function example(open)
+    if not open then if B.sample then B.sample:Hide()end;return end
+    if not ensureRoot()then return end
+    if not B.sample then B.sample=buildRow(1)end
+    local style=settings().style
+    layoutRow(B.sample,style);fill(B.sample,B.SAMPLE,style);B.sample:SetAlpha(1);B.sample:Show()
+end
+function B.Sync()
+    local ui=_G.ZenialUI
+    if not ui or not ui.AddElement or not B.ready then return end
+    local s=settings()
+    if not s.banner then
+        if B.added then B.added=nil;B.host=nil;B.hidden=nil;ui.RemoveElement(B.ELEMENT)end
+        return
+    end
+    local pos=s.position;local x,y=pos and pos.x or B.DEFAULT_X,pos and pos.y or B.DEFAULT_Y
+    local state=table.concat({s.style,s.scale,x,y},"|")
+    if B.added==state then return end
+    B.added=state
+    local spec=STYLE[s.style]or STYLE.standard
+    ui.AddElement(B.ELEMENT,{title=Z.T("Rivalry banner"),size={spec.width*s.scale,spec.height*s.scale},place={point="CENTER",x=x,y=y},
+        apply=function(holder,shown)B.host=holder;B.hidden=not shown or nil;place()end,editor=example,entries=entries})
+end
+-- Opens the editor of ZENIAL UI; false when ZENIAL UI does not place the banner.
+function B.OpenEditor()return B.host~=nil and _G.ZenialUI.EditElement(B.ELEMENT)==true end
+function B.ResetPlace()if B.host then _G.ZenialUI.ResetElement(B.ELEMENT)end end
+if type(CreateFrame)=="function"then
+    local login=CreateFrame("Frame");login:RegisterEvent("PLAYER_LOGIN")
+    login:SetScript("OnEvent",function()B.ready=true;B.Sync()end)
 end
 
 -- Moving: a visible handle over the first banner place; the new place is saved when the drag ends.

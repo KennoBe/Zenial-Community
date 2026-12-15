@@ -345,6 +345,10 @@ function U.CreateSettings(helpers)
         U.rivalryMove = button(RF, tr('Move banner'), 176, -168, 190, function()
             local banner = Z.RivalryBanner
             if banner and banner.IsUnlocked then
+                if not banner.IsUnlocked() and banner.OpenEditor() then
+                    U.frame:Hide()
+                    return
+                end
                 if banner.IsUnlocked() then
                     banner.Lock()
                 else
@@ -355,6 +359,7 @@ function U.CreateSettings(helpers)
         end)
         U.rivalryResetPosition = button(RF, tr('Reset position'), 376, -168, 190, function()
             Z.Rivalry.SetPosition(nil)
+            Z.RivalryBanner.ResetPlace()
         end)
         heading(RF, 'PvP history', 16, -240, 400)
         option('tooltip', 'Show record in player tooltips', 12, -262, 400)

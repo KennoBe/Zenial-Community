@@ -1,18 +1,30 @@
 -- Local notification cards. Dismissing a card never clears unread activity data.
 local Z,U,T,A=ZenialCommunity,ZenialCommunity.UI,ZenialCommunity.Theme,ZenialCommunity.Adapter
 local frames,sequence,layingOut={},0,false
+local function noticeTop()return math.min(240,math.floor(UIParent:GetHeight()*.28))end
 function U.LayoutNotices()
     if layingOut then return end;layingOut=true
     local active={};for _,f in ipairs(frames)do if f:IsShown()then active[#active+1]=f end end
     table.sort(active,function(a,b)return(a.noticeSequence or 0)>(b.noticeSequence or 0)end)
-    local screen=UIParent:GetHeight();local top=math.min(240,math.floor(screen*.28));local y=top
+    local screen=UIParent:GetHeight();local top=noticeTop()
+    -- On a holder of ZENIAL UI the cards start there; in the lower half of the screen they stack upwards.
+    local host,y,room,corner,sign=U.noticeHost,top,screen-24,'TOPRIGHT',-1
+    if host then
+        local ratio=host:GetEffectiveScale()/UIParent:GetEffectiveScale()
+        local high,low=host:GetTop(),host:GetBottom()
+        y=0;room=screen-top-24
+        if high and low then
+            high,low=high*ratio,low*ratio
+            if(high+low)/2<screen/2 then corner='BOTTOMRIGHT';sign=1;room=screen-low-24 else room=high-24 end
+        end
+    end
     for i,f in ipairs(active)do
         local measured=A.Call(f.text.GetStringHeight,f.text)or 44
         local height=math.max(f.noticeMinHeight,math.ceil(measured)+54)
-        if i>3 or y+height>screen-24 then f:Hide()
+        if i>3 or y+height>room or U.noticesHidden then f:Hide()
         else
             f:SetHeight(height);f.text:SetHeight(height-54)
-            f:ClearAllPoints();f:SetPoint('TOPRIGHT',UIParent,'TOPRIGHT',-20,-y);y=y+height+10
+            f:ClearAllPoints();f:SetPoint(corner,host or UIParent,corner,host and 0 or -20,sign*y);y=y+height+10
         end
     end
     layingOut=false
@@ -41,4 +53,23 @@ function U.NewNotice(name,height)
     f:SetScript('OnEnter',function(self)self.hovered=true end)
     f:SetScript('OnLeave',function(self)self.hovered=false;if self.hideAt then self.hideAt=math.max(self.hideAt,A.Clock()+3)end end)
     frames[#frames+1]=f;f:Hide();return f
+end
+-- ZENIAL UI: while it runs, the cards are one element of its layout editor and start at a holder there.
+local function example(open)
+    local f=U.noticeSample
+    if not open then if f then f:Hide()end;return end
+    if not f then
+        f=U.NewNotice(nil,96);U.noticeSample=f;f.skipHistory=true
+        f.heading:SetText(Z.T('Info cards'));f.text:SetText(Z.T('Messages from ZENIAL Community appear here.'))
+    end
+    f:Show()
+end
+function U.ConnectNotices()
+    local ui=_G.ZenialUI
+    if not ui or not ui.AddElement then return end
+    ui.AddElement('community_notices',{title=Z.T('Info cards'),size={340,96},place={point='TOPRIGHT',x=-20,y=-noticeTop()},
+        apply=function(holder,shown)U.noticeHost=holder;U.noticesHidden=not shown or nil;U.LayoutNotices()end,editor=example})
+end
+if type(CreateFrame)=='function'then
+    local login=CreateFrame('Frame');login:RegisterEvent('PLAYER_LOGIN');login:SetScript('OnEvent',U.ConnectNotices)
 end
