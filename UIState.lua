@@ -1,10 +1,10 @@
 local Z,L=ZenialCommunity,ZenialCommunity.Logic
 local S={VERSION=5};Z.UIState=S
 
-local SECTIONS={members=true,craft=true,groups=true,quests=true,trade=true,history=true,profile=true,addons=true,today=true,activities=true,settings=true,pvp=true,rivalry=true,companion=true,guild=true}
+local SECTIONS={members=true,craft=true,groups=true,quests=true,trade=true,history=true,profile=true,addons=true,today=true,activities=true,settings=true,pvp=true,rivalry=true,companion=true,guild=true,planner=true}
 local SUBVIEWS={
     craft={search=true,mine=true,orders=true,materials=true},
-    groups={browse=true,mine=true,outgoing=true,follow=true,today=true,scheduled=true},
+    groups={browse=true,mine=true,outgoing=true,follow=true,today=true},
     quests={shared=true,questgroups=true,browse=true,mine=true,outgoing=true},
     trade={browse=true,mine=true,rules=true,manage=true},
     profile={public=true,characters=true,display=true,network=true},
@@ -125,7 +125,9 @@ function S.Initialize(root,characterKey,legacy)
         local section=SECTIONS[value.section]and value.section or"today";local subviews,drafts={},{}
         for area,allowed in pairs(SUBVIEWS)do local selected=type(value.subviews)=="table"and value.subviews[area];subviews[area]=allowed[selected]and selected or DEFAULT_SUBVIEW[area]end
         for kind,draft in pairs(type(value.drafts)=="table"and value.drafts or{})do if kind=="offer"or kind=="profile"then drafts[kind]=copyDraft(draft)end end
-        section=section=="groups"and(subviews.groups=="today"and"today"or"activities")or section=="quests"and((subviews.quests=="shared"or subviews.quests=="questgroups")and"today"or"activities")or(section=="profile"or section=="history"or section=="addons")and"settings"or section
+        -- The scheduled groups moved from the groups page to the planner page; a saved scheduled view opens there.
+        local plannerBefore=type(value.subviews)=="table"and value.subviews.groups=="scheduled"
+        section=plannerBefore and(section=="groups"or section=="activities")and"planner"or section=="groups"and(subviews.groups=="today"and"today"or"activities")or section=="quests"and((subviews.quests=="shared"or subviews.quests=="questgroups")and"today"or"activities")or(section=="profile"or section=="history"or section=="addons")and"settings"or section
         ui.characters[key]={section=section,subviews=subviews,drafts=drafts,memberStatus=value.memberStatus=="ONLINE"and"ONLINE"or"ALL",mapMembers=value.mapMembers~=false,mapGuildOnly=value.mapGuildOnly==true,mapDeaths=value.mapDeaths~=false,questCategories=questCategories(value.questCategories),notifications=Z.Notifications.Normalize(value.notifications),finderSource=finderSource(value.finderSource),finderRoles=finderRoles(value.finderRoles),finderLanguages=finderLanguages(value.finderLanguages or raw.finderLanguages),finderFitting=value.finderFitting==true,finderPublish=value.finderPublish~=false,finderPlaystyle=L.Int(value.finderPlaystyle,1,4)and value.finderPlaystyle or 0,finderBeginners=value.finderBeginners==true,finderFilter=finderFilter(value.finderFilter),finderFilters=finderProfiles(value.finderFilters)}
         end
     end

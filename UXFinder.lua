@@ -1906,7 +1906,7 @@ local function buildTabRow(parent, onCreate)
     local function open(name)
         return function()
             if name == 'events' then
-                if U.Navigate('groups', 'scheduled') and U.scheduledArchive then
+                if U.Navigate('planner', 'appointments') and U.scheduledArchive then
                     U.scheduledArchive:SetChecked(false)
                     U.RefreshScheduledGroups()
                 end
@@ -1941,7 +1941,7 @@ function U.RefreshFinderTabs()
         return
     end
     local width = size()
-    layoutTabRow(row, width, U.groupView == 'scheduled' and 'events' or U.groupView == 'outgoing' and 'requests' or nil, C.Snapshot())
+    layoutTabRow(row, width, U.groupView == 'outgoing' and 'requests' or nil, C.Snapshot())
 end
 
 -- Own group, own search or own requests: always one line above the content.

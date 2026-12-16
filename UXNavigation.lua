@@ -32,13 +32,14 @@ local ROUTES = {
     ['activities/quests'] = r('activities', 'discover', 10, 'activities', 'quests'),
     ['activities/other'] = r('activities', 'discover', 10, 'activities', 'other'),
     ['activities/mine'] = r('activities', 'mine', 3, 'groups', 'mine'),
-    ['activities/planned'] = r('activities', 'planned', 3, 'groups', 'scheduled'),
+    -- The scheduled groups live on page 16 "Planner"; the former routes stay as aliases (saved notifications use them).
+    ['activities/planned'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
     ['groups'] = r('activities', 'discover', 3, 'groups', nil),
     ['groups/browse'] = r('activities', 'discover', 3, 'groups', 'browse'),
     ['groups/follow'] = r('activities', 'discover', 3, 'groups', 'follow'),
     ['groups/mine'] = r('activities', 'mine', 3, 'groups', 'mine'),
     ['groups/outgoing'] = r('activities', 'mine', 3, 'groups', 'outgoing'),
-    ['groups/scheduled'] = r('activities', 'planned', 3, 'groups', 'scheduled'),
+    ['groups/scheduled'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
     ['groups/pvp'] = r('pvp', 'help', 12, 'pvp', nil),
     ['quests'] = r('quests', 'shared', 4, 'quests', nil),
     ['quests/shared'] = r('quests', 'shared', 4, 'quests', 'shared'),
@@ -95,6 +96,9 @@ local ROUTES = {
     ['guild/appointments'] = r('guild', 'appointments', 15, 'guild', 'appointments'),
     ['guild/activity'] = r('guild', 'activity', 15, 'guild', 'activity'),
     ['guild/help'] = r('guild', 'help', 15, 'guild', 'help'),
+    -- Page 16 "Planner": the scheduled groups, below Activities in the sidebar.
+    ['planner'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
+    ['planner/appointments'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
 }
 local KNOWN_SECTIONS = {}
 for key in pairs(ROUTES) do

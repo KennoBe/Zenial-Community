@@ -107,21 +107,27 @@ function U.UpdateBadges()
     local _, gu = counts('group')
     local _, qu = counts('quest')
     local pu = Z.PvPHelp and Z.PvPHelp.UnreadCount() or 0
+    -- Updates about scheduled groups belong to the planner page, not to the groups.
+    local planned = updates('groups', 'scheduled')
     local totals = {
         0,
         updates('craft'),
-        gu + pu + updates('groups'),
+        gu + pu + updates('groups') - planned,
         qu + updates('quests'),
         updates('trade'),
         0,
         0,
         0,
         0,
-        gu + pu + updates('groups') + qu + updates('quests'),
+        gu + pu + updates('groups') - planned + qu + updates('quests'),
         0,
         pu + updates('groups', 'pvp'),
+        0,
+        0,
+        0,
+        planned,
     }
-    U.unreadTotal = totals[2] + totals[3] + totals[4] + totals[5]
+    U.unreadTotal = totals[2] + totals[3] + totals[4] + totals[5] + totals[16]
     for i, tab in ipairs(U.tabs or {}) do
         local n = totals[i] or 0
         if not tab.GetText or tab:GetText() ~= MAIN_TAB_NAMES[i] then
@@ -133,7 +139,6 @@ function U.UpdateBadges()
     badge(U.tradeRulesTab, updates('trade'))
     badge(U.groupMineTab, gu + updates('groups', 'mine'))
     badge(U.groupOutgoingTab, updates('groups', 'outgoing'))
-    badge(U.scheduledTab, updates('groups', 'scheduled'))
     for _, row in ipairs(U.Finder and U.Finder.rows or {}) do
         badge(row.tabs.requests, updates('groups', 'outgoing'))
         badge(row.tabs.events, updates('groups', 'scheduled'))

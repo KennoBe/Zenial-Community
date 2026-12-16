@@ -322,10 +322,6 @@ function U.SetGroupView(v)
         U.groupOutgoingFrame:SetShown(v == 'outgoing')
     end
     U.groupFollowFrame:SetShown(v == 'follow')
-    if U.scheduledFrame then
-        U.scheduledFrame:SetShown(v == 'scheduled')
-        selectNav(U.scheduledTab, v == 'scheduled')
-    end
     selectNav(U.groupBrowseTab, v == 'browse')
     selectNav(U.groupMineTab, v == 'mine')
     selectNav(U.groupOutgoingTab, v == 'outgoing')

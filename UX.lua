@@ -48,12 +48,13 @@ local MAIN_TAB_NAMES = {
     tr('Rivalry'),
     tr('Companion'),
     tr('Guild'),
+    tr('Planner'),
 }
 S.MAIN_TAB_NAMES = MAIN_TAB_NAMES
 local NAV_ICONS = T and T.assets and T.assets.icons or {}
 S.NAV_ICONS = NAV_ICONS
 -- Sidebar icons are names of the Community icon atlas (T.iconCells); list rows keep NAV_ICONS.
-local MAIN_TAB_ICONS = { 'members', 'craft', 'activities', 'quests', 'trade', 'characters', 'history', 'addons', 'today', 'activities', 'settings', 'pvp', 'history', 'layers', 'star' }
+local MAIN_TAB_ICONS = { 'members', 'craft', 'activities', 'quests', 'trade', 'characters', 'history', 'addons', 'today', 'activities', 'settings', 'pvp', 'history', 'layers', 'star', 'calendar' }
 S.MAIN_TAB_ICONS = MAIN_TAB_ICONS
 -- One line under the page title in the top bar, per main page.
 local PAGE_SUBTITLES = {
@@ -72,6 +73,7 @@ local PAGE_SUBTITLES = {
     'Kills, deaths and duels against other players',
     'Export, download and setup of the Companion',
     'Members and appointments of your guild',
+    'Scheduled groups and events',
 }
 S.PAGE_SUBTITLES = PAGE_SUBTITLES
 local PVP, DUNGEONS, RAIDS = Z.GroupFinder.Activities.PVP, Z.GroupFinder.Activities.DUNGEON, Z.GroupFinder.Activities.RAID
@@ -388,7 +390,6 @@ local function updateNavPath()
                     outgoing = 'My applications',
                     follow = 'Follow activities',
                     pvp = 'PvP Help',
-                    scheduled = 'Scheduled',
                     today = 'Today',
                 })[U.groupView] or 'Group details'
             )

@@ -194,7 +194,7 @@ local TILES = {
         U.Navigate('activities', 'now')
     end },
     { key = 'planned', icon = 'calendar', label = 'Planned groups', go = function()
-        U.Navigate('activities', 'planned')
+        U.Navigate('planner', 'appointments')
     end },
 }
 local SMALL = {

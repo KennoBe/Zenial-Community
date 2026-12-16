@@ -352,18 +352,16 @@ function S.createGroupsPage(f)
     U.pvpTab:ClearAllPoints()
     U.pvpTab:SetPoint('TOPLEFT', 710, 0)
     U.pvpTab:SetWidth(136)
-    U.scheduledTab = navButton(p, tr('Scheduled'), 610, 0, 116, function()
-        U.SetGroupView('scheduled')
-    end)
-    for i, tab in ipairs({ U.groupBrowseTab, U.groupMineTab, U.groupOutgoingTab, U.groupFollowTab, U.scheduledTab, U.pvpTab }) do
+    for i, tab in ipairs({ U.groupBrowseTab, U.groupMineTab, U.groupOutgoingTab, U.groupFollowTab, U.pvpTab }) do
         tab:ClearAllPoints()
         tab:SetPoint('TOPLEFT', (i - 1) * 122, 0)
         tab:SetWidth(116)
     end
     U.groupOutgoingTab:SetText(tr('Applications'))
     U.groupFollowTab:SetText(tr('Follow'))
+    -- The scheduled groups have their own page 16 ("Planner").
     U.CreateScheduledGroups(
-        p,
+        U.pages[16],
         {
             label = label,
             button = button,

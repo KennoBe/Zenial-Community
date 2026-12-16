@@ -121,6 +121,7 @@ local function applyResponsiveLayout(activePage)
     if U.LayoutRivalry and(not activePage or activePage==U.pages[13])then U.LayoutRivalry()end
     if U.LayoutCompanionPage and(not activePage or activePage==U.pages[14])then U.LayoutCompanionPage()end
     if U.LayoutGuild and(not activePage or activePage==U.pages[15])then U.LayoutGuild()end
+    if U.LayoutScheduledGroups and(not activePage or activePage==U.pages[16])then U.LayoutScheduledGroups()end
     if U.LayoutSettings and(not activePage or activePage==U.pages[11])then U.LayoutSettings()end
 end
 function U.ApplyResponsiveLayout(activePage)

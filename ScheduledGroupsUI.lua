@@ -74,6 +74,7 @@ end
 function U.LayoutScheduledDetails(infoHeight,peopleHeight,own)
     -- Fill the right column up to its action row. Reserve participant space
     -- only when there are participants; short information needs no scrollbar.
+    U.scheduledDetailSpec={infoHeight,peopleHeight,own}
     local available=own and 280 or 264
     local people=peopleHeight>0 and math.min(peopleHeight,math.max(56,available-math.min(infoHeight,available-64)-8))or 0
     local height=available-(people>0 and people+8 or 0)
@@ -81,6 +82,12 @@ function U.LayoutScheduledDetails(infoHeight,peopleHeight,own)
     U.scheduledParticipants:SetShown(people>0)
     U.scheduledParticipants:SetHeight(math.max(1,people));U.scheduledParticipants.height=math.max(1,people)
     U.scheduledParticipants:ClearAllPoints();U.scheduledParticipants:SetPoint('TOPLEFT',284,-4-height-8)
+end
+-- The responsive layout puts both lists back to their design places on every resize; the sizes of the last refresh are put on again.
+function U.LayoutScheduledGroups()
+    local spec=U.scheduledDetailSpec;if not spec then return end
+    U.LayoutScheduledDetails(spec[1],spec[2],spec[3])
+    for _,view in ipairs({U.scheduledDetails,U.scheduledParticipants})do if view.zenialRender then view.zenialRender()end end
 end
 -- An event only looked at leaves an entry in the following list (state NONE, nothing pending); it is no application.
 local function applied(e)
@@ -172,7 +179,7 @@ function U.RefreshScheduledGroups()
 end
 function U.CreateScheduledGroups(parent,helpers)
     H=helpers;local label,button,list,edit,selector=H.label,H.button,H.list,H.edit,H.selector
-    local f=CreateFrame('Frame',nil,parent);U.scheduledFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
+    local f=CreateFrame('Frame',nil,parent);U.scheduledFrame=f;f:SetPoint('TOPLEFT',0,0);f:SetSize(856,450)
     U.scheduledFilter=selector(f,'Events',0,0,250,{'ALL_EVENTS','MY_EVENTS','MY_APPLICATIONS'},function()U.scheduledPage=1;U.RefreshScheduledGroups()end,function(v)return tr(({ALL_EVENTS='All scheduled events',MY_EVENTS='My scheduled events',MY_APPLICATIONS='My scheduled applications'})[v])end)
     U.scheduledCount=label(f,'',0,-47,150);U.scheduledArchiveOpen=button(f,tr('Archive'),158,-48,92,function()U.OpenActivityArchive()end);U.scheduledArchiveOpen:SetHeight(22);U.scheduledList=list(f,0,-72,238,218)
     U.scheduledPrev=button(f,tr('Previous'),0,-304,118,function()U.scheduledPage=(U.scheduledPage or 1)-1;U.scheduledOwner,U.scheduledID,U.scheduledParticipant,U.scheduledParticipantRevision=nil,nil,nil,nil;U.RefreshScheduledGroups()end)
@@ -232,5 +239,5 @@ function U.CreateScheduledGroups(parent,helpers)
     U.scheduledSeriesCreate=button(series,tr('Create events'),16,-400,294,function()
         local keys,why=S.GenerateAndPublish(U.scheduledTemplateID,U.scheduledProposal);if keys then U.scheduledOwner,U.scheduledID=Z.me.key,keys[1];series:Hide();U.RefreshScheduledGroups()else U.Message(tr(why))end
     end,'primary');U.scheduledSeriesCreate:SetEnabled(false)
-    U.scheduledSeriesCancel=button(series,tr('Cancel'),324,-400,294,function()series:Hide()end);H.makeModal(series);series:Hide();f:Hide()
+    U.scheduledSeriesCancel=button(series,tr('Cancel'),324,-400,294,function()series:Hide()end);H.makeModal(series);series:Hide()
 end

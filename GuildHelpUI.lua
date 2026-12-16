@@ -76,7 +76,7 @@ local function items(view)
         end
     end
     if#view.groups>0 then
-        list[#list+1]=head('Group search',#view.groups)
+        list[#list+1]=head('Looking for a group',#view.groups)
         for _,row in ipairs(view.groups)do
             local r=row.row;local key=r.key
             list[#list+1]=item(activityName(r)..' · '..r.ownerName,join({levelLine(r.data)or'',row.fit and tr('Fits your level')or nil}),'members',function()U.OpenActivity(key)end)
