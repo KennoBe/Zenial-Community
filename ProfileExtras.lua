@@ -147,4 +147,59 @@ function X.GuildLevelOf(key)
     local peer=Z.db and Z.db.peers[key];local g=peer and peer.guildLevel;local s=peer and peer.data
     if g and s and s.guild~=""and s.guild~=nil and g.generation==(s.generation or"")and L.Int(g.level,1,L.MAX_GUILD_LEVEL)then return g.level end
 end
+-- English key of the tree name (locale table), or nil for an unknown class or index.
+function X.TreeName(classFile,index)
+    local trees=X.TREES[classFile];return trees and trees[index]or nil
+end
+-- Index of the tree with most points; nil on a tie at the top (no clear main tree).
+function X.MainTree(build)
+    local best,index,tie=-1,nil,false
+    for i=1,3 do
+        if build[i]>best then best,index,tie=build[i],i,false elseif build[i]==best then tie=true end
+    end
+    if best<=0 or tie then return nil end
+    return index
+end
+function X.RaidName(map)
+    local name=Z.DungeonData and Z.DungeonData.Name(map)
+    if type(name)=="string"and name~=""then return name end
+    return Z.T("Instance %d",map)
+end
+function X.Remaining(seconds)
+    if seconds<=0 then return nil end
+    local days=math.floor(seconds/86400);local hours=math.floor(seconds%86400/3600);local minutes=math.floor(seconds%3600/60)
+    if days>0 then return Z.T("%dd %dh",days,hours)end
+    if hours>0 then return Z.T("%dh %dm",hours,minutes)end
+    return Z.T("%dm",math.max(1,minutes))
+end
+
+-- ===== Events =====
+local scheduled={}
+local function later(name,seconds,fn)
+    if scheduled[name]then return end
+    if not(C_Timer and type(C_Timer.After)=="function")then fn();return end
+    scheduled[name]=true
+    C_Timer.After(seconds,function()scheduled[name]=nil;fn()end)
+end
+function X.RequestRaids()
+    local now=A.Clock()
+    if lastRaidRequest and now-lastRaidRequest<X.RAID_REQUEST_EVERY then return false end
+    lastRaidRequest=now;A.Call(RequestRaidInfo);return true
+end
+local function onEvent(_,event,...)
+    if not Z.db then return end
+    if event=="PLAYER_ENTERING_WORLD"then
+        if not X.started then X.started=true;later("raids",15,X.RequestRaids);later("refresh",6,X.Refresh)end
+    elseif event=="UPDATE_INSTANCE_INFO"or event=="CHARACTER_POINTS_CHANGED"or event=="PLAYER_TALENT_UPDATE"then
+        later("refresh",4,X.Refresh)
+    elseif event=="BOSS_KILL"or event=="ENCOUNTER_END"and select(5,...)==1 then
+        later("raids",10,X.RequestRaids)
+    end
+end
+if CreateFrame then
+    local frame=CreateFrame("Frame");X.frame=frame
+    for _,name in ipairs({"PLAYER_ENTERING_WORLD","UPDATE_INSTANCE_INFO","CHARACTER_POINTS_CHANGED","PLAYER_TALENT_UPDATE","BOSS_KILL","ENCOUNTER_END"})do pcall(frame.RegisterEvent,frame,name)end
+    frame:SetScript("OnEvent",onEvent)
+end
+-- For tests: forget what was read and sent.
 function X.Reset()cache={build=nil,raids={},read=false,sig=nil};lastRaidRequest=nil;scheduled={};X.started=nil end

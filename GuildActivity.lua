@@ -238,11 +238,13 @@ function G.Ingest(g,reporter,ev,now)
                     if ev.t>e.l then e.l=ev.t;return"duplicate",true end
                     return"duplicate"
                 end
+                -- The own way back into the same run, for instance after a death.
+                if ev.k=="D"and sameEvent(list,e,incoming,mine)then return"duplicate"end
             else
                 if sameEvent(list,e,incoming,mine)then
                     -- Both reports count the same group: the number of participants is the larger one of the two.
                     local total=math.max(#e.p+(e.x or 0),#names+extra)
-                    if#e.rp<G.REPORTERS_KEEP then e.rp[#e.rp+1]=reporter.key end
+                    if#e.rp<G.REPORTERS_KEEP or reporter.key==ownKey()then e.rp[#e.rp+1]=reporter.key end
                     e.r=math.min(999,e.r+1)
                     local seen={};for _,name in ipairs(e.p)do local key=L.Identity(name);if key then seen[key]=true end end
                     for _,name in ipairs(names)do local key=L.Identity(name);if key and not seen[key]and#e.p<G.PEOPLE_KEEP then seen[key]=true;e.p[#e.p+1]=name end end

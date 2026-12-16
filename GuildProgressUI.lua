@@ -61,10 +61,11 @@ function U.BuildGuildProgress(ov,H)
     end
     card.note=oneLine(K.Text(card,tr('Your profile is hidden, your XP do not count.'),'body','warning'));card.note:SetHeight(14);card.note:SetJustifyH('LEFT')
     card.restart=T.Button(card,tr('Start over'),110,22,function()U.guildProgressConfirm=true;U.guildSig=nil;U.RefreshGuildPage()end,'ghost')
-    card.ask=oneLine(K.Text(card,tr('Set all guild XP to 0?'),'body'));card.ask:SetHeight(14);card.ask:SetJustifyH('RIGHT')
+    card.ask=oneLine(K.Text(card,tr('Set all guild XP to 0? This adds a line to the guild information.'),'body'));card.ask:SetHeight(14);card.ask:SetJustifyH('RIGHT')
     card.yes=T.Button(card,tr('Start over'),110,22,function()
         U.guildProgressConfirm=false
-        if Z.GuildProgress then Z.GuildProgress.NewStart()end
+        local ok,why;if Z.GuildProgress then ok,why=Z.GuildProgress.NewStart()end
+        if U.Message then U.Message(tr(ok and'The guild begins at 0 in a moment.'or why=='full'and'The guild information has no room left for one more line.'or'The guild information could not be changed.'))end
         U.guildSig=nil;U.RefreshGuildPage()
     end,'danger')
     card.no=T.Button(card,tr('Cancel'),90,22,function()U.guildProgressConfirm=false;U.guildSig=nil;U.RefreshGuildPage()end,'secondary')

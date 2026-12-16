@@ -1,19 +1,22 @@
 -- Guild progress: guild experience, guild level and the weekly goals of the own guild (cosmetic only).
 -- There is no server. Every character counts only itself and publishes its own record; the guild total is the sum of all
--- records. Five members at one boss are five contributions, so no kill has to be recognised twice. A record only grows,
--- merging takes the newer one, the order of messages does not matter.
--- Trust: a report counts for the character the game names as the sender. Records of others are passed on for members
--- who are offline ("relayed"); they have to stay inside the daily allowance, for somebody who is not in the guild list two
--- members have to report the same, and the next own report of that character replaces them.
+-- records. Five members at one boss are five contributions, so no kill has to be recognised twice.
+-- Merging takes the higher value of every field, so the order and the way of the messages do not matter and everybody
+-- ends up with the same numbers. A member who is offline or has lost its data is covered by what the others know.
+-- Limit: what a record may hold depends on the date only (200 a day since the start plus the goals), never on what one
+-- client has seen before; otherwise the clients would disagree. Inside that limit a changed client can cheat, also for
+-- others: the remedy is a new start by the guild master.
 -- Exchange: hidden addon prefix on the GUILD channel, only while the profile is visible and the membership is confirmed
 -- (GuildActivity.CanShare). Messages (version 1), fields separated by "|":
---   1S|epoch|own record             the sender's own record x:s:w:c1,c2,c3,c4,c5,c6
---   1H|epoch|digest                 64 checksums of 3 characters over the records the sender knows
---   1T|epoch|name:record;...        relayed records
---   1R|epoch                        new start, only from the guild master
--- x = experience, s = day the character began, w = week of the counters, c = counters of that week in the order of KINDS.
+--   1S|start|own record             the sender's own record x:w:c1,c2,c3,c4,c5,c6:paid
+--   1H|start|digest                 64 checksums of 3 characters over the records the sender knows
+--   1T|start|name:record;...        records of others
+-- start = server minute of the last new start, 0 = never. It comes only from a line in the guild information text, which
+-- the game lets nobody but the entitled ranks change, never from a message; messages of another start are ignored.
+-- x = experience, w = week of the counters, c = counters of that week in the order of KINDS, paid = six digits, the goal
+-- tiers (0-3) of that week that are in x already.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
-local P={PREFIX="ZENIALGP1",BUCKETS=64,SUM=46656,GUILD_MAX=3,MEMBER_MAX=1000,COUNT_MAX=300,XP_MAX=10000000,EPOCH_MAX=999,
+local P={PREFIX="ZENIALGP1",BUCKETS=64,SUM=46656,GUILD_MAX=3,MEMBER_MAX=1400,UNLISTED_MAX=200,XP_MAX=10000000,
     DAY_XP=200,LAUNCH_DAY=20803,SEND_GAP=2,OWN_GAP=60,HELLO_GAP=600,HELLO_EVERY=3600,ANSWER_GAP=30,HOURLY_MAX=400,MESSAGE_BYTES=240,
     SENDER_WINDOW=600,SENDER_MAX=250,SENDERS_KEEP=200,HEARD=300,PURGE=300,LEVEL_MAX=25,LEVEL_STEP=250}
 Z.GuildProgress=P
@@ -24,6 +27,8 @@ local SLOT={};for index,kind in ipairs(KINDS)do SLOT[kind]=index end
 P.KINDS=KINDS
 P.XP={B=5,R=25,U=10,P=10,H=10};P.XP_MAX_LEVEL=50;P.HELP_PER_DAY=3
 P.TIERS={T={20,60,150},B={20,60,150},R={10,40,100},U={10,30,75},P={10,30,75},H={5,15,40}}
+-- One character counts for at most half of gold, so a goal stays one of the guild.
+P.COUNT_MAX={};for index,kind in ipairs(KINDS)do P.COUNT_MAX[index]=math.ceil(P.TIERS[kind][3]/2)end
 P.TIER_XP={10,20,40} -- for every character that took part in the goal
 P.FIXED={"T","B"};P.ROTATION={"U","P","R"}
 local WEEK=604800
@@ -32,9 +37,9 @@ local BONUS=0;for _,v in ipairs(P.TIER_XP)do BONUS=BONUS+3*v end
 P.rev=0
 function P.Random(min,max)return min+(max-min)*math.random()end
 function P.Reset()
-    P.ownDue,P.nextSend,P.sentAt,P.hello,P.helloAt,P.joined,P.answers,P.answered,P.heard,P.pending,P.epochs,P.senders,P.fresh,P.reset=
-        nil,0,{},nil,nil,nil,{},{},{},{},{},{},nil,nil
-    P.ownSent,P.helloSent,P.helloReply,P.again,P.claimRev,P.newGuild=nil,nil,nil,nil,nil,nil
+    P.ownDue,P.nextSend,P.sentAt,P.helloAt,P.joined,P.answers,P.answered,P.heard,P.senders=
+        nil,0,{},nil,nil,{},{},{},{}
+    P.ownSent,P.helloSent,P.helloReply,P.again,P.claimRev,P.newGuild,P.infoAt=nil,nil,nil,nil,nil,nil,nil
     P.bgDone,P.digestRev,P.nextPurge=nil,nil,0
     P.stats={sent=0,received=0,rejected=0}
 end
@@ -49,9 +54,11 @@ local function whole(v,min,max)
     if type(v)~="string"or#v>10 or not v:match("^%d+$")then return nil end
     v=tonumber(v);return L.Int(v,min,max)and v or nil
 end
-local function today(now)return math.floor((now or A.Now())/86400)end
-local function sum(c)local n=0;for i=1,#KINDS do n=n+c[i]end;return n end
-local function zeros()local c={};for i=1,#KINDS do c[i]=0 end;return c end
+local function today()return math.floor(A.Now()/86400)end
+-- Counters 1..6, behind them the paid tiers of the same kinds.
+local PAID=#KINDS
+local function zeros()local c={};for i=1,2*PAID do c[i]=0 end;return c end
+local function slotMax(i)return i>PAID and 3 or P.COUNT_MAX[i]end
 
 -- The week of the game: the number of the weekly reset (same for everybody of the region). The half day keeps the number
 -- stable when the reset moves by an hour. Without the client function the week begins Wednesday 04:00 UTC.
@@ -65,23 +72,19 @@ end
 -- Store --------------------------------------------------------------------------------------------------------------
 local function cleanCounters(raw)
     local c=zeros();if type(raw)~="table"then return c end
-    for i=1,#KINDS do if L.Int(raw[i],0,P.COUNT_MAX)then c[i]=raw[i]end end
+    for i=1,2*PAID do if L.Int(raw[i],0,slotMax(i))then c[i]=raw[i]end end
     return c
 end
 local function cleanRecord(id,raw)
-    if type(raw)~="table"or not fullName(raw.n)or L.Identity(raw.n)~=id or not L.Int(raw.x,0,P.XP_MAX)or not L.Int(raw.s,1,60000)then return nil end
-    local r={n=raw.n,x=raw.x,s=raw.s,w=L.Int(raw.w,0,10000)and raw.w or 0,c=cleanCounters(raw.c),relayed=raw.relayed==true or nil}
-    if type(raw.b)=="table"and L.Int(raw.b.x,0,P.XP_MAX)and L.Int(raw.b.day,1,60000)then r.b={x=raw.b.x,day=raw.b.day}end
-    -- Only in the own records: experience of the day, helps of the day, claimed goals, end of the last battleground.
+    if type(raw)~="table"or not fullName(raw.n)or L.Identity(raw.n)~=id or not L.Int(raw.x,0,P.XP_MAX)then return nil end
+    local r={n=raw.n,x=raw.x,w=L.Int(raw.w,0,10000)and raw.w or 0,c=cleanCounters(raw.c)}
+    -- Only in the own records: experience of the day, helps of the day, end of the last battleground.
     if L.Int(raw.day,1,60000)then r.day,r.dx,r.dh=raw.day,L.Int(raw.dx,0,P.DAY_XP)and raw.dx or 0,L.Int(raw.dh,0,P.HELP_PER_DAY)and raw.dh or 0 end
-    if type(raw.claim)=="table"and L.Int(raw.claim.w,1,10000)then
-        r.claim={w=raw.claim.w};for _,kind in ipairs(KINDS)do if L.Int(raw.claim[kind],1,3)then r.claim[kind]=raw.claim[kind]end end
-    end
     if L.Int(raw.bg,1,4102444800)then r.bg=raw.bg end
     return r
 end
 local function cleanGuild(raw,now)
-    local g={name=raw.name,epoch=L.Int(raw.epoch,1,P.EPOCH_MAX)and raw.epoch or 1,seen=L.Int(raw.seen,1,4102444800)and raw.seen or now,level=L.Int(raw.level,1,P.LEVEL_MAX)and raw.level or nil,m={}}
+    local g={name=raw.name,start=L.Int(raw.start,0,100000000)and raw.start or 0,seen=L.Int(raw.seen,1,4102444800)and raw.seen or now,level=L.Int(raw.level,1,P.LEVEL_MAX)and raw.level or nil,m={}}
     local n=0
     if type(raw.m)=="table"then for id,r in pairs(raw.m)do
         local clean=type(id)=="string"and n<P.MEMBER_MAX and cleanRecord(id,r)
@@ -113,7 +116,7 @@ function P.Guild(create)
     local g=s.guilds[key]
     if not g then
         if not create then return nil end
-        g={name=name,epoch=1,seen=A.Now(),m={},n=0};s.guilds[key]=g
+        g={name=name,start=0,seen=A.Now(),m={},n=0};s.guilds[key]=g
         local count=0;for _ in pairs(s.guilds)do count=count+1 end
         while count>P.GUILD_MAX do
             local drop;for k,other in pairs(s.guilds)do if k~=key and(not drop or other.seen<s.guilds[drop].seen)then drop=k end end
@@ -156,23 +159,28 @@ local function weekTotals(g,week)
     local c,people=zeros(),0
     for _,r in pairs(g.m)do if r.w==week then
         local any=false
-        for i=1,#KINDS do c[i]=c[i]+r.c[i];if r.c[i]>0 then any=true end end
+        for i=1,PAID do c[i]=c[i]+r.c[i];if r.c[i]>0 then any=true end end
         if any then people=people+1 end
     end end
     return c,people
 end
 local function total(g)local n=0;for _,r in pairs(g.m)do n=n+r.x end;return n end
 local function tierOf(kind,count)local tier=0;for i,need in ipairs(P.TIERS[kind])do if count>=need then tier=i end end;return tier end
+-- The most experience a record may have: the same for every client on the same day.
+local function limit(g)
+    local days=math.max(0,today()-math.max(P.LAUNCH_DAY,math.floor(g.start/1440)))
+    return math.min(P.XP_MAX,P.DAY_XP*(days+1)+BONUS*(math.floor(days/7)+2))
+end
+P.Limit=limit
 -- The goals of the week pay every character that took part, through its own record.
 local function claimGoals(g,r,week)
     if r.w~=week then return false end
     local c=weekTotals(g,week);local did=false
-    if not r.claim or r.claim.w~=week then r.claim={w=week}end
     for _,kind in ipairs(P.GoalKinds(week))do
-        local tier,have=tierOf(kind,c[SLOT[kind]]),r.claim[kind]or 0
-        if tier>have and r.c[SLOT[kind]]>0 then
-            for i=have+1,tier do r.x=math.min(P.XP_MAX,r.x+P.TIER_XP[i])end
-            r.claim[kind]=tier;did=true
+        local slot=SLOT[kind];local tier,have=tierOf(kind,c[slot]),r.c[PAID+slot]
+        if tier>have and r.c[slot]>0 then
+            for i=have+1,tier do r.x=r.x+P.TIER_XP[i]end
+            r.x=math.min(limit(g),r.x);r.c[PAID+slot]=tier;did=true
         end
     end
     return did
@@ -183,8 +191,7 @@ local function ownRecord(g)
     local id=ownID();if not id or not fullName(Z.me.target)then return nil end
     local r=g.m[id]
     if not r then
-        if g.n>=P.MEMBER_MAX then return nil end
-        r={n=Z.me.target,x=0,s=today(),w=0,c=zeros()};g.m[id]=r;g.n=g.n+1;P.fresh=id
+        r={n=Z.me.target,x=0,w=0,c=zeros()};g.m[id]=r;g.n=g.n+1
     end
     return r,id
 end
@@ -206,9 +213,9 @@ local function count(list,xp,together)
     local week,day=P.Week(),today()
     if r.w<week then claimGoals(g,r,r.w);r.w,r.c=week,zeros()end
     if r.day~=day then r.day,r.dx,r.dh=day,0,0 end
-    for _,kind in ipairs(list)do local i=SLOT[kind];r.c[i]=math.min(P.COUNT_MAX,r.c[i]+1)end
+    for _,kind in ipairs(list)do local i=SLOT[kind];r.c[i]=math.min(P.COUNT_MAX[i],r.c[i]+1)end
     local gain=math.min(P.DAY_XP-r.dx,xp*(together and 2 or 1))
-    r.dx=r.dx+gain;r.x=math.min(P.XP_MAX,r.x+gain)
+    r.dx=r.dx+gain;r.x=math.min(limit(g),r.x+gain)
     claimGoals(g,r,week)
     noticeLevel(g);touched()
     return true,gain
@@ -249,74 +256,49 @@ function P.OnBattlefield()
 end
 
 -- Merging ------------------------------------------------------------------------------------------------------------
-local function newer(a,b)
-    if a.x~=b.x then return a.x>b.x end
-    if a.w~=b.w then return a.w>b.w end
-    return sum(a.c)>sum(b.c)
+local function same(a,b)
+    if a.x~=b.x or a.w~=b.w then return false end
+    for i=1,2*PAID do if a.c[i]~=b.c[i]then return false end end
+    return true
 end
-local function same(a,b)return a.x==b.x and a.w==b.w and sum(a.c)==sum(b.c)end
--- The most a record may have: from the last value seen from the character itself, else from its first day on.
-local function allowed(known,r,day)
-    local from,x=math.max(r.s,P.LAUNCH_DAY),0
-    if known and known.b then from,x=known.b.day,known.b.x end
-    if from>day+1 then return-1 end
-    local days=math.max(0,day-from)
-    return x+P.DAY_XP*(days+1)+BONUS*(math.floor(days/7)+2)
-end
--- r = {n,x,s,w,c}. direct = the character reported itself. Returns "new", "same", "old" or "rejected".
-function P.Merge(g,id,r,direct,sender)
-    local known=g.m[id];local day=today();local week=P.Week()
-    if r.w>week+1 or r.s>day+1 then return"rejected"end
-    if id==ownID()then
-        -- What others know of the own character: after a loss of the saved data the old value comes back, at once while
-        -- the own record is new, else only when two members say the same.
-        if direct or not known then return"old"end
-        if r.x<=known.x then return"same"end
-        if r.x>allowed(nil,r,day)then return"rejected"end
-        if P.fresh~=id then
-            local wait=P.pending["me"]
-            if not wait or wait.x~=r.x or wait.from==sender then P.pending["me"]={x=r.x,from=sender};return"old"end
-        end
-        P.pending["me"]=nil;known.x=P.fresh==id and math.min(P.XP_MAX,r.x+known.x)or r.x;known.s=math.min(known.s,r.s)
-        if r.w==known.w then for i=1,#KINDS do known.c[i]=math.max(known.c[i],r.c[i])end elseif r.w>known.w then known.w,known.c=r.w,r.c end
-        -- Goals of the week may have been paid already.
-        if known.w==week then local c=weekTotals(g,week);known.claim={w=week};for _,kind in ipairs(P.GoalKinds(week))do local t=tierOf(kind,c[SLOT[kind]]);if t>0 then known.claim[kind]=t end end end
-        P.fresh=nil;return"new"
-    end
-    if known and same(known,r)then
-        if direct then known.relayed=nil;if not known.b or known.b.day<day then known.b={x=r.x,day=day}end end
-        return"same"
-    end
-    if r.x>allowed(known,r,day)then return"rejected"end
-    if direct then
-        -- Less than the character itself reported before: its data was lost, it gets the old value back from the others.
-        if known and known.b and r.x<known.b.x then return"old"end
-    else
-        if known and not newer(r,known)then return"old"end
-        local ids,complete=roster()
-        if not known and not(ids and(ids[id]or not complete))then
-            local wait=P.pending[id]
-            if not wait or wait.x~=r.x or wait.from==sender then P.pending[id]={x=r.x,from=sender};return"old"end
-            P.pending[id]=nil
-        end
-    end
+-- Takes the higher value of every field. r = {n,x,w,c}. Returns whether something new came in and whether the known
+-- record has something r lacks; nil when r is not accepted.
+function P.Merge(g,id,r)
+    -- The next week only right before it begins: it replaces the counters of the current one.
+    local week,ends=P.Week()
+    if r.w>week+(ends-A.Now()<=600 and 1 or 0)or r.x>limit(g)then return nil end
+    local known=g.m[id]
     if not known then
-        if g.n>=P.MEMBER_MAX then return"rejected"end
-        known={n=r.n,s=r.s};g.m[id]=known;g.n=g.n+1
+        -- Former members keep counting; only names outside the guild list are limited in number.
+        local ids=roster()
+        if g.n>=P.MEMBER_MAX and not(ids and ids[id])then return nil end
+        g.m[id]={n=r.n,x=r.x,w=r.w,c=r.c};g.n=g.n+1
+        return true,false
     end
-    local before=known.x or r.x
-    known.n,known.x,known.w,known.c,known.relayed=r.n,r.x,r.w,r.c,not direct or nil
-    if direct and(not known.b or known.b.day<day)then
-        -- The value at the start of the day stays the base of the daily allowance.
-        known.b={x=known.b and math.min(before,r.x)or r.x,day=day}
-    end
-    return"new"
+    local new,ahead=r.x>known.x,known.x>r.x
+    if new then known.x=r.x end
+    if r.w>known.w then known.w,known.c,new=r.w,r.c,true
+    elseif r.w<known.w then ahead=true
+    else for i=1,2*PAID do
+        if r.c[i]>known.c[i]then known.c[i]=r.c[i];new=true elseif r.c[i]<known.c[i]then ahead=true end
+    end end
+    return new,ahead
+end
+-- Former members and unknown names: the UNLISTED_MAX records with the most experience stay. Only with a complete list.
+function P.Trim(g)
+    local ids,complete=roster();if not ids or not complete then return false end
+    local me,list=ownID(),{}
+    for id in pairs(g.m)do if not ids[id]and id~=me then list[#list+1]=id end end
+    if#list<=P.UNLISTED_MAX then return false end
+    table.sort(list,function(a,b)local x,y=g.m[a].x,g.m[b].x;if x~=y then return x>y end;return a<b end)
+    for i=P.UNLISTED_MAX+1,#list do g.m[list[i]]=nil;g.n=g.n-1 end
+    changed();return true
 end
 
 -- Messages -----------------------------------------------------------------------------------------------------------
 local function hash(text,mod)local h=7;for i=1,#text do h=(h*31+text:byte(i))%mod end;return h end
 local function bucketOf(id)return hash(id,65521)%P.BUCKETS+1 end
-local function encodeRecord(r)return r.x..":"..r.s..":"..r.w..":"..table.concat(r.c,",")end
+local function encodeRecord(r)return r.x..":"..r.w..":"..table.concat(r.c,",",1,PAID)..":"..table.concat(r.c,"",PAID+1)end
 local DIGITS="0123456789abcdefghijklmnopqrstuvwxyz"
 local function base36(v)
     local out="";for _=1,3 do local d=v%36;out=DIGITS:sub(d+1,d+1)..out;v=(v-d)/36 end;return out
@@ -327,7 +309,7 @@ function P.Digest(g)
         local sums,ids={},{};for i=1,P.BUCKETS do sums[i]=0;ids[i]={}end
         for id,r in pairs(g.m)do
             if r.x>0 or r.w>0 then
-                local b=bucketOf(id);sums[b]=(sums[b]+hash(id..":"..r.x..":"..r.w..":"..sum(r.c),65521))%P.SUM;table.insert(ids[b],id)
+                local b=bucketOf(id);sums[b]=(sums[b]+hash(id..":"..encodeRecord(r),65521))%P.SUM;table.insert(ids[b],id)
             end
         end
         local out={};for i=1,P.BUCKETS do out[i]=base36(sums[i]);table.sort(ids[i])end
@@ -336,12 +318,16 @@ function P.Digest(g)
     return P.digest,P.bucketIDs
 end
 local function decodeRecord(text)
-    local x,s,w,list=text:match("^(%d+):(%d+):(%d+):([%d,]+)$")
-    x,s,w=whole(x,0,P.XP_MAX),whole(s,1,60000),whole(w,0,10000)
-    if not x or not s or not w then return nil end
-    local c={};for part in(list..","):gmatch("([^,]*),")do local v=whole(part,0,P.COUNT_MAX);if not v or#c>=#KINDS then return nil end;c[#c+1]=v end
-    if#c~=#KINDS then return nil end
-    return{x=x,s=s,w=w,c=c}
+    local x,w,list,paid=text:match("^(%d+):(%d+):([%d,]+):([0-3]+)$")
+    x,w=whole(x,0,P.XP_MAX),whole(w,0,10000)
+    if not x or not w or#paid~=PAID then return nil end
+    local c={};for part in(list..","):gmatch("([^,]*),")do
+        local v=whole(part,0,9999);if not v or#c>=PAID then return nil end
+        c[#c+1]=math.min(v,P.COUNT_MAX[#c+1])
+    end
+    if#c~=PAID then return nil end
+    for i=1,PAID do c[PAID+i]=tonumber(paid:sub(i,i))end
+    return{x=x,w=w,c=c}
 end
 local function transportReady()
     local fn=C_ChatInfo and C_ChatInfo.SendAddonMessage
@@ -367,8 +353,9 @@ function P.Register()
 end
 -- One message of the buckets that are due. A record somebody else passed on since the question is left out.
 local function answerMessage(g,clock)
+    if next(P.answers)==nil then return nil end
     local _,ids=P.Digest(g);local me=ownID()
-    local parts,used={},#tostring(g.epoch)+4
+    local start=g.start;local parts,used={},#tostring(start)+4
     for bucket=1,P.BUCKETS do
         local job=P.answers[bucket]
         if job and job.due<=clock then
@@ -378,14 +365,14 @@ local function answerMessage(g,clock)
                 local r=g.m[id];local heard=P.heard[id]
                 if id~=me and not(heard and heard.at>=job.at and same(heard,r))then
                     local text=r.n..":"..encodeRecord(r)
-                    if used+#text+1>P.MESSAGE_BYTES then return"1T|"..g.epoch.."|"..table.concat(parts,";")end
+                    if used+#text+1>P.MESSAGE_BYTES then return"1T|"..start.."|"..table.concat(parts,";")end
                     parts[#parts+1]=text;used=used+#text+1
                 end
                 job.next=job.next+1
             end
         end
     end
-    return#parts>0 and"1T|"..g.epoch.."|"..table.concat(parts,";")or nil
+    return#parts>0 and"1T|"..start.."|"..table.concat(parts,";")or nil
 end
 local function wantAnswer(bucket,clock,delay)
     if P.answers[bucket]or clock-(P.answered[bucket]or-1000)<P.ANSWER_GAP then return end
@@ -394,7 +381,31 @@ end
 -- Several members answer at different moments, so the first answer makes the others unnecessary.
 local function delay()local _,_,_,online=roster();return P.Random(1,3+math.min(20,online))end
 
--- Once per second. Sends at most one message: a new start, the own record, the greeting, an answer.
+-- New start: a line "ZENIAL 12345678" in the guild information text.
+local function infoText()
+    local text=type(GetGuildInfoText)=="function"and A.Call(GetGuildInfoText)or nil
+    return type(text)=="string"and A.Safe(text)and text or nil
+end
+local function startIn(text)
+    local found=0
+    for line in(text.."\n"):gmatch("([^\r\n]*)\r?\n")do
+        local v=whole(line:match("^%s*ZENIAL (%d+)%s*$")or"",1,100000000)
+        if v and v>found and v<=math.floor(A.Now()/60)+2 then found=v end
+    end
+    return found
+end
+-- Every 30 seconds. Without the line (text not loaded, line deleted) the known start stays.
+function P.ReadStart(g,now)
+    local clock=A.Clock();if not now and clock<(P.infoAt or 0)then return false end
+    P.infoAt=clock+30
+    local text=infoText();local start=text and startIn(text)or 0
+    if start<=g.start then return false end
+    g.start,g.m,g.n,g.level=start,{},0,nil
+    P.answers,P.answered,P.heard,P.helloReply,P.ownDue={},{},{},nil,nil
+    P.helloAt=P.joined and clock+P.Random(20,120)or nil
+    ownRecord(g);changed();return true
+end
+-- Once per second. Sends at most one message: the own record, the greeting, an answer.
 function P.Tick()
     local G=Z.GuildActivity;if not Z.db or not G then return false end
     local clock=A.Clock()
@@ -402,19 +413,18 @@ function P.Tick()
         P.nextPurge=clock+P.PURGE
         for id,row in pairs(P.heard)do if clock-row.at>P.HEARD then P.heard[id]=nil end end
         for id,row in pairs(P.senders)do if clock-row.at>P.SENDER_WINDOW then P.senders[id]=nil end end
+        local g=P.Guild(false);if g then P.Trim(g)end
     end
     local ids=roster();if not ids or not G.CanShare()or not P.Register()then return false end
-    local g=P.Guild(true);local r=g and ownRecord(g);if not r then return false end
+    local g=P.Guild(true);if not g then return false end
+    P.ReadStart(g)
+    local r=ownRecord(g);if not r then return false end
     if not P.joined then
         -- Shortly after the login; the second greeting catches what the first one missed.
         P.joined=clock;P.ownDue=clock+P.Random(4,12);P.helloAt=P.ownDue+3;P.again=clock+P.HELLO_GAP/2
     end
-    if P.fresh and clock>P.joined+P.HELLO_GAP then P.fresh=nil end
-    -- A week that ended without the own character being online is paid before its counters go.
-    if r.w>0 and r.w<P.Week()and not(r.claim and r.claim.closed==r.w)then
-        if claimGoals(g,r,r.w)then touched()end
-        r.claim=r.claim or{w=r.w};r.claim.closed=r.w
-    elseif r.w==P.Week()and P.claimRev~=P.rev then
+    -- Also a week that ended while the character was offline is paid before its counters go.
+    if r.w>0 and P.claimRev~=P.rev then
         P.claimRev=P.rev;if claimGoals(g,r,r.w)then touched()end
     end
     noticeLevel(g)
@@ -423,13 +433,13 @@ function P.Tick()
     for i=1,#sent do if clock-sent[i]<3600 then w=w+1;sent[w]=sent[i]end end
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=P.HOURLY_MAX then return false end
-    if P.reset then local ok=send("1R|"..g.epoch,clock);if ok then P.reset=nil end;return ok end
+    if P.ownDue and r.x==0 and r.w==0 then P.ownDue=nil end -- nothing to tell yet
     if P.ownDue and clock>=P.ownDue and clock>=(P.ownSent or-1000)+P.OWN_GAP then
-        if send("1S|"..g.epoch.."|"..encodeRecord(r),clock)then P.ownSent,P.ownDue=clock,nil;return true end
+        if send("1S|"..g.start.."|"..encodeRecord(r),clock)then P.ownSent,P.ownDue=clock,nil;return true end
         return false
     end
     if P.helloAt and clock>=P.helloAt then
-        if send("1H|"..g.epoch.."|"..P.Digest(g),clock)then
+        if send("1H|"..g.start.."|"..P.Digest(g),clock)then
             P.helloSent,P.helloReply=clock,nil
             P.helloAt=P.again and P.again>clock and P.again or clock+P.HELLO_EVERY+P.Random(0,300);P.again=nil
             return true
@@ -450,27 +460,6 @@ local function senderAllowed(id,clock)
     if row.n>=P.SENDER_MAX then return false end
     row.n=row.n+1;return true
 end
-local function adoptEpoch(g,epoch)
-    g.epoch,g.m,g.n,g.level=epoch,{},0,nil
-    P.answers,P.answered,P.heard,P.pending,P.epochs,P.fresh={},{},{},{},{},nil
-    ownRecord(g);P.fresh=nil;P.ownDue=A.Clock();changed()
-end
--- A higher start number counts from the guild master, from two members, or while nothing is known here yet.
-local function epochOf(g,epoch,id)
-    if epoch==g.epoch then return true end
-    if epoch<g.epoch then
-        local clock=A.Clock();if not P.helloAt or P.helloAt>clock+30 then P.helloAt=clock+P.Random(5,30)end
-        return false
-    end
-    local _,_,master=roster()
-    local others=false;for other in pairs(g.m)do if other~=ownID()then others=true;break end end
-    local before=P.epochs[epoch]
-    if id==master or not others or before and before~=id then
-        -- The records of the new start are still missing here: ask for them.
-        adoptEpoch(g,epoch);P.helloAt,P.helloSent,P.helloReply=A.Clock()+P.Random(3,10),nil,nil;return true
-    end
-    P.epochs[epoch]=id;return false
-end
 function P.OnAddon(prefix,text,channel,sender)
     if not A.Safe(prefix)or prefix~=P.PREFIX or not A.Safe(text,channel,sender)or channel~="GUILD"or type(sender)~="string"then return false end
     local db,G=Z.db,Z.GuildActivity
@@ -478,18 +467,16 @@ function P.OnAddon(prefix,text,channel,sender)
     local id,name=L.Identity(sender);if not id or not fullName(name)or id==ownID()then return false end
     local clock=A.Clock()
     if not senderAllowed(id,clock)then P.stats.rejected=P.stats.rejected+1;return false end
-    local kind,epoch,body=text:match("^1(%u)|(%d+)|?(.*)$");epoch=whole(epoch,1,P.EPOCH_MAX)
-    if not epoch then P.stats.rejected=P.stats.rejected+1;return false end
+    local kind,start,body=text:match("^1(%u)|(%d+)|(.*)$");start=whole(start,0,100000000)
+    if not start then P.stats.rejected=P.stats.rejected+1;return false end
     local g=P.Guild(true);if not g then return false end
-    if kind=="R"then
-        local _,_,master=roster();if id~=master or epoch<=g.epoch then return false end
-        adoptEpoch(g,epoch);return true
-    end
-    if(kind~="S"and kind~="T"and kind~="H")or not epochOf(g,epoch,id)then return false end
+    if(kind~="S"and kind~="T"and kind~="H")or start~=g.start then return false end
     P.stats.received=P.stats.received+1
     if kind=="H"then
         if#body~=P.BUCKETS*3 or not body:match("^[%d%l]+$")then return false end
-        local own=P.Digest(g);if own==body then if P.helloReply then P.helloAt,P.helloReply=P.helloReply,nil end;return true end
+        local own=P.Digest(g)
+        if P.helloReply and own==body then P.helloAt,P.helloReply=P.helloReply,nil end
+        if own==body then return true end
         local wait,me=delay(),bucketOf(ownID())
         for b=1,P.BUCKETS do
             if own:sub(b*3-2,b*3)~=body:sub(b*3-2,b*3)then
@@ -506,42 +493,50 @@ function P.OnAddon(prefix,text,channel,sender)
     local list={}
     if kind=="S"then
         local r=decodeRecord(body);if not r then P.stats.rejected=P.stats.rejected+1;return false end
-        r.n=name;list[1]={id,r,true}
+        r.n=name;list[1]={id,r}
     else
         for part in(body..";"):gmatch("([^;]*);")do
             local who,record=part:match("^([^:]+):(.+)$");local r=who and fullName(who)and decodeRecord(record)
             if not r or#list>=8 then P.stats.rejected=P.stats.rejected+1;return false end
             r.n=who;local key=L.Identity(who)
-            if key~=id then list[#list+1]={key,r,false}end
+            if key~=id then list[#list+1]={key,r}end
         end
     end
     local any=false
     for _,row in ipairs(list)do
-        local key,r,direct=row[1],row[2],row[3]
-        local result=P.Merge(g,key,r,direct,id)
-        P.heard[key]={x=r.x,w=r.w,c=r.c,at=clock}
-        if result=="new"then any=true
-        elseif result=="rejected"then P.stats.rejected=P.stats.rejected+1
-        elseif result=="old"and g.m[key]and newer(g.m[key],r)then
-            -- Something newer is known here: pass it on.
-            if key==ownID()then P.ownDue=P.ownDue or clock+delay()
-            else wantAnswer(bucketOf(key),clock,delay())end
+        local key,r=row[1],row[2]
+        P.heard[key]={x=r.x,w=r.w,c={unpack(r.c)},at=clock}
+        local new,ahead=P.Merge(g,key,r)
+        if new==nil then P.stats.rejected=P.stats.rejected+1 end
+        if new then any=true end
+        if ahead then
+            -- Something more is known here: pass it on.
+            if key==ownID()then P.ownDue=P.ownDue or clock+delay()else wantAnswer(bucketOf(key),clock,delay())end
         end
     end
-    if any then if g.m[ownID()]and P.fresh==nil and list[1][1]==ownID()then P.ownDue=P.ownDue or clock end;changed()end
+    if any then changed()end
     return true
 end
 
 -- New start ----------------------------------------------------------------------------------------------------------
+P.INFO_BYTES=500
 function P.CanReset()
     local G=Z.GuildActivity;local _,_,master=roster()
-    return master~=nil and master==ownID()and G~=nil and G.CanShare()==true
+    return master~=nil and master==ownID()and G~=nil and G.CanShare()==true and type(SetGuildInfoText)=="function"and infoText()~=nil
 end
--- Only the guild master: everybody begins at zero again.
+-- Only the guild master: everybody begins at zero again once the new text arrives. The rest of the text stays as it is.
+-- Returns false and "full" when the line does not fit.
 function P.NewStart()
     if not P.CanReset()then return false end
-    local g=P.Guild(true);if not g or g.epoch>=P.EPOCH_MAX then return false end
-    adoptEpoch(g,g.epoch+1);P.reset=true;return true
+    local g=P.Guild(true);if not g then return false end
+    local kept={}
+    for line in(infoText().."\n"):gmatch("([^\r\n]*)\r?\n")do if not line:match("^%s*ZENIAL %d+%s*$")then kept[#kept+1]=line end end
+    while#kept>0 and kept[#kept]==""do kept[#kept]=nil end
+    kept[#kept+1]="ZENIAL "..math.max(g.start+1,math.floor(A.Now()/60))
+    local text=table.concat(kept,"\n")
+    if#text>P.INFO_BYTES then return false,"full"end
+    if not pcall(SetGuildInfoText,text)then return false end
+    P.infoAt=A.Clock()+2;return true
 end
 
 -- View model ---------------------------------------------------------------------------------------------------------
