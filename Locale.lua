@@ -1597,12 +1597,14 @@ end
 function I.Role(value)return I.Text(({TANK="Tank",HEALER="Healer",DAMAGER="Damage"})[value]or value or"")end
 function I.PeerState(value)local token=Z.Logic.PeerState(value);return token and I.Text(({reached="Reached",unreachable="Not reachable",saved="Saved data"})[token])or value or""end
 function I.State(value)return I.Text(({applied="Applied",invited="Invited",rejected="Rejected",joined="Joined",withdrawn="Withdrawn"})[value]or value or"")end
+-- Catalogue ids that differ from the English name in the game. The ids stay: they are part of messages and saved data.
+local ACTIVITY_EN={["Deepgrove Tomb"]="The Barrow Deeps",["Mount Hyjal Summit"]="Hyjal Summit"}
 -- An extra activity of the group finder (PublicLFGMap) has no entry here: the client names it in its own language.
 function I.Activity(value)
     local id=Z.Logic and Z.Logic.ActivityID(value)or value
     local extra=Z.PublicLFGMap and not ACTIVITY_DE[id]and Z.PublicLFGMap.ExtraName(id)
     if extra then return extra end
-    return german and(ACTIVITY_DE[id]or id)or id or""
+    return german and(ACTIVITY_DE[id]or id)or ACTIVITY_EN[id]or id or""
 end
 local CLASS_EN={WARRIOR="Warrior",PALADIN="Paladin",HUNTER="Hunter",ROGUE="Rogue",PRIEST="Priest",SHAMAN="Shaman",MAGE="Mage",WARLOCK="Warlock",DRUID="Druid"}
 function I.Class(value,token)
@@ -1618,7 +1620,7 @@ end
 function I.ActivityIn(language,value)
     local id=Z.Logic and Z.Logic.ActivityID(value)or value
     if type(id)~="string"or id==""then return nil end
-    if ACTIVITY_DE[id]then return language=="de"and ACTIVITY_DE[id]or id end
+    if ACTIVITY_DE[id]then return language=="de"and ACTIVITY_DE[id]or ACTIVITY_EN[id]or id end
     return Z.PublicLFGMap and Z.PublicLFGMap.ExtraName(id)or id
 end
 

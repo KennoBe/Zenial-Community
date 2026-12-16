@@ -1,7 +1,7 @@
 ZenialCommunity = ZenialCommunity or {}
 -- The TOC is the source of truth. The fallback is only used when the client
 -- cannot report metadata and must equal the TOC (test_addon_version.lua).
-local FALLBACK_VERSION = "6.17.0"
+local FALLBACK_VERSION = "6.17.1-alpha.1"
 local function tocVersion()
     local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
     if type(get) ~= "function" then return nil end
@@ -33,7 +33,7 @@ local ACTIVITY_ALIASES={
     ["Ragefireabgrund"]="Ragefire Chasm",["Höhlen des Wehklagens"]="Wailing Caverns",["Die Todesminen"]="The Deadmines",["Burg Schattenfang"]="Shadowfang Keep",["Tiefschwarze Grotte"]="Blackfathom Deeps",["Das Verlies"]="The Stockade",["Kral der Klingenhauer"]="Razorfen Kraul",
     ["Scharlachrotes Kloster: Friedhof"]="Scarlet Monastery: Graveyard",["Scharlachrotes Kloster: Bibliothek"]="Scarlet Monastery: Library",["Scharlachrotes Kloster: Waffenkammer"]="Scarlet Monastery: Armory",["Scharlachrotes Kloster: Kathedrale"]="Scarlet Monastery: Cathedral",["Hügel der Klingenhauer"]="Razorfen Downs",
     ["Der Versunkene Tempel"]="Sunken Temple",["Blackrocktiefen"]="Blackrock Depths",["Düsterbruch: Ost"]="Dire Maul East",["Düsterbruch: Nord"]="Dire Maul North",["Düsterbruch: West"]="Dire Maul West",["Untere Schwarzfelsspitze"]="Lower Blackrock Spire",["Stratholme: Haupteingang"]="Stratholme: Main Gate",["Stratholme: Dienstboteneingang"]="Stratholme: Service Gate",["Obere Schwarzfelsspitze"]="Upper Blackrock Spire",
-    ["Tiefengrabhügel"]="Deepgrove Tomb",["Hyjalgipfel"]="Mount Hyjal Summit",["Onyxias Hort"]="Onyxia's Lair",["Geschmolzener Kern"]="Molten Core",["Pechschwingenhort"]="Blackwing Lair",["Ruinen von Ahn'Qiraj"]="Ruins of Ahn'Qiraj",["Tempel von Ahn'Qiraj"]="Temple of Ahn'Qiraj"
+    ["Tiefengrabhügel"]="Deepgrove Tomb",["Hyjalgipfel"]="Mount Hyjal Summit",["The Barrow Deeps"]="Deepgrove Tomb",["Hyjal Summit"]="Mount Hyjal Summit",["Onyxias Hort"]="Onyxia's Lair",["Geschmolzener Kern"]="Molten Core",["Pechschwingenhort"]="Blackwing Lair",["Ruinen von Ahn'Qiraj"]="Ruins of Ahn'Qiraj",["Tempel von Ahn'Qiraj"]="Temple of Ahn'Qiraj"
 }
 L.Count=count
 function L.PeerOnline(d,key,now)
