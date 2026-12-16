@@ -30,7 +30,7 @@ local AS={PREFIX="ZENIALAT1",VERSION=1,WEEKS=8,MESSAGE_BYTES=240,SEND_GAP=2,HOUR
     HELLO_MIN=20,HELLO_MAX=60,REPLY_MIN=3,REPLY_MAX=40,REPLY_GAP=300,CHANGE_GAP=30,INDEX_MIN=3600,INDEX_MAX=5400,ANSWER_GAP=60,ANSWER_MAX=24,
     REQUEST_MIN=3,REQUEST_MAX_DELAY=15,REQUEST_RETRY=90,REQUEST_TRIES=3,REQUESTS_MAX=300,REQUESTS_ACTIVE=3,
     WHISPER_MIN=5,WHISPER_MAX=45,WHISPER_GAP=60,WHISPER_BACKLOG=40,OFFICER_RESERVE=100,OFFLINE_PAUSE=600,
-    ASK_MIN=1,ASK_MAX=5,ASK_RETRY=120,ASK_TRIES=3,BUILD=2,
+    ASK_MIN=1,ASK_MAX=5,ASK_RETRY=120,ASK_TRIES=3,LISTS_HOURLY=6,BUILD=2,
     PARTS_MAX=40,NIGHTS_MAX=40,NIGHTS_TOTAL=300,PEOPLE_MAX=80,SENDERS_MAX=20,MINE_OWNERS=40,TOLD_MAX=1000,MEMBERS_MAX=1000,
     ASSEMBLY_MAX=24,ASSEMBLY_PER_OWNER=3,ASSEMBLY_TTL=300,SENDER_WINDOW=600,SENDER_MAX=400,SENDERS_KEEP=1000,
     QUEUE_MAX=400,CHECK_GAP=2,RIGHT_GAP=5,PURGE=300,CERTAIN=15,LOGIN_GRACE=60,OFFICER_FLAG=22,SLACK=2*DAY,rev=0}
@@ -39,7 +39,7 @@ AS.stats={sent=0,received=0,rejected=0,skipped=0}
 function AS.Random(min,max)return min+(max-min)*math.random()end
 function AS.Reset()
     AS.queue,AS.senders,AS.assembly,AS.wants,AS.answers,AS.answered={},{},{},{},{},{}
-    AS.whispers,AS.whispered,AS.asks,AS.listedAt,AS.asking,AS.paused={},{},{},{},{},{}
+    AS.whispers,AS.whispered,AS.asks,AS.listedAt,AS.asking,AS.paused,AS.served,AS.asked={},{},{},{},{},{},{},{}
     AS.joined,AS.helloAt,AS.helloGuildAt,AS.replyAt,AS.lastReply,AS.indexDue,AS.queuedIndex,AS.indexAgain=nil,nil,nil,nil,-10000,nil,nil,nil
     AS.tellAt,AS.tellRev,AS.missed=0,nil,nil
     AS.rowsCache,AS.nights,AS.nextSend,AS.nextCheck,AS.nextPurge,AS.sentTimes,AS.since=nil,{},0,0,0,{},{}
@@ -119,7 +119,8 @@ end
 -- One night of a member's list: the text on the wire and its checksum.
 local function itemOf(id,start,activity,code)
     local text=id..","..start..","..esc(activity)..","..RATE[code]
-    return{id=id,startsAt=start,text=text,h=number(text)}
+    -- Twice: the checksums are added up, and a plain one would let two opposite corrections cancel each other out.
+    return{id=id,startsAt=start,text=text,h=number(hex(number(text))..text)}
 end
 -- Checksum of the nights of a list since a time, how many they are, and the newest of them.
 local function total(list,from)
@@ -264,7 +265,7 @@ function AS.Normalize(raw,now)
         for _,key in ipairs(sortedKeys(raw.told))do
             local t=raw.told[key]
             if n<AS.TOLD_MAX and L.Text(key,113)and identity(key)==key and type(t)=="table"and sumOK(t.sum)and L.Int(t.at,1,4102444799)and L.Int(t.from,1,4102444799)and(now==0 or now-t.at<=AS.WEEKS*7*DAY)then
-                out.told[key]={at=t.at,from=t.from,sum=t.sum};n=n+1
+                out.told[key]={at=t.at,from=t.from,sum=t.sum,again=t.again==true or nil};n=n+1
             end
         end
     end
@@ -276,7 +277,7 @@ function AS.Initialize()
     if not Z.db then return end
     AS.store=AS.Normalize(Z.db.guildAttendance,A.Now())
     if AS.store then Z.db.guildAttendance=AS.store end
-    AS.startAt=A.Clock();AS.Reset();AS.viewCache=nil;AS.rev=AS.rev+1
+    AS.startAt,AS.startNow=A.Clock(),A.Now();AS.Reset();AS.viewCache=nil;AS.rev=AS.rev+1
 end
 local function prune(store,now)
     local cut=cutoff(now)
@@ -449,7 +450,8 @@ local function finished(item,clock)
         if m.count>0 then store.shared=now end
     elseif m.told then
         AS.whispered[m.told]=clock
-        if store.told[m.told]or count(store.told)<AS.TOLD_MAX then store.told[m.told]={at=now,from=m.from,sum=m.sum}end
+        local t=store.told[m.told]
+        if t or count(store.told)<AS.TOLD_MAX then store.told[m.told]={at=now,from=m.from,sum=m.sum,again=t~=nil and t.sum==m.sum or nil}end
     elseif m.want then
         local w=AS.wants[m.want];if w then w.queued=false end
     end
@@ -515,6 +517,12 @@ local function syncOfficers(clock,c)
     end
 end
 local function backlog()local n=0;for _,item in ipairs(AS.queue)do if item.target then n=n+1 end end;return n end
+-- At most LISTS_HOURLY whole lists and questions for them per partner and hour.
+local function hourly(t,id,clock)
+    local row=t[id];if not row or clock-row.at>=3600 then row={at=clock,n=0};t[id]=row end
+    if row.n>=AS.LISTS_HOURLY then return false end
+    row.n=row.n+1;return true
+end
 -- What the members need: their questions first, then everybody whose list is another one than he was told (a raid that ended while
 -- the organizer was away, a correction, a deletion). Only as many at once as the queue should hold.
 local function syncMembers(clock,c)
@@ -525,7 +533,7 @@ local function syncMembers(clock,c)
         if room<=0 then return end
         if clock>=due then
             AS.asks[id]=nil
-            if reachable(id)and queueMine(id,m.names[id],c)then AS.listedAt[id]=clock;room=room-1 end
+            if reachable(id)and hourly(AS.served,id,clock)and queueMine(id,m.names[id],c)then AS.listedAt[id]=clock;room=room-1 end
         end
     end
     for id,due in pairs(AS.whispers)do
@@ -542,9 +550,11 @@ local function syncMembers(clock,c)
     local full=count(store.told)>=AS.TOLD_MAX
     local function tell(id,list)
         local t=store.told[id]
-        if not t and full or room<=0 or not reachable(id)then return end
-        -- Compared over the time the member was told about: a night that only grew too old changes nothing.
-        if total(list,t and t.from or c.from)==(t and t.sum or EMPTY)then return end
+        if not t and full or room<=0 then return end
+        -- Compared over the time the member was told about: a night that only grew too old changes nothing. The same is told once
+        -- more after the next login of the organizer: nobody knows whether the first message arrived.
+        if total(list,t and t.from or c.from)==(t and t.sum or EMPTY)and not(t and not t.again and t.at<(AS.startNow or 0))then return end
+        if not reachable(id)then return end
         if clock<(AS.paused[id]or 0)or clock-(AS.whispered[id]or-10000)<AS.WHISPER_GAP or AS.whispers[id]or queued("S:"..id)or queued("O:"..id)then return end
         if queueSum(id,m.names[id],c)then room=room-1 end
     end
@@ -556,8 +566,10 @@ local function syncAsking(clock)
     local m=members();if not m then return end
     for ownerID,a in pairs(AS.asking)do
         if clock>=a.due then
-            if a.tries>=AS.ASK_TRIES then AS.asking[ownerID]=nil
-            elseif enqueue("A:"..ownerID,{"1A|"..a.sum},"WHISPER",m.names[ownerID]or a.name)then a.tries=a.tries+1;a.due=clock+AS.ASK_RETRY end
+            -- An organizer who is away is asked when he is back; one who is there but stays silent once an hour.
+            if not m.online[ownerID]then a.tries=0;a.due=clock+AS.RETRY_GAP
+            elseif a.tries>=AS.ASK_TRIES then a.tries=AS.ASK_TRIES-1;a.due=clock+3600
+            elseif hourly(AS.asked,ownerID,clock)and enqueue("A:"..ownerID,{"1A|"..a.sum},"WHISPER",m.names[ownerID]or a.name)then a.tries=a.tries+1;a.due=clock+AS.ASK_RETRY end
         end
     end
 end
@@ -579,6 +591,7 @@ function AS.Tick()
             for id,row in pairs(AS.senders)do if clock-row.at>AS.SENDER_WINDOW then AS.senders[id]=nil end end
             for key,asm in pairs(AS.assembly)do if clock-asm.at>AS.ASSEMBLY_TTL then AS.assembly[key]=nil end end
             for key,at in pairs(AS.answered)do if clock-at>AS.ANSWER_GAP then AS.answered[key]=nil end end
+            for _,t in ipairs({AS.served,AS.asked})do for id,row in pairs(t)do if clock-row.at>=3600 then t[id]=nil end end end
             for id,at in pairs(AS.paused)do if clock>=at then AS.paused[id]=nil end end
             for id,at in pairs(AS.whispered)do if clock-at>AS.WHISPER_GAP then AS.whispered[id]=nil end end
             for id,at in pairs(AS.listedAt)do if clock-at>AS.WHISPER_GAP then AS.listedAt[id]=nil end end
@@ -610,8 +623,8 @@ function AS.Tick()
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=AS.HOURLY_MAX then return false end
     -- Officers and questions first, then the whispers, and these never use up the whole hour.
-    local q=AS.queue
-    for pass=1,w<AS.HOURLY_MAX-AS.OFFICER_RESERVE and 2 or 1 do
+    local q,guard=AS.queue,Z.WhisperGuard
+    for pass=1,w<AS.HOURLY_MAX-AS.OFFICER_RESERVE and guard and guard.available and 2 or 1 do
         local index=1
         while q[index]do
             local item=q[index]
