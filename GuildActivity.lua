@@ -8,7 +8,7 @@
 -- guild members with a known, visible ZENIAL profile; everybody else counts only as a number.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local G={PREFIX="ZENIALGA1",VERSION="1",KEEP_SECONDS=90*86400,EVENT_MAX=500,GUILD_MAX=3,FIRST_MAX=300,NAMES_MAX=8,PEOPLE_KEEP=12,REPORTERS_KEEP=20,
-    WINDOW={B=1800,D=1800,P=300,U=60},MAX_AGE=1800,FUTURE=120,MIN_GAP=20,HOURLY_MAX=24,QUEUE_MAX=12,MESSAGE_BYTES=240,PER_MESSAGE=4,
+    WINDOW={B=5,D=10800,P=300,U=60},MAX_AGE=1800,FUTURE=120,MIN_GAP=20,HOURLY_MAX=24,QUEUE_MAX=12,MESSAGE_BYTES=240,PER_MESSAGE=4,
     SENDER_WINDOW=600,SENDER_MAX=40,SENDERS_KEEP=200,DAILY_MAX=50,SELF_WINDOW=120,ENCOUNTER_MAX=20000,NEWS_GAP=300,NEWS_MAX=50,LIST_MAX=100,ID_MAX=10000000,PURGE_GAP=3600}
 Z.GuildActivity=G
 G.rev=0
@@ -165,9 +165,40 @@ end
 -- ev = {k,v,i,t,p = names of the participants, x = further participants without a name, u = further participants
 -- unknown}; reporter = {key,name}.
 -- Returns "new", "merged" (another report of the same event) or "duplicate" (the reporter reported it before).
--- The same event: same kind, value and place, inside the window of the kind measured from the start of the event, and
--- overlapping participants. Without a proven overlap two reports stay two events. A reporter who reported the event
--- already counts again only after SELF_WINDOW seconds (a repeated run), a double report inside it is a duplicate.
+-- The time of a report is the server time of the event itself (not of the sending), so all clients report one kill with
+-- nearly the same time. The same event between two reporters:
+--   B  same boss and place, at most WINDOW.B seconds apart, unless one side knows all guild participants and none of the
+--      other side is among them (two groups at the same moment).
+--   D  a run is reported at the first boss its reporter saw, so somebody who joined later reports it later: inside the
+--      window, with common participants and as long as no boss of the place fell twice in between.
+--   P, U  personal, never merged between two reporters.
+-- A reporter who reported the event already counts again only after SELF_WINDOW seconds (a repeated run), a double
+-- report inside it (ENCOUNTER_END and BOSS_KILL) is a duplicate.
+local function overlaps(a,b)for key in pairs(a)do if b[key]then return true end end;return false end
+-- True when every guild participant of the event is known by name.
+local function complete(e)return e.u~=true and(e.x or 0)==0 end
+-- A boss of the place fell twice between the two times, seen from the participants in set: another run began.
+local function bossRepeated(list,place,from,to,set)
+    local last={}
+    for _,e in ipairs(list)do
+        if e.k=="B"and e.i==place and e.t>=from-G.WINDOW.B and e.t<=to+G.WINDOW.B and overlaps(peopleSet(e),set)then
+            if last[e.v]then return true end
+            last[e.v]=true
+        end
+    end
+    return false
+end
+local function sameEvent(list,e,ev,mine)
+    local apart=math.abs(ev.t-e.t)
+    if apart>G.WINDOW[ev.k]then return false end
+    local have=peopleSet(e)
+    if ev.k=="B"then return overlaps(have,mine)or not(complete(e)or complete(ev))end
+    if ev.k=="D"then
+        if not overlaps(have,mine)then return false end
+        return apart<=G.WINDOW.B or not bossRepeated(list,ev.i,math.min(e.t,ev.t),math.max(e.t,ev.t),mine)
+    end
+    return false
+end
 local function ownReported(e)
     local me=ownKey();if not me then return false end
     for _,key in ipairs(e.rp)do if key==me then return true end end
@@ -185,18 +216,22 @@ local function milestone(g,list,e)
     list[#list+1]={k="S",v=e.v,i=e.i,t=e.t,l=e.t,r=0,rp={},p={},u=false,x=0}
 end
 function G.Ingest(g,reporter,ev,now)
-    local window=G.WINDOW[ev.k];if not window or not reporter or not reporter.key then return nil end
+    if not G.WINDOW[ev.k]or not reporter or not reporter.key then return nil end
     local names,mine={},{[reporter.key]=true}
     names[1]=reporter.name
+    local extra=L.Int(ev.x,0,40)and ev.x or 0
     for _,name in ipairs(ev.p or{})do
         local key=L.Identity(name)
-        if key and not mine[key]and#names<G.PEOPLE_KEEP then mine[key]=true;names[#names+1]=name end
+        if key and not mine[key]then
+            mine[key]=true
+            if#names<G.PEOPLE_KEEP then names[#names+1]=name else extra=math.min(40,extra+1)end
+        end
     end
-    local extra=L.Int(ev.x,0,40)and ev.x or 0
+    local incoming={k=ev.k,v=ev.v,i=ev.i,t=ev.t,u=ev.u==true,x=extra}
     local list=g.events
     for index=#list,1,-1 do
         local e=list[index]
-        if e.k==ev.k and e.v==ev.v and e.i==ev.i and ev.t>=e.t-window and ev.t<=e.t+window then
+        if e.k==ev.k and e.v==ev.v and e.i==ev.i then
             local known=false;for _,key in ipairs(e.rp)do if key==reporter.key then known=true;break end end
             if known then
                 if math.abs(ev.t-e.t)<=G.SELF_WINDOW then
@@ -204,14 +239,14 @@ function G.Ingest(g,reporter,ev,now)
                     return"duplicate"
                 end
             else
-                local have=peopleSet(e);local hit=false
-                for key in pairs(mine)do if have[key]then hit=true;break end end
-                if hit then
+                if sameEvent(list,e,incoming,mine)then
+                    -- Both reports count the same group: the number of participants is the larger one of the two.
+                    local total=math.max(#e.p+(e.x or 0),#names+extra)
                     if#e.rp<G.REPORTERS_KEEP then e.rp[#e.rp+1]=reporter.key end
                     e.r=math.min(999,e.r+1)
                     local seen={};for _,name in ipairs(e.p)do local key=L.Identity(name);if key then seen[key]=true end end
                     for _,name in ipairs(names)do local key=L.Identity(name);if key and not seen[key]and#e.p<G.PEOPLE_KEEP then seen[key]=true;e.p[#e.p+1]=name end end
-                    e.t=math.min(e.t,ev.t);e.l=math.max(e.l,ev.t);e.u=e.u and ev.u==true;e.x=math.max(e.x or 0,extra)
+                    e.t=math.min(e.t,ev.t);e.l=math.max(e.l,ev.t);e.u=e.u and ev.u==true;e.x=math.min(40,math.max(0,total-#e.p))
                     milestone(g,list,e)
                     return"merged",true
                 end
@@ -341,7 +376,8 @@ end
 
 -- Own events ---------------------------------------------------------------------------------------------------------
 -- The guild members of the group the client can read (always including the player), alphabetical, at most NAMES_MAX with
--- the player kept. u = the roster is not loaded, so further guild participants are unknown.
+-- the player kept. Second value: the roster is not loaded, so further guild participants are unknown; third value: the
+-- number of guild participants left out by the limit.
 function G.Participants()
     local S=Z.Social;local info=S and S.GuildMembers and S.GuildMembers()
     local roster=info and info.loaded and info.members or nil
@@ -359,24 +395,25 @@ function G.Participants()
         end
     end
     table.sort(names,function(x,y)return(L.Identity(x)or x)<(L.Identity(y)or y)end)
-    if#names>G.NAMES_MAX then
+    local more=math.max(0,#names-G.NAMES_MAX)
+    if more>0 then
         for i=#names,G.NAMES_MAX+1,-1 do names[i]=nil end
         local has;for _,n in ipairs(names)do if L.Identity(n)==me then has=true end end
         if not has then names[#names]=myName end
     end
-    return names,roster==nil
+    return names,roster==nil,more
 end
-function G.Record(k,v,i,names,unknown)
+function G.Record(k,v,i,names,unknown,more)
     local me,name=ownKey(),ownName()
     if not me or not fullName(name)or not G.WINDOW[k]then return nil end
     local g=G.Guild(true);if not g then return nil end
     local now=A.Now()
-    local result,changed=G.Ingest(g,{key=me,name=name},{k=k,v=v,i=i,t=now,p=names or{name},u=unknown},now)
+    local result,changed=G.Ingest(g,{key=me,name=name},{k=k,v=v,i=i,t=now,p=names or{name},u=unknown,x=more},now)
     if changed then G.Changed()end
     if result=="new"or result=="merged"then
         if G.CanShare()then
             local shown,hidden=split(names or{name},visibleSet())
-            enqueue({guild=guildKey(g.name),k=k,v=v,i=i,t=now,p=shown,x=math.min(40,hidden),u=unknown==true})
+            enqueue({guild=guildKey(g.name),k=k,v=v,i=i,t=now,p=shown,x=math.min(40,hidden+(more or 0)),u=unknown==true})
         end
     end
     return result
@@ -404,17 +441,17 @@ function G.OnEncounter(event,...)
     if event~="ENCOUNTER_END"and event~="BOSS_KILL"or not L.Int(id,1,G.ID_MAX)then return false end
     if not currentGuild()then return false end
     local kind,instance=readInstance()
-    local names,unknown=G.Participants()
+    local names,unknown,more=G.Participants()
     if kind=="party"or kind=="raid"then
         if not L.Int(instance,1,G.ID_MAX)then return false end
         local stay=enter(kind,instance,false)
-        G.Record("B",id,instance,names,unknown)
+        G.Record("B",id,instance,names,unknown,more)
         -- One dungeon run per stay: further bosses of the same stay add no run, entering again does.
-        if kind=="party"and not stay.counted then stay.counted=true;G.Record("D",instance,instance,names,unknown)end
+        if kind=="party"and not stay.counted then stay.counted=true;G.Record("D",instance,instance,names,unknown,more)end
         return true
     end
     local data=Z.RealmTickerBosses;local boss=data and data.encounters[id]
-    if kind=="none"and boss and boss.kind=="W"then G.Record("B",id,0,names,unknown);return true end
+    if kind=="none"and boss and boss.kind=="W"then G.Record("B",id,0,names,unknown,more);return true end
     return false
 end
 function G.OnLevel(level)
