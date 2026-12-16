@@ -288,6 +288,12 @@ function U.RefreshScheduledForm()
     local zone = e and C.Zone(e)
     E.facts:SetText(e and (levelText(e.min, e.max) .. (zone and ' · ' .. zone or '')) or '')
     place(E.hint, 182, e and -143 or -126, 452, 14)
+    -- A team event is seen by the invited players only: no talk of publishing or of others signing up.
+    local teamOnly = U.scheduledScope and U.scheduledScope:GetText() == 'TEAM'
+    E.hint:SetText(tr(teamOnly and 'Only invited players see the event.' or 'Others can sign up once the event is published.'))
+    local notice = U.scheduledEditorNotice:GetText() or ''
+    local publishText, inviteText = tr('The activity is published only when you click Create activity. Closing discards your input.'), tr('The invitations go out when you click Create activity. Closing discards your input.')
+    if teamOnly and notice == publishText then U.scheduledEditorNotice:SetText(inviteText) elseif not teamOnly and notice == inviteText then U.scheduledEditorNotice:SetText(publishText) end
     -- The time as it was understood, or that it cannot be read.
     local at = Z.ScheduleTime.Parse(U.scheduledDate:GetText(), U.scheduledClock:GetText())
     E.when:SetText(at and Z.ScheduleTime.Format(at) or tr('Date or time is not valid'))

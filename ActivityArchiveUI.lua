@@ -74,7 +74,8 @@ function U.RecreateActivity(key)
     if not r then U.Message(tr('This activity is no longer available.'));return end
     local e=r.data or{};U.CloseDialogs();U.creatorFlow=false
     if r.kind=='EVENT'then
-        U.scheduledScopeHint=e.scope=='GUILD'and'GUILD'or nil -- the old scope comes along
+        U.scheduledScopeHint=e.scope=='GUILD'and'GUILD'or e.scope=='TEAM'and'TEAM'or nil -- the old scope comes along
+        U.scheduledTeamHint=e.scope=='TEAM'and e.ownerKey==Z.me.key and e.teamID or nil -- a team event keeps its team (the form says so when it is gone)
         U.OpenScheduledEditor()
         U.scheduledEditingID,U.scheduledEditingRevision=nil,nil
         U.scheduledActivity:SetText(e.activity);U.ConfigureScheduledActivity(nil,e.activity)
@@ -82,7 +83,7 @@ function U.RecreateActivity(key)
         local ownRole=e.ownerKey and e.ownerKey~=Z.me.key and(L.Role(Z.db.roles)or'')or e.organizerRole or''
         U.scheduledOrganizerRole:SetText(ownRole~=''and ownRole or'NONE')
         for role,f in pairs(U.scheduledSlots)do f:SetText(tostring(math.max(0,e.roleSlots[role]-(ownRole==role and 1 or 0))))end
-        U.scheduledDuration:SetText(tostring((e.endsAt-e.startsAt)/60));U.scheduledNote:SetText(e.note or'')
+        U.scheduledDuration:SetText(tostring((e.endsAt-e.startsAt)/60));U.scheduledNote:SetText(e.scope=='TEAM'and e.ownerKey and e.ownerKey~=Z.me.key and''or e.note or'') -- the note of somebody else's team event stays with him
         U.scheduledDate:SetText('');U.scheduledEditorNotice:SetText(tr('Choose a new date and time, then create the activity.'))
     elseif r.kind=='QUEST'then
         local q={title=e.title or r.title,questID=e.questID or 0,zone=e.zone or'',min=e.min or 1,max=e.max or 60,note=e.note or'',expires=A.Now()+3600}

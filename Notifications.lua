@@ -3,7 +3,7 @@ local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local N={MAX_ENTRIES=200};Z.Notifications=N
 local VIEWS={craft={orders=true},trade={rules=true},groups={mine=true,outgoing=true,browse=true,pvp=true,scheduled=true},quests={mine=true,outgoing=true}}
 local TITLES={
-    SCHEDULE_APPLICATION="Scheduled application changed",SCHEDULE_STATUS="Scheduled participation updated",SCHEDULE_CHANGED="Scheduled event changed; apply again",SCHEDULE_REMINDER="Reminder for a saved event",SCHEDULE_REMINDER_1="Saved event starts in 30 minutes",SCHEDULE_REMINDER_2="Saved event starts in 10 minutes",SCHEDULE_REMINDER_3="Saved event starts now",
+    SCHEDULE_APPLICATION="Scheduled application changed",SCHEDULE_STATUS="Scheduled participation updated",SCHEDULE_INVITED="Scheduled invitation",SCHEDULE_CHANGED="Scheduled event changed; apply again",SCHEDULE_REMINDER="Reminder for a saved event",SCHEDULE_REMINDER_1="Saved event starts in 30 minutes",SCHEDULE_REMINDER_2="Saved event starts in 10 minutes",SCHEDULE_REMINDER_3="Saved event starts now",
     REQUESTED="New craft request",ACCEPTED="Craft request accepted",READY="Craft order ready",COMPLETED="Craft handoff confirmed",DECLINED="Craft request declined",CANCELLED="Craft order cancelled",EXPIRED="Craft request expired",
     TRADE_NEW="New matching offer",TRADE_UPDATED="Matching offer updated",TRADE_CLOSED="Matching offer closed",
     invited_received="Application accepted",rejected_received="Application declined",joined="Group joined",withdrawal_received="Application withdrawn",
@@ -133,6 +133,7 @@ function N.Title(row)
         local e=Z.ScheduledGroups.Get(row.peer,row.id)
         if e and e.status=='CANCELLED'then return Z.T('Activity cancelled')end
     end
+    if row.code=='SCHEDULE_INVITED'then return Z.T('Invitation')end
     if row.code=='SCHEDULE_REMINDER_3'then return Z.T('Activity starts now')end
     if row.code:match('^SCHEDULE_REMINDER_')then return Z.T('Activity reminder')end
     if row.code=='SCHEDULE_APPLICATION'then return Z.T('Application updated')end
@@ -148,6 +149,10 @@ function N.Describe(row)
         local e=Z.ScheduledGroups.GetOwned(row.id);local key=Z.ResolvePeerKey(row.source);local p=e and e.participants[key]
         local text=Z.T(p and p.state=='WITHDRAWN'and'%s withdrew from %s.'or'%s applied for %s.',row.source,activity)
         return text..(p and p.role and'\n'..Z.Locale.Role(p.role)or'')..(e and'\n'..Z.ScheduleTime.Format(e.startsAt)or'')
+    end
+    if row.code=='SCHEDULE_INVITED'then
+        local e=Z.ScheduledGroups.Get(row.peer,row.id)
+        return Z.T('Invitation: %s, %s',activity,e and Z.ScheduleTime.Format(e.startsAt)or'')
     end
     if row.code:match('^SCHEDULE_REMINDER_[123]$')then
         local e=Z.ScheduledGroups.Get(row.peer,row.id)

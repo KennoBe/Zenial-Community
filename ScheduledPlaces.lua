@@ -21,6 +21,21 @@ local function changed(e)
     local ok,why=I.bump(e,false);if not ok then return false,why end;return true
 end
 local function free(e,role)return e.roleSlots[role]-S.Counts(e)[role]end
+-- Invitations of the event (e.invited, see ScheduledGroups.lua): a person is added with role and kind; one who was removed before is
+-- invited again by an explicit entry. At the limit a 'removed' mark makes room; without one nobody is added (false).
+local function addInvite(e,key,name,role,kind)
+    e.invited=e.invited or{}
+    local at,current=S.FindInvite(e,key)
+    -- Entered again: role and kind are renewed and the invitation goes out again (nothing arrived for the new entry yet).
+    if type(current)=='table'then current.name=name;current.role=role;current.kind=kind;current.seen=nil;current.gen=(current.gen or 0)+1;return true end
+    local before=at~=nil and current=='removed';if before then e.invited[at]=nil end
+    local n=0;for _ in pairs(e.invited)do n=n+1 end
+    if n>=S.MAX_INVITED then
+        local victim;for k,v in pairs(e.invited)do if v=='removed'and(not victim or k<victim)then victim=k end end
+        if not victim then return false end;e.invited[victim]=nil
+    end
+    e.invited[key]={name=name,role=role,kind=kind,sent=before or nil};return true -- invited before: taking it back has to be told
+end
 -- The kind of an entry as a short word for the lists.
 function S.PlaceTag(place)
     return place.from=='GUEST'and'Guest'or place.kind=='SUB'and'Substitute'or'Core'
@@ -35,6 +50,12 @@ function S.SeedTeam(e,teamID)
     for _,m in ipairs(team.members)do if m.kind=='CORE'and not isSelf(m.name)then core[#core+1]=m;need[m.role]=need[m.role]+1 end end
     for role,amount in pairs(need)do if amount>e.roleSlots[role]then return nil,'Not enough places for the team. Raise the places or choose another team.'end end
     local places,coreKeys={},{}
+    -- Everybody of the team (core and substitutes) except the organizer is invited.
+    e.invited={}
+    for _,m in ipairs(team.members)do
+        local key=Z.ResolvePeerKey(m.name)
+        if key and key~=Z.me.key and not isSelf(m.name)then addInvite(e,key,m.name,m.role,m.kind)end
+    end
     for _,m in ipairs(core)do
         local key=Z.ResolvePeerKey(m.name)
         if key and key~=Z.me.key and not places[key]then coreKeys[key]=true;places[key]={name=m.name,classFile=m.classFile,role=m.role,state='RESERVED',from='TEAM',kind='CORE'}end
@@ -56,7 +77,7 @@ function S.AddPlace(eventID,input,opts)
     if S.PlaceCount(e)>=S.MAX_PLACES or S.ActiveCount(e)+S.PlaceCount(e)>=S.MAX_PARTICIPANTS then return false,'No more than 40 players.'end
     if free(e,place.role)<1 then return false,'This role has no free place.'end
     local ok,why=changed(e);if not ok then return false,why end
-    e.places[key]=place;return true,key
+    e.places[key]=place;addInvite(e,key,place.name,place.role,place.from=='GUEST'and'GUEST'or place.kind or'CORE');return true,key
 end
 -- Reserved, confirmed, waiting list, declined. A reserved or confirmed entry takes a place of its role.
 function S.PlaceDecide(eventID,key,state)
@@ -73,11 +94,28 @@ function S.CanPlaceDecide(eventID,key,state)
     if I.placeCounts[state]and not I.placeCounts[place.state]and free(e,place.role)<1 then return false end
     return true
 end
+-- The invitation of a player is taken back: if one was ever sent (or he took part) the mark 'removed' stays so that he is told once;
+-- an invitation that never went out (a typo) is deleted without a trace.
+local function takeBack(e,key)
+    local at,invite=S.FindInvite(e,key)
+    if type(invite)~='table'then return false end
+    if invite.sent or e.participants[key]then e.invited[at]='removed'else e.invited[at]=nil end
+    return true
+end
 function S.PlaceRemove(eventID,key)
     local e=open(eventID);if not e then return false,'Scheduled event changed or is no longer editable.'end
-    local at,place=S.FindPlace(e,key);if not place then return false,'Player not known.'end
+    local at,place=S.FindPlace(e,key)
+    if not place then return S.TakeBackInvite(eventID,key)end
     local ok,why=changed(e);if not ok then return false,why end
+    -- Taking the entry away takes the invitation back (the player is told that it is off).
+    takeBack(e,key)
     e.places[at]=nil;return true
+end
+-- Takes back an invitation only: no place and no application is touched.
+function S.TakeBackInvite(eventID,key)
+    local e=open(eventID);if not e then return false,'Scheduled event changed or is no longer editable.'end
+    if not takeBack(e,key)then return false,'Player not known.'end
+    I.changed();return true
 end
 -- Gives back every place that was only reserved; returns how many.
 function S.ReleaseReserved(eventID)
@@ -132,6 +170,15 @@ function S.OrderedPeople(e)
         add({kind='PART',key=key,name=name,role=p.role,state=p.state,data=p},ended and 3 or p.state=='REQUESTED'and 1 or 2)
     end
     for key,pl in pairs(e.places or{})do add({kind='PLACE',key=key,name=pl.name,role=pl.role,state=pl.state,data=pl},pl.state=='DECLINED'and 3 or 2)end
+    -- Invited, but with neither a place nor an application (a substitute, a guest not entered): a row at the end, unless the
+    -- substitute suggestions above already show the person.
+    local suggested={};for _,item in ipairs(out)do if item.kind=='SUG'and item.member then suggested[L.Identity(item.member.name)or'']=true end end
+    for key,inv in pairs(e.invited or{})do
+        if type(inv)=='table'and not e.participants[key]and not(e.places and e.places[key])and not suggested[L.Identity(inv.name)or'']then
+            local classFile;for _,m in ipairs(Z.PlannerTeams and Z.PlannerTeams.Get(e.teamID or'')and Z.PlannerTeams.Get(e.teamID).members or{})do if L.Identity(m.name)==L.Identity(inv.name)then classFile=m.classFile end end
+            add({kind='INV',key=key,name=inv.name,role=inv.role,state='INVITED',data=inv,classFile=classFile},4)
+        end
+    end
     table.sort(rest,function(a,b)
         if a.group~=b.group then return a.group<b.group end
         if a.roleAt~=b.roleAt then return a.roleAt<b.roleAt end

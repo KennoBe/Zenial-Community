@@ -34,6 +34,10 @@ end
 -- Whether an event may be talked about with this member now: a guild event only while its guild is the one the player is in
 -- (after a change of guild the id goes nowhere) and, if a member is named, only with members of that guild.
 local function guildOK(snap, key)
+    -- A team event is never relayed: nobody is asked about it and nobody carries anything for it, in either direction.
+    if snap.scope == 'TEAM' then
+        return false
+    end
     if snap.scope ~= 'GUILD' then
         return true
     end
@@ -150,7 +154,7 @@ function R.CanApply(owner, eventID)
         return false
     end
     local e = S.Get(owner, eventID)
-    if not e or e.status ~= 'OPEN' or e.startsAt <= A.Now() or not ownerTargetOf(owner, eventID) then
+    if not e or e.scope == 'TEAM' or e.status ~= 'OPEN' or e.startsAt <= A.Now() or not ownerTargetOf(owner, eventID) then
         return false
     end
     local r = S.Follow(owner, eventID)
@@ -179,7 +183,7 @@ function R.Apply(owner, eventID, role)
 end
 function R.CanWithdraw(owner, eventID)
     local r = S.Follow(owner, eventID)
-    if not r or not ownerOffline(owner) or r.seq >= MAX or r.snapshot.status ~= 'OPEN' or r.snapshot.endsAt <= A.Now() or not ownerTargetOf(owner, eventID) then
+    if not r or r.snapshot.scope == 'TEAM' or not ownerOffline(owner) or r.seq >= MAX or r.snapshot.status ~= 'OPEN' or r.snapshot.endsAt <= A.Now() or not ownerTargetOf(owner, eventID) then
         return false
     end
     local state = R.Effective(r)
@@ -304,7 +308,8 @@ local function receiveStatement(key, f)
         if memberKey == key then
             return false
         end
-        if not e or not carrier or carrier.state ~= 'CONFIRMED' then
+        -- A team event takes nothing through a carrier: the answer is the one for an unknown event.
+        if not e or e.scope == 'TEAM' or not carrier or carrier.state ~= 'CONFIRMED' then
             receipt(key, f[5], f[6], f[7], m.seq, 'N') -- refused for good: the carrier stops handing it over
             return true
         end
@@ -350,7 +355,7 @@ local function receiveStatement(key, f)
     end
     -- A confirmed participant: keeps what the member itself leaves with it.
     local r = S.Follow(ownerKey, f[6])
-    if not r or r.state ~= 'CONFIRMED' or memberKey ~= key or r.snapshot.status ~= 'OPEN' or r.snapshot.endsAt <= A.Now() then
+    if not r or r.snapshot.scope == 'TEAM' or r.state ~= 'CONFIRMED' or memberKey ~= key or r.snapshot.status ~= 'OPEN' or r.snapshot.endsAt <= A.Now() then
         return false
     end
     r.box = r.box or {}
@@ -379,7 +384,7 @@ local function receiveDecision(key, f)
         return false
     end
     local r = S.Follow(ownerKey, f[6])
-    if not r then
+    if not r or r.snapshot.scope == 'TEAM' then
         return false
     end
     if memberKey == Z.me.key then
@@ -631,7 +636,7 @@ function R.Tick(now, clock)
     end
     -- Organizer: leave decisions for members who cannot be reached with the confirmed participants who can.
     for _, e in pairs(S.store.owned) do
-        if e.status == 'OPEN' and S.Published(e) and e.endsAt > now and sent < R.MAX_HANDS then
+        if e.status == 'OPEN' and S.Published(e) and e.scope ~= 'TEAM' and e.endsAt > now and sent < R.MAX_HANDS then
             for memberKey, p in pairs(e.participants) do
                 local memberTarget = targetOf(memberKey) or p.target
                 if memberTarget and STATES[p.state] and I.validRole(p.role) and p.revision > (p.ackAppRevision or 0) and not I.currentRoute(memberKey) then

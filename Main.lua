@@ -319,7 +319,7 @@ end
 function Z.Receive3(sender,kind,wire)
     -- Only the recipe exchange (K*) returns a second value ("nothing to redraw"); the other kinds keep their single result.
     if kind=="SP"and Z.ActivityParty then return(Z.ActivityParty.Receive(sender,wire))end
-    if(kind=="SH"or kind=="SA"or kind=="SQ"or kind=="SS"or kind=="SK"or kind=="SX")and Z.ScheduledGroups then return(Z.ScheduledGroups.Receive(sender,kind,wire))end
+    if(kind=="SH"or kind=="SA"or kind=="SQ"or kind=="SS"or kind=="SK"or kind=="SX"or kind=="SI")and Z.ScheduledGroups then return(Z.ScheduledGroups.Receive(sender,kind,wire))end
     if kind=="AV"and Z.UpdateNotice then return(Z.UpdateNotice.Receive(sender,wire))end
     if(kind=="RQ"or kind=="RR"or kind=="RB")and Z.RecipeSearch then return(Z.RecipeSearch.Receive(sender,kind,wire))end
     if(kind=="KI"or kind=="KJ"or kind=="KQ"or kind=="KS"or kind=="KB")and Z.RecipeSync then return Z.RecipeSync.Receive(sender,kind,wire)end
@@ -485,6 +485,8 @@ local function prepareAccount(me)
     Z.me=me
     Z.storageKey=accountCharacterKey(me)
     if type(ZenialCommunityDB)~="table" then ZenialCommunityDB={} end
+    -- Team data an older version could not read comes back before anything reads the saved data.
+    if Z.RestoreTeamStash then Z.RestoreTeamStash(ZenialCommunityDB)end
     if not Z.offlineOnly then Z.MigrateForeverLive(ZenialCommunityDB)end
     if type(ZenialCommunityDB.characters)~="table" then ZenialCommunityDB.characters={} end
     Z.account=account()

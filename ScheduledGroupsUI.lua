@@ -4,6 +4,8 @@ local Z,L,A,S,T,U=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,
 local H
 local function tr(v)return Z.T(v)end
 local function selected()return S.Get(U.scheduledOwner,U.scheduledID)end
+-- The role an application starts with: the one the organizer reserved for the invited player, otherwise the one of the profile.
+local function startRole(owner,id)local invitation=S.Invitation(owner,id);return invitation and invitation.role or L.Role(Z.db.roles)or'DAMAGER'end
 local function message(ok,reason)U.Message(ok and tr('Scheduled change saved.')or tr(reason));U.RefreshScheduledGroups()end
 function U.CanForgetScheduled(e)
     if not e or e.ownerKey==Z.me.key then return false end
@@ -36,14 +38,18 @@ function U.OpenScheduledEditor(e)
         for role,f in pairs(U.scheduledSlots)do f:SetText(draft[role]or'0')end
     end
     if U.scheduledEditingID then U.scheduledEditorNotice:SetText(tr('Editing a published event invalidates existing applications. Participants must apply again.'))end
+    -- Team: chosen when the event is made (the reserved places and the invitations come from it); an existing event shows no choice.
+    local ids,team={'NONE'},'NONE';local teamHint=not e and U.scheduledTeamHint or nil;U.scheduledTeamHint=nil
+    for _,t in ipairs(Z.PlannerTeams and Z.PlannerTeams.List()or{})do ids[#ids+1]=t.id;if draft and draft.team==t.id or teamHint==t.id then team=t.id end end
     -- For whom: fixed when the event is made. A new one starts with "All", from Guild > Appointments (or a guild event used as a template) with "Guild".
-    local scope=e and e.scope=='GUILD'and'GUILD'or not e and(U.scheduledScopeHint or draft and draft.scope)=='GUILD'and'GUILD'or'ALL';U.scheduledScopeHint=nil
+    -- "Team only" needs the team: it stays chosen without one (saving is refused with a short message until the player changes it).
+    local want=e and e.scope or not e and(U.scheduledScopeHint or draft and draft.scope)or nil;U.scheduledScopeHint=nil
+    local scope=want=='GUILD'and'GUILD'or want=='TEAM'and'TEAM'or'ALL'
     local entered=e and Z.GuildCalendarPublish and Z.GuildCalendarPublish.Ref(e)~=nil
     U.scheduledScope:SetText(scope);U.scheduledScopeSig=nil
-    -- Team: chosen when the event is made (the reserved places come from it); an existing event shows no choice.
-    local ids,team={'NONE'},'NONE';for _,t in ipairs(Z.PlannerTeams and Z.PlannerTeams.List()or{})do ids[#ids+1]=t.id;if draft and draft.team==t.id then team=t.id end end
     U.scheduledTeam:SetOptions(ids,team);U.scheduledTeamAvailable=not e and #ids>1
     local tick=not e or entered==true;if draft and draft.calendar~=nil then tick=draft.calendar end
+    if scope=='TEAM'then tick=false end
     U.scheduledCalendarCheck:SetChecked(tick)
     U.ConfigureScheduledActivity(nil,U.scheduledActivity:GetText());U.RefreshScheduledScope();U.scheduledEditor:Show();U.Navigation.Pristine('scheduledEditor')
 end
@@ -52,13 +58,14 @@ end
 function U.RefreshScheduledScope()
     local select=U.scheduledScope;if not select then return end
     local editing=U.scheduledEditingID~=nil;local owned=editing and S.GetOwned(U.scheduledEditingID)
-    local current=owned and(owned.scope=='GUILD'and'GUILD'or'ALL')or select:GetText()=='GUILD'and'GUILD'or'ALL'
+    local text=select:GetText()
+    local current=owned and(owned.scope=='GUILD'and'GUILD'or owned.scope=='TEAM'and'TEAM'or'ALL')or text=='GUILD'and'GUILD'or text=='TEAM'and'TEAM'or'ALL'
     -- A chosen "Guild" stays even when the guild name cannot be read just now (or the form comes from the archive outside a
     -- guild); saving is then refused with a short message. Only the user changes it back to "All".
     local sig=(editing and'E'or'N')..current
     if U.scheduledScopeSig~=sig then
         U.scheduledScopeSig=sig
-        if editing then select:SetOptions({current},current)else select:SetOptions({'ALL','GUILD'},current)end
+        if editing then select:SetOptions({current},current)else select:SetOptions({'ALL','GUILD','TEAM'},current)end
         select.button:SetEnabled(not editing)
     end
     local P=Z.GuildCalendarPublish
@@ -73,8 +80,10 @@ function U.SaveScheduledEditor()
     local minutes=tonumber(U.scheduledDuration:GetText())
     if not L.Int(minutes,15,480)then if U.SetScheduledFormMore then U.SetScheduledFormMore(true)end;U.Message(tr('The duration must be between 15 and 480 minutes.'));return end
     local owned=U.scheduledEditingID and S.GetOwned(U.scheduledEditingID)
-    local scope=owned and owned.scope or U.scheduledScope:GetText()=='GUILD'and'GUILD'or nil
+    local text=U.scheduledScope:GetText()
+    local scope=owned and owned.scope or text=='GUILD'and'GUILD'or text=='TEAM'and'TEAM'or nil
     if scope=='GUILD'and not(Z.GuildSchedule and Z.GuildSchedule.GuildName())then U.Message(tr('Guild events need a guild.'));return end
+    if scope=='TEAM'and not owned and(not U.scheduledTeam or U.scheduledTeam:GetText()=='NONE')then U.Message(tr('Team only needs a team.'));return end
     if not S.EnabledFor({scope=scope})then U.Message(tr('Publishing scheduled groups is unavailable.'));return end
     if not(owned and S.Published(owned))and S.PublishedCount()>=S.MAX_PUBLIC then U.Message(tr('Publish no more than ten upcoming events.'));return end
     local team=U.scheduledTeam and U.scheduledTeam:GetText()
@@ -154,6 +163,7 @@ end
 local function applied(e)
     local follow=S.Follow(e.ownerKey,e.id);if not follow then return false end
     if follow.pending then return true end
+    if follow.state=='NONE'and S.Invitation(e.ownerKey,e.id)then return true end -- an open invitation counts
     local state=follow.state;if Z.ScheduledRelay then state=Z.ScheduledRelay.Effective(follow)end
     return state~='NONE'
 end
@@ -169,7 +179,7 @@ function U.RefreshScheduledGroups()
     local reveal=U.scheduledReveal;U.scheduledReveal=nil
     if reveal then for index,e in ipairs(data)do if e.ownerKey==reveal.owner and e.id==reveal.id then
         U.scheduledPage=math.ceil(index/25);U.scheduledParticipant=nil
-        if e.ownerKey~=Z.me.key and(U.scheduledOwner~=e.ownerKey or U.scheduledID~=e.id)then U.scheduledRole:SetText(L.Role(Z.db.roles)or'DAMAGER');S.Query(e.ownerKey,e.id)end
+        if e.ownerKey~=Z.me.key and(U.scheduledOwner~=e.ownerKey or U.scheduledID~=e.id)then U.scheduledRole:SetText(startRole(e.ownerKey,e.id));S.Query(e.ownerKey,e.id)end
         U.scheduledOwner,U.scheduledID=e.ownerKey,e.id;visibleSelection=true;break
     end end end
     local maxPage=math.max(1,math.ceil(#data/25));U.scheduledPage=math.min(U.scheduledPage or 1,maxPage)
@@ -177,7 +187,7 @@ function U.RefreshScheduledGroups()
     for i=first,math.min(first+24,#data)do local e=data[i];local own=e.ownerKey==Z.me.key;local c=Z.db.contacts[e.ownerKey];local name=own and Z.me.target or c and c.target or e.ownerTarget or e.ownerKey
         items[#items+1]={sameGuild=e.scope=='GUILD'or nil,selected=e.ownerKey==U.scheduledOwner and e.id==U.scheduledID,text=U.ActivityName(e.activity)..' · '..S.StateLabel(e.status)..'\n'..T.Format(e.startsAt)..'\n'..name..' · '..S.Participation(e.ownerKey,e.id),height=82,click=function()
             -- The role of the application starts with the role of the profile, for each event chosen anew.
-            if not own and(U.scheduledOwner~=e.ownerKey or U.scheduledID~=e.id)then U.scheduledRole:SetText(L.Role(Z.db.roles)or'DAMAGER')end
+            if not own and(U.scheduledOwner~=e.ownerKey or U.scheduledID~=e.id)then U.scheduledRole:SetText(startRole(e.ownerKey,e.id))end
             U.scheduledOwner,U.scheduledID=e.ownerKey,e.id;U.scheduledParticipant=nil
             if not own then S.Query(e.ownerKey,e.id)end;U.RefreshScheduledGroups()
         end}
@@ -199,7 +209,7 @@ function U.RefreshScheduledGroups()
     U.scheduledRecreate:SetShown(own==true and(e.status=='CANCELLED'or e.status=='FINISHED'))
     U.scheduledRecreate:SetEnabled(own==true and(e.status=='CANCELLED'or e.status=='FINISHED'))
     U.scheduledRepeat:SetText(tr('Repeat weekly'))
-    U.scheduledDelete:SetText(tr('Remove from my list'));U.scheduledDelete:SetShown(e~=nil and not own)
+    U.scheduledDelete:SetText(tr('Remove'));U.scheduledDelete.zenialReason='Remove from my list';U.scheduledDelete:SetShown(e~=nil and not own)
     for _,button in ipairs({U.scheduledApply,U.scheduledWithdraw,U.scheduledEdit,U.scheduledPublish,U.scheduledCancel,U.scheduledRepeat,U.scheduledConfirm,U.scheduledWaitlist,U.scheduledDecline,U.scheduledDelete,U.scheduledRecreate,U.scheduledPlaceAdd,U.scheduledPlaceRemove,U.scheduledPlaceRelease})do button:SetEnabled(false)end
     for _,button in ipairs({U.scheduledPlaceAdd,U.scheduledPlaceRemove,U.scheduledPlaceRelease})do button:SetShown(own==true)end
     H.showControl(U.scheduledRole,e~=nil and not own);U.scheduledApply:SetShown(e~=nil and not own);U.scheduledWithdraw:SetShown(e~=nil and not own)
@@ -218,7 +228,8 @@ function U.RefreshScheduledGroups()
         {text=tr(S.Reach(e.ownerKey,e.id))..'\n'..S.Participation(e.ownerKey,e.id),height=48}}
     if not own and not storeUnavailable then details[#details+1]={text=tr('Local reminders run only while WoW and the addon are running.'),height=36}end
 
-    if e.scope=='GUILD'then details[#details+1]={text=tr('For')..': '..tr('Guild'),height=26}end
+    if e.scope=='GUILD'then details[#details+1]={text=tr('For')..': '..tr('Guild'),height=26}
+    elseif e.scope=='TEAM'then details[#details+1]={text=tr('For')..': '..tr('Team only'),height=26}end
     local free={};for _,role in ipairs({'TANK','HEALER','DAMAGER'})do free[#free+1]=Z.Locale.Role(role)..': '..(used and tostring(math.max(0,e.roleSlots[role]-used[role]))or tr('Unknown'))..'/'..e.roleSlots[role]end
     details[#details+1]={text=tr('Free roles: ')..table.concat(free,' · '),height=40}
     if following then details[#details+1]={text=tr('Delivery: ')..S.DeliveryLabel(following.delivery),height=40}end
@@ -231,7 +242,7 @@ function U.RefreshScheduledGroups()
         U.scheduledMeasure:SetText(row.measure or row.text);row.height=math.max(26,U.scheduledMeasure:GetStringHeight()+10);infoHeight=infoHeight+row.height
     end
     local people={};if own then
-        if U.scheduledPlace and not S.FindPlace(e,U.scheduledPlace)then U.scheduledPlace=nil end
+        if U.scheduledPlace and not S.FindPlace(e,U.scheduledPlace)and not S.HasInvite(e,U.scheduledPlace)then U.scheduledPlace=nil end
         for _,item in ipairs(S.OrderedPeople(e))do
             if item.kind=='SUG'then
                 -- A substitute for a place that became free: one click reserves it.
@@ -241,11 +252,16 @@ function U.RefreshScheduledGroups()
                 people[#people+1]={text=item.name..' · '..Z.Locale.Role(item.role)..' · '..tr('Organizer'),height=48}
             elseif item.kind=='PART'then
                 local key,p=item.key,item.data
-                people[#people+1]={selected=key==U.scheduledParticipant,text=item.name..' · '..Z.Locale.Role(p.role)..'\n'..S.StateLabel(p.state)..' · '..tr(S.ParticipantStatus(key))..(p.via and' · '..Z.T('Handed over by %s',Z.db.contacts[p.via]and Z.db.contacts[p.via].target or p.via)or''),height=56,click=function()U.scheduledParticipant=key;U.scheduledPlace=nil;U.scheduledParticipantRevision=p.revision;U.RefreshScheduledGroups()end}
+                people[#people+1]={selected=key==U.scheduledParticipant,text=item.name..' · '..Z.Locale.Role(p.role)..'\n'..(S.InviteLabel(e,key,p.state)or S.StateLabel(p.state))..' · '..tr(S.ParticipantStatus(key))..(p.via and' · '..Z.T('Handed over by %s',Z.db.contacts[p.via]and Z.db.contacts[p.via].target or p.via)or''),height=56,click=function()U.scheduledParticipant=key;U.scheduledPlace=nil;U.scheduledParticipantRevision=p.revision;U.RefreshScheduledGroups()end}
+            elseif item.kind=='INV'then
+                -- Invited without a place and without an application (a substitute, a guest): a row at the end; Remove takes the invitation back.
+                local key,inv=item.key,item.data
+                local line=Z.Locale.Role(inv.role)..' · '..tr(inv.kind=='SUB'and'Substitute'or'Guest')..' · '..tr(inv.seen and'Invitation arrived'or'Not reached yet')
+                people[#people+1]={selected=key==U.scheduledPlace,text=inv.name..'\n'..line,display=U.ColoredName(inv.name,item.classFile)..'\n'..Z.Kit.Paint('dim',line),height=56,click=function()U.scheduledPlace=key;U.scheduledParticipant=nil;U.RefreshScheduledGroups()end}
             else
                 -- Entered players (no application): their status and a short mark; guests say so; the name in the class colour.
                 local key,pl=item.key,item.data
-                local line=Z.Locale.Role(pl.role)..' · '..S.StateLabel(pl.state)..' · '..tr('No application')..(pl.from=='GUEST'and' · '..tr('Guest')or'')
+                local line=Z.Locale.Role(pl.role)..' · '..S.StateLabel(pl.state)..' · '..tr('No application')..(pl.from=='GUEST'and' · '..tr('Guest')or'')..(S.InviteLabel(e,key,pl.state)and' · '..S.InviteLabel(e,key,pl.state)or'')
                 people[#people+1]={selected=key==U.scheduledPlace,text=pl.name..'\n'..line,display=U.ColoredName(pl.name,pl.classFile)..'\n'..Z.Kit.Paint('dim',line),height=56,click=function()U.scheduledPlace=key;U.scheduledParticipant=nil;U.RefreshScheduledGroups()end}
             end
         end
@@ -260,14 +276,23 @@ function U.RefreshScheduledGroups()
             U.scheduledDecline:SetEnabled(S.CanDecide(e.id,U.scheduledParticipant,'DECLINED',U.scheduledParticipantRevision)==true)
         end
         local live=(e.status=='OPEN'or e.status=='DRAFT')and e.startsAt>A.Now()
-        U.scheduledPlaceAdd:SetEnabled(live);U.scheduledPlaceRemove:SetEnabled(live and selectedPlace~=nil);U.scheduledPlaceRelease:SetEnabled(live and S.ReservedCount(e)>0)
+        -- Remove: a selected place or invitation, or a declined player whose invitation is still open.
+        local pk=U.scheduledParticipant;local pp=pk and e.participants[pk]
+        local takeBack=pp and(pp.state=='WITHDRAWN'or pp.state=='DECLINED')and S.HasInvite(e,pk)
+        U.scheduledPlaceAdd:SetEnabled(live);U.scheduledPlaceRemove:SetEnabled(live and(selectedPlace~=nil or takeBack==true));U.scheduledPlaceRelease:SetEnabled(live and S.ReservedCount(e)>0)
         U.scheduledEdit:SetEnabled(e.status=='OPEN'and e.startsAt>A.Now());U.scheduledPublish:Hide()
         U.scheduledCancel:SetEnabled(e.status=='OPEN');U.scheduledRepeat:SetEnabled(true)
         U.scheduledRecreate:SetEnabled(e.status=='CANCELLED'or e.status=='FINISHED')
     else
         U.scheduledDelete:SetEnabled(U.CanForgetScheduled(e))
-        if following then people={{text=Z.Locale.Role(following.role)..' · '..S.Participation(e.ownerKey,e.id),height=56}}end
-        U.scheduledApply:SetEnabled(S.CanApply(e.ownerKey,e.id)==true or Z.ScheduledRelay~=nil and Z.ScheduledRelay.CanApply(e.ownerKey,e.id)==true);U.scheduledWithdraw:SetEnabled(S.CanWithdraw(e.ownerKey,e.id)==true)
+        if following then
+            local invitation=S.Invitation(e.ownerKey,e.id);local role=following.role~=''and following.role or invitation and invitation.role or''
+            people={{text=(role~=''and Z.Locale.Role(role)..' · 'or'')..S.Participation(e.ownerKey,e.id),height=56}}
+        end
+        U.scheduledApply:SetEnabled(S.CanApply(e.ownerKey,e.id)==true or Z.ScheduledRelay~=nil and Z.ScheduledRelay.CanApply(e.ownerKey,e.id)==true);U.scheduledWithdraw:SetEnabled(S.CanDecline(e.ownerKey,e.id)==true)
+        -- With an invitation the two buttons answer it.
+        local invited=S.Invitation(e.ownerKey,e.id)~=nil
+        U.scheduledApply:SetText(tr(invited and'Accept invitation'or'Apply'));U.scheduledWithdraw:SetText(tr(invited and'Decline invitation'or'Withdraw'))
     end
     local peopleHeight=0;for _,row in ipairs(people)do peopleHeight=peopleHeight+row.height end
     U.LayoutScheduledDetails(infoHeight,peopleHeight,own)
@@ -284,13 +309,13 @@ function U.CreateScheduledGroups(parent,helpers)
     U.scheduledNext=button(f,tr('Next'),132,-380,118,function()U.scheduledPage=(U.scheduledPage or 1)+1;U.scheduledOwner,U.scheduledID,U.scheduledParticipant,U.scheduledParticipantRevision=nil,nil,nil,nil;U.RefreshScheduledGroups()end)
     U.scheduledArchive=H.checkbox(f,'Show archived events',0,-411,260,function()U.scheduledPage=1;U.RefreshScheduledGroups()end)
     U.scheduledNew=button(f,tr('New event'),0,-450,118,function()U.scheduledScopeHint=nil;U.OpenActivityCreator();U.creatorWhen:SetText('PLANNED');U.ConfigureActivityCreator()end)
-    U.scheduledDelete=button(f,tr('Remove from my list'),132,-450,118,function()local e=selected();if e and e.ownerKey~=Z.me.key then message(S.Forget(e.ownerKey,e.id))end end,'danger')
+    U.scheduledDelete=button(f,tr('Remove'),132,-450,118,function()local e=selected();if e and e.ownerKey~=Z.me.key then message(S.Forget(e.ownerKey,e.id))end end,'danger')
     U.scheduledStoreState=label(f,'',284,-411,548);U.scheduledStoreState:SetHeight(30)
     U.scheduledDetails=Z.Kit.InfoBlock(list(f,284,-40,548,134));U.scheduledParticipants=list(f,284,-184,548,124)
     U.scheduledMeasure=label(f,'',0,0,500);U.scheduledMeasure:SetWordWrap(true);U.scheduledMeasure:Hide()
     U.scheduledRole=selector(f,'My role',284,-354,140,{'TANK','HEALER','DAMAGER'})
     U.scheduledApply=button(f,tr('Apply'),438,-371,126,function()local e=selected();if e then message(S.Apply(e.ownerKey,e.id,U.scheduledRole:GetText()))end end,'primary')
-    U.scheduledWithdraw=button(f,tr('Withdraw'),578,-371,254,function()local e=selected();if e then message(S.Withdraw(e.ownerKey,e.id))end end)
+    U.scheduledWithdraw=button(f,tr('Withdraw'),578,-371,254,function()local e=selected();if e then message(S.Decline(e.ownerKey,e.id))end end)
     local function decision(state)local e=selected();if e then
         if U.scheduledPlace then message(S.PlaceDecide(e.id,U.scheduledPlace,state));return end
         local ok,why=S.Decide(e.id,U.scheduledParticipant,state,U.scheduledParticipantRevision)
@@ -299,7 +324,9 @@ function U.CreateScheduledGroups(parent,helpers)
     end end
     -- Entries of players without an application: enter one, remove the selected one, give the reserved places back.
     U.scheduledPlaceAdd=button(f,tr('Enter player'),284,-331,160,function()local e=selected();if e then U.OpenPlannerPlace(e.id)end end)
-    U.scheduledPlaceRemove=button(f,tr('Remove'),454,-331,110,function()local e=selected();if e and U.scheduledPlace then local place=U.scheduledPlace;U.scheduledPlace=nil;message(S.PlaceRemove(e.id,place))end end)
+    U.scheduledPlaceRemove=button(f,tr('Remove'),454,-331,110,function()local e=selected();if not e then return end
+        if U.scheduledPlace then local place=U.scheduledPlace;U.scheduledPlace=nil;message(S.PlaceRemove(e.id,place))
+        elseif U.scheduledParticipant then message(S.TakeBackInvite(e.id,U.scheduledParticipant))end end)
     U.scheduledPlaceRelease=button(f,tr('Release reserved'),574,-331,258,function()local e=selected();if e then U.ReleaseReservedPlaces(e.id)end end)
     U.scheduledConfirm=button(f,tr('Confirm participant'),284,-371,174,function()decision('CONFIRMED')end,'primary')
     U.scheduledWaitlist=button(f,tr('Waitlist'),468,-371,174,function()decision('WAITLIST')end)
@@ -314,6 +341,12 @@ function U.CreateScheduledGroups(parent,helpers)
         local e=selected();local G=Z.GuildCalendarPublish
         if e and G then local ok,why=G.Click(e);if why then U.Message(tr(why))end;U.RefreshScheduledGroups()end
     end);U.scheduledCalendar:Hide()
+    if U.scheduledDelete.HookScript then
+        U.scheduledDelete:HookScript('OnEnter',function(self)
+            if self.zenialReason and GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_TOP');GameTooltip:AddLine(tr(self.zenialReason),1,0.9,0.7,true);GameTooltip:Show()end
+        end)
+        U.scheduledDelete:HookScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
+    end
     if U.scheduledCalendar.HookScript then
         U.scheduledCalendar:HookScript('OnEnter',function(self)
             if self.zenialReason and GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_TOP');GameTooltip:AddLine(tr(self.zenialReason),1,0.9,0.7,true);GameTooltip:Show()end
@@ -330,7 +363,7 @@ function U.CreateScheduledGroups(parent,helpers)
     U.scheduledSlots={};for i,role in ipairs({'TANK','HEALER','DAMAGER'})do U.scheduledSlots[role]=edit(form,Z.Locale.Role(role)..' '..tr('slots'),16+(i-1)*208,-238,194,2)end
     U.scheduledNote=edit(form,'Note',16,-300,618,96,true);U.scheduledNote:SetHeight(54)
     U.scheduledEditorNotice=label(form,'',16,-388,618);U.scheduledEditorNotice:SetHeight(62)
-    U.scheduledScope=selector(form,'For',16,-420,150,{'ALL','GUILD'},function()U.scheduledScopeSig=nil;if U.scheduledCalendarCheck then U.scheduledCalendarCheck:SetChecked(true)end;if U.RefreshScheduledForm then U.RefreshScheduledForm()else U.RefreshScheduledScope()end end,function(v)return tr(v=='GUILD'and'Guild'or'All')end)
+    U.scheduledScope=selector(form,'For',16,-420,150,{'ALL','GUILD'},function()U.scheduledScopeSig=nil;if U.scheduledCalendarCheck then U.scheduledCalendarCheck:SetChecked(U.scheduledScope:GetText()~='TEAM')end;if U.RefreshScheduledForm then U.RefreshScheduledForm()else U.RefreshScheduledScope()end end,function(v)return tr(v=='GUILD'and'Guild'or v=='TEAM'and'Team only'or'All')end)
     U.scheduledTeam=selector(form,'Team',16,-420,150,{'NONE'},function()if U.RefreshScheduledForm then U.RefreshScheduledForm()end end,function(v)local t=v~='NONE'and Z.PlannerTeams and Z.PlannerTeams.Get(v);return t and t.name or tr('No team')end)
     U.scheduledCalendarCheck=H.checkbox(form,tr('Also enter in the WoW guild calendar'),230,-437,404);U.scheduledCalendarCheck:SetChecked(true)
     U.scheduledSave=button(form,tr('Save event'),16,-464,294,U.SaveScheduledEditor,'primary')

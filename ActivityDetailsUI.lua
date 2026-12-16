@@ -51,7 +51,7 @@ function U.ActivityActionState(r)
     local can=r.kind=='EVENT'and(S.CanApply(r.owner,r.id)==true or Z.ScheduledRelay~=nil and Z.ScheduledRelay.CanApply(r.owner,r.id))or r.kind~='EVENT'and not r.saved and Z.IsOnline(r.owner)and(not p or p.state=='withdrawn')
     if r.kind=='PVP'then can=e and e.response~='coming'and Z.IsOnline(r.owner)end
     result.join=can==true
-    local withdraw=r.kind=='EVENT'and S.CanWithdraw(r.owner,r.id)or r.kind~='EVENT'and(p and p.state~='withdrawn'or r.kind=='PVP'and e and e.response=='coming')
+    local withdraw=r.kind=='EVENT'and S.CanDecline(r.owner,r.id)or r.kind~='EVENT'and(p and p.state~='withdrawn'or r.kind=='PVP'and e and e.response=='coming')
     result.withdraw=withdraw and true or false
     return result
 end
@@ -132,7 +132,8 @@ function U.OpenActivity(key)
     if U.activityDetailKey==key and U.activityDetails:IsShown()then U.RefreshActivityDetails();return true end
     if N.UnsavedInput()then return N.Fail('unsaved-input')end
     U.CloseDialogs();U.activityDetailKey=key;U.activityParticipantKey=nil;U.activityPlaceKey=nil;U.activityWhisperId=nil;U.activityDetailNote:SetText('')
-    U.activityDetailRole:SetText(Z.Logic.Role(Z.db.roles)or'DAMAGER')
+    local invitation=r.kind=='EVENT'and not r.own and S.Invitation(r.owner,r.id)
+    U.activityDetailRole:SetText(invitation and invitation.role or Z.Logic.Role(Z.db.roles)or'DAMAGER') -- an invitation brings the reserved role
     if r.kind=='EVENT'and not r.own then S.Query(r.owner,r.id)elseif r.kind=='PVP'and not r.own then Z.PvPHelp.RequestDetails(r.owner,r.id)end
     U.activityDetails:Show();U.RefreshActivityDetails()
     return true
@@ -196,7 +197,8 @@ function U.RefreshActivityDetails()
     labelled(tr('Current party size')..': ',(party and party.total or tr('Unknown'))..(capacity and' / '..capacity or''),32)
     if r.kind=='EVENT'then
         local starts=Z.ScheduleTime.Format(e.startsAt);fact(starts,K.Paint('text',starts),42)
-        if e.scope=='GUILD'then labelled(tr('For')..': ',tr('Guild'),32)end
+        if e.scope=='GUILD'then labelled(tr('For')..': ',tr('Guild'),32)
+        elseif e.scope=='TEAM'then labelled(tr('For')..': ',tr('Team only'),32)end
         local participation=S.Participation(r.owner,r.id)..' · '..S.StateLabel(e.status);fact(participation,K.Paint('textSoft',participation),48)
         local used=party and party.used or e.participants and S.Counts(e)or e.used;local roles,parts={},{}
         for _,role in ipairs({'TANK','HEALER','DAMAGER'})do roles[#roles+1]=Z.Locale.Role(role)..': '..(used and tostring(math.max(0,e.roleSlots[role]-used[role]))or tr('Unknown'))..'/'..e.roleSlots[role];parts[#parts+1]={role,roles[#roles]}end
@@ -242,6 +244,9 @@ function U.RefreshActivityDetails()
     if not r.own then
         U.activityJoin:SetEnabled(actionState.join)
         U.activityWithdraw:SetEnabled(actionState.withdraw)
+        -- With an invitation the two buttons answer it.
+        local invited=r.kind=='EVENT'and S.Invitation(r.owner,r.id)~=nil
+        U.activityJoin:SetText(tr(invited and'Accept invitation'or'Apply'));U.activityWithdraw:SetText(tr(invited and'Decline invitation'or'Withdraw'))
         U.LayoutActivityDetails(r,infoHeight,0);return
     end
     U.activityEdit:SetEnabled(actionState.edit)
@@ -252,14 +257,21 @@ function U.RefreshActivityDetails()
     if r.kind=='EVENT'then for _,item in ipairs(S.OrderedPeople(e))do if item.kind~='ORG'then entries[#entries+1]=item end end
     else local keys={};for key in pairs(source or{})do keys[#keys+1]=key end;table.sort(keys);for _,key in ipairs(keys)do entries[#entries+1]={kind='PART',key=key}end end
     local place
-    if U.activityPlaceKey and not(e and e.places and S.FindPlace(e,U.activityPlaceKey))then U.activityPlaceKey=nil end
+    if U.activityPlaceKey and not(e and e.places and S.FindPlace(e,U.activityPlaceKey))and not(e and S.HasInvite(e,U.activityPlaceKey))then U.activityPlaceKey=nil end
     for _,item in ipairs(entries)do
         if item.kind=='SUG'then
             local name=item.name
             people[#people+1]={text=tr('Substitute')..': '..name..' · '..Z.Locale.Role(item.role)..'\n'..tr('Click to reserve a place'),height=44,click=function()local ok,why=S.UseSubstitute(r.id,name);U.Message(ok and tr('Scheduled change saved.')or tr(why));U.RefreshActivityDetails()end}
+        elseif item.kind=='INV'then
+            -- Invited, without a place and without an application: Remove takes the invitation back.
+            local key,inv=item.key,item.data;if key==U.activityPlaceKey then place=inv end
+            local line=Z.Locale.Role(inv.role)..' · '..tr(inv.kind=='SUB'and'Substitute'or'Guest')..' · '..tr(inv.seen and'Invitation arrived'or'Not reached yet')
+            people[#people+1]={selected=key==U.activityPlaceKey,text=inv.name..'\n'..line,display=U.ColoredName(inv.name,item.classFile)..'\n'..Z.Kit.Paint('dim',line),height=44,click=function()
+                U.activityPlaceKey=key;U.activityParticipantKey=nil;U.RefreshActivityDetails()
+            end}
         elseif item.kind=='PLACE'then
             local key,pl=item.key,item.data;if key==U.activityPlaceKey then place=pl end
-            local line=S.StateLabel(pl.state)..' · '..tr('No application')..(pl.from=='GUEST'and' · '..tr('Guest')or'')..' · '..Z.Locale.Role(pl.role)
+            local line=S.StateLabel(pl.state)..' · '..tr('No application')..(pl.from=='GUEST'and' · '..tr('Guest')or'')..' · '..Z.Locale.Role(pl.role)..(S.InviteLabel(e,key,pl.state)and' · '..S.InviteLabel(e,key,pl.state)or'')
             people[#people+1]={selected=key==U.activityPlaceKey,text=pl.name..'\n'..line,display=U.ColoredName(pl.name,pl.classFile)..'\n'..Z.Kit.Paint('dim',line),height=44,click=function()
                 U.activityPlaceKey=key;U.activityParticipantKey=nil;U.RefreshActivityDetails()
             end}
@@ -267,7 +279,7 @@ function U.RefreshActivityDetails()
             local key=item.key;local p=source[key];local who=key;local c=Z.db.contacts[key]
             local name=c and c.target or r.kind=='EVENT'and p.target or key
             local rating=U.PlayerRating(name)
-            local tail=' · '..(r.kind=='EVENT'and S.StateLabel(p.state)or Z.Locale.State(p.state))..(r.kind=='EVENT'and p.via and' · '..Z.T('Handed over by %s',Z.db.contacts[p.via]and Z.db.contacts[p.via].target or p.via)or'')..'\n'..(p.role and Z.Locale.Role(p.role)or'')
+            local tail=' · '..(r.kind=='EVENT'and(S.InviteLabel(e,key,p.state)or S.StateLabel(p.state))or Z.Locale.State(p.state))..(r.kind=='EVENT'and p.via and' · '..Z.T('Handed over by %s',Z.db.contacts[p.via]and Z.db.contacts[p.via].target or p.via)or'')..'\n'..(p.role and Z.Locale.Role(p.role)or'')
             -- The private rating: stars (red mark for 1-2 stars) behind the name, stars and comment on hover.
             people[#people+1]={selected=key==U.activityParticipantKey,text=name..U.RatingRowText(rating,true)..tail,display=rating and U.RatingDisplay(name,rating,tail)or nil,tooltip=rating and U.RatingTipText(rating)or nil,height=44,click=function()
                 U.SelectActivityParticipant(who)
@@ -313,6 +325,10 @@ function U.RefreshActivityDetails()
     if r.kind=='EVENT'then
         U.activityAccept:SetEnabled(S.CanDecide(r.id,U.activityParticipantKey,'CONFIRMED',U.activityParticipantRevision)==true)
         U.activityReject:SetEnabled(S.CanDecide(r.id,U.activityParticipantKey,'DECLINED',U.activityParticipantRevision)==true)
+        -- A player who declined while the invitation is still open: Remove takes the invitation back.
+        if p and(p.state=='WITHDRAWN'or p.state=='DECLINED')and S.HasInvite(e,U.activityParticipantKey)then
+            U.activityReject:SetText(tr('Remove'));U.activityReject:SetEnabled((e.status=='OPEN'or e.status=='DRAFT')and e.startsAt>A.Now())
+        end
         U.activityWaitlist:SetEnabled(S.CanDecide(r.id,U.activityParticipantKey,'WAITLIST',U.activityParticipantRevision)==true)
         U.activityInvite:SetEnabled(canInviteParticipant(r,e,p,U.activityParticipantKey,U.activityParticipantRevision)==true)
         for key,participant in pairs(e.participants)do if canInviteParticipant(r,e,participant,key,participant.revision)then U.activityInviteAll:SetEnabled(true);break end end
@@ -349,7 +365,7 @@ function U.JoinActivity(key)
 end
 function U.WithdrawActivity(key)
     local r=actionRecord(key or U.activityDetailKey);if not r or r.own then return end;local ok,why
-    if r.kind=='EVENT'then ok,why=S.Withdraw(r.owner,r.id)elseif r.kind=='LIVE'then ok,why=Z.WithdrawGroup(r.owner,r.id)elseif r.kind=='QUEST'then ok,why=Z.WithdrawQuest(r.owner,r.id)else ok,why=Z.PvPHelp.Respond(r.owner,r.id,'withdrawn')end
+    if r.kind=='EVENT'then ok,why=S.Decline(r.owner,r.id)elseif r.kind=='LIVE'then ok,why=Z.WithdrawGroup(r.owner,r.id)elseif r.kind=='QUEST'then ok,why=Z.WithdrawQuest(r.owner,r.id)else ok,why=Z.PvPHelp.Respond(r.owner,r.id,'withdrawn')end
     U.Message(ok and tr('Withdrawal submitted.')or tr(why));U.RefreshActivityDetails();U.Refresh()
 end
 function U.EditActivity(key)
@@ -372,6 +388,12 @@ function U.DecideActivity(decision)
         U.Message(ok and tr('Scheduled change saved.')or tr(why));U.RefreshActivityDetails();return
     end
     if not r or not r.own or not U.activityParticipantKey or Z.db.blocked[U.activityParticipantKey]then return end
+    if r.kind=='EVENT'and decision=='DECLINED'then
+        local pe=S.GetOwned(r.id);local pp=pe and pe.participants[U.activityParticipantKey]
+        if pp and(pp.state=='WITHDRAWN'or pp.state=='DECLINED')and S.HasInvite(pe,U.activityParticipantKey)then
+            local ok,why=S.TakeBackInvite(r.id,U.activityParticipantKey);U.Message(ok and tr('Scheduled change saved.')or tr(why));U.RefreshActivityDetails();return
+        end
+    end
     if r.kind=='EVENT'then
         local ok,why=S.Decide(r.id,U.activityParticipantKey,decision,U.activityParticipantRevision)
         if ok then U.activityParticipantRevision=S.GetOwned(r.id).participants[U.activityParticipantKey].revision end

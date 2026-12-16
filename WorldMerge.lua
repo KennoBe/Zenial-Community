@@ -152,6 +152,7 @@ local function remapProfile(profile,map,touch)
                 if map(event.ownerKey)~=event.ownerKey then touch();event.ownerKey=map(event.ownerKey)end
                 keys(event.participants,map,touch)
                 keys(event.places,map,touch)
+                keys(event.invited,map,touch)
                 for _,participant in pairs(type(event.participants)=="table"and event.participants or{})do if type(participant)=="table"and map(participant.via)~=participant.via then touch();participant.via=map(participant.via)end end
             end
         end

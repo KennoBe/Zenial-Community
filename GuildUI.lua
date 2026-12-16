@@ -130,7 +130,7 @@ local function appointments()
             local e=r.data
             -- A guild event of another guild (the organizer changed guild) is not an appointment of this one.
             local foreign=type(e)=='table'and e.scope=='GUILD'and not(Z.GuildSchedule and Z.GuildSchedule.Matches(e.scopeGuild))
-            if r.kind=='EVENT'and not foreign and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
+            if r.kind=='EVENT'and not foreign and not(type(e)=='table'and e.scope=='TEAM')and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
         end
     end
     local order={}

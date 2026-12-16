@@ -231,7 +231,7 @@ listen()
 
 -- Actions ------------------------------------------------------------------------------------------------------------
 function P.Mode(e)
-    if not e or not Z.me or e.ownerKey~=Z.me.key then return nil end
+    if not e or not Z.me or e.ownerKey~=Z.me.key or e.scope=='TEAM'then return nil end -- a team event never goes into the guild calendar
     local ref=P.Ref(e)
     if e.status=='CANCELLED'then return ref and'REMOVE'or nil end
     if e.status=='OPEN'and e.startsAt>A.Now()then return ref and'UPDATE'or'ENTER'end
