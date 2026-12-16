@@ -1,5 +1,6 @@
 -- Planner page, views "Raid night" and "Attendance": the raid night of an own event (who is there, who is missing, begin and end)
--- and the attendance of the last weeks. Everything here is read from Attendance.lua and stays on this character.
+-- and the attendance of the last weeks. The raid night is read from Attendance.lua and stays on this character; the attendance also
+-- shows what AttendanceShare.lua received (nights of other organizers: for officers, and the own rating of every member).
 local Z,L,A,S,V,U=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups,ZenialCommunity.Attendance,ZenialCommunity.UI
 local K,T,ST=Z.Kit,Z.Theme,Z.ScheduleTime
 local H
@@ -238,6 +239,7 @@ end
 -- Attendance
 -- ---------------------------------------------------------------------------------------------
 local function filterLabel(value)
+    if value=='MINE'then return tr('My attendance')end
     if value=='ALL'then return tr('All')end
     if value=='GUILD'then return tr('Guild')end
     local team=Z.PlannerTeams and Z.PlannerTeams.Get(value)
@@ -245,17 +247,42 @@ local function filterLabel(value)
     for _,t in ipairs(V.Teams())do if t.id==value then return t.name end end
     return tr('Team')
 end
+-- Until the player chooses: his own attendance when he organizes nothing himself and no officer data came, otherwise everybody.
+local function defaultFilter()
+    local AS=Z.AttendanceShare
+    if AS and AS.HasOfficerData and AS.HasOfficerData()then return'ALL'end
+    for _,night in ipairs(V.List())do if night.finish then return'ALL'end end
+    return'MINE'
+end
+-- The nights organizers told the player about himself, and how often he was there.
+local function refreshMine()
+    local AS=Z.AttendanceShare
+    local list=AS and AS.Mine and AS.Mine(A.Now()-V.OVERVIEW_WEEKS*7*86400)or{}
+    local items,here={},0
+    for _,r in ipairs(list)do
+        if V.IsPresent(r.code)then here=here+1 end
+        local text=shortDate(r.startsAt)..' · '..activityName(r.activity)..' · '..r.organizer..'\n'..tr(STATUS[r.code])
+        items[#items+1]={text=text,height=44,display=K.Lines(text)}
+    end
+    U.SetEmptyHint(U.attendanceList,'No raid nights in the last weeks.')
+    H.rows(U.attendanceList,items,44)
+    U.attendanceCount:SetText(#list>0 and tr('Here')..': '..Z.T('%d of %d',here,#list)or'')
+    U.attendanceTitle:Hide();U.attendanceNights:Hide()
+end
 function U.RefreshAttendance()
     if not U.attendanceFrame then return end
     local usable=V.store~=nil
-    local options={'ALL','GUILD'}
+    local options={'MINE','ALL','GUILD'}
     if usable then for _,t in ipairs(V.Teams())do options[#options+1]=t.id end end
     local sig=table.concat(options,'|')
-    local current=U.attendanceFilter:GetText();if current==''then current='ALL'end
+    local current=U.attendanceFilter:GetText()
+    if not U.attendanceChosen or current==''then current=defaultFilter()end
     local valid=false;for _,o in ipairs(options)do if o==current then valid=true end end
     if not valid then current='ALL' end
     if U.attendanceSig~=sig then U.attendanceSig=sig;U.attendanceFilter:SetOptions(options,current)end
     if U.attendanceFilter:GetText()~=current then U.attendanceFilter:SetText(current)end
+    if current=='MINE'then refreshMine();return end
+    U.attendanceTitle:Show();U.attendanceNights:Show()
     local rows=usable and V.Overview(current,V.OVERVIEW_WEEKS)or{}
     U.attendanceWho=U.attendanceWho and(function()for _,r in ipairs(rows)do if V.NameKey(r.key)==U.attendanceWho then return U.attendanceWho end end end)()or nil
     local items={}
@@ -278,7 +305,7 @@ function U.RefreshAttendance()
     if U.attendanceWho then
         for _,r in ipairs(rows)do if V.NameKey(r.key)==U.attendanceWho then title=Z.T('%s · last nights',r.name)end end
         for _,row in ipairs(V.PersonNights(U.attendanceWho,current,V.OVERVIEW_WEEKS,A.Now(),12))do
-            local text=shortDate(row.night.startsAt)..' · '..activityName(row.night.activity)..'\n'..tr(STATUS[row.code])
+            local text=shortDate(row.night.startsAt)..' · '..activityName(row.night.activity)..(row.night.organizer and' · '..row.night.organizer or'')..'\n'..tr(STATUS[row.code])
             nights[#nights+1]={text=text,height=44,display=K.Lines(text)}
         end
     end
@@ -289,7 +316,7 @@ end
 function U.CreateAttendance(page,helpers)
     H=helpers;local label,list,selector=H.label,H.list,H.selector
     local f=CreateFrame('Frame',nil,page);U.attendanceFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
-    U.attendanceFilter=selector(f,'Filter',0,0,300,{'ALL','GUILD'},function()U.attendanceWho=nil;U.RefreshAttendance()end,filterLabel)
+    U.attendanceFilter=selector(f,'Filter',0,0,300,{'MINE','ALL','GUILD'},function()U.attendanceChosen=true;U.attendanceWho=nil;U.RefreshAttendance()end,filterLabel)
     U.attendanceFilter:SetText('ALL')
     U.attendanceCount=label(f,'',320,-18,300,'GameFontNormal')
     U.attendanceList=list(f,0,-52,540,340)

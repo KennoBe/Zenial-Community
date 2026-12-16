@@ -1,7 +1,7 @@
 ZenialCommunity = ZenialCommunity or {}
 -- The TOC is the source of truth. The fallback is only used when the client
 -- cannot report metadata and must equal the TOC (test_addon_version.lua).
-local FALLBACK_VERSION = "6.17.0-alpha.8"
+local FALLBACK_VERSION = "6.17.0-alpha.9"
 local function tocVersion()
     local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
     if type(get) ~= "function" then return nil end
@@ -291,6 +291,7 @@ function L.Load(raw)
     if raw.scheduledGroups~=nil then d.scheduledGroups=raw.scheduledGroups end
     if raw.plannerTeams~=nil then d.plannerTeams=raw.plannerTeams end
     if raw.attendance~=nil then d.attendance=raw.attendance end
+    if raw.guildAttendance~=nil then d.guildAttendance=raw.guildAttendance end
     for _,name in ipairs({"tradeStore","favorites","privateNotes","craftOrders","craftOrderOps","craftOrderHistory"})do if type(raw[name])=="table"then d[name]=raw[name]end end
     if type(raw.groupTemplates)=="table"then d.groupTemplates=raw.groupTemplates end
     return d

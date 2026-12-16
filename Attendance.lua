@@ -1,10 +1,12 @@
 -- Raid night and attendance of the planner (step 4a). The client of the organizer holds the start, every boss kill and the end of
--- an own event and rates who came. Kept only on this character (Z.db.attendance); nothing in here is ever sent, exported or shown to
--- other players. A night lives on its own: it copies the plan of the event while it runs and stays when the event is cleaned up.
+-- an own event and rates who came. Kept on this character (Z.db.attendance), never exported. Nothing in here sends anything: the
+-- finished nights of guild events (scope GUILD) are shared by AttendanceShare.lua (officers, and each member's own rating); nights
+-- of the scopes ALL and TEAM never leave this character. Overview and PersonNights also take in the nights officers received.
+-- A night lives on its own: it copies the plan of the event while it runs and stays when the event is cleaned up.
 local Z,L,A,S=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups
 local V={VERSION=1,WEEKS=26,MAX_NIGHTS=150,MAX_PEOPLE=80,MAX_KILLS=40,
     EARLY=1800,MANUAL_EARLY=7200,LATE=600,LEFT=900,AWAY=1200,GRACE=3*3600,DUPLICATE=120,GAP=180,
-    IDLE=15,ACTIVE=60,ROSTER_GAP=5,OVERVIEW_WEEKS=8};Z.Attendance=V
+    IDLE=15,ACTIVE=60,ROSTER_GAP=5,OVERVIEW_WEEKS=8,revision=0};Z.Attendance=V
 local DAY=86400
 local TIME_MAX=4102444799
 local PLANS={CONFIRMED=true,RESERVED=true,WAITLIST=true,DECLINED=true,WITHDRAWN=true}
@@ -81,7 +83,7 @@ local function prune(store,now)
     for id,n in pairs(store.nights)do list[#list+1]={id=id,n=n}end
     if now and now>0 then
         local cutoff=now-V.WEEKS*7*DAY
-        for _,row in ipairs(list)do if row.n.finish and row.n.begin<cutoff then store.nights[row.id]=nil end end
+        for _,row in ipairs(list)do if row.n.finish and row.n.begin<cutoff then store.nights[row.id]=nil;V.revision=V.revision+1 end end
     end
     list={}
     for id,n in pairs(store.nights)do list[#list+1]={id=id,n=n}end
@@ -93,6 +95,7 @@ local function prune(store,now)
             return a.id<b.id
         end)
         for i=V.MAX_NIGHTS+1,#list do store.nights[list[i].id]=nil end
+        V.revision=V.revision+1
     end
 end
 -- A newer schema is left alone (nil); data that is no table at all is replaced.
@@ -115,6 +118,7 @@ function V.Initialize()
     if not Z.db then return end
     V.store,V.loadError=V.Normalize(Z.db.attendance,A.Now());if V.store then Z.db.attendance=V.store end
     V.running,V.pending,V.nextTick,V.nextRoster=nil,false,0,0
+    V.revision=V.revision+1
 end
 local function usable()return V.store~=nil and A.Now()>0 end
 local function changed()if Z.MarkDirty then Z.MarkDirty('scheduled')end end
@@ -299,7 +303,7 @@ function V.Begin(eventID,how)
     if not ok then return false,why end
     local e,now=S.GetOwned(eventID),A.Now()
     local night=V.store.nights[eventID]
-    if night then night.finish,night.ended,night.out=nil,nil,nil
+    if night then night.finish,night.ended,night.out=nil,nil,nil;V.revision=V.revision+1
     else
         local team=e.teamID and Z.PlannerTeams and Z.PlannerTeams.Get(e.teamID)
         local scope,guild;if e.scope=='GUILD'or e.scope=='TEAM'or e.scope=='ALL'then scope=e.scope;guild=e.scope=='GUILD'and L.Text(e.scopeGuild,64)and e.scopeGuild or nil end
@@ -320,6 +324,7 @@ local function finishNight(night,finish,how)
     local now=A.Now()
     finish=math.max(night.begin,math.min(finish or now,math.max(now,night.begin)))
     night.finish,night.ended,night.out=finish,how,nil
+    V.revision=V.revision+1
     if V.running==night.eventID then V.running=nil end
     V.pending=false;V.nextTick=A.Clock()+V.IDLE
     prune(V.store,now)
@@ -338,13 +343,14 @@ end
 function V.Delete(eventID)
     local night=V.Get(eventID);if not night then return false end
     V.store.nights[eventID]=nil;if V.running==eventID then V.running=nil end
+    V.revision=V.revision+1
     changed();return true
 end
 -- A correction of the organizer goes before the computed rating; nil takes it back.
 function V.SetStatus(eventID,key,value)
     local night=V.Get(eventID);local p=night and night.people[key]
     if not p or value~=nil and not SETS[value]then return false end
-    p.set=value;changed();return true
+    p.set=value;V.revision=V.revision+1;changed();return true
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -380,26 +386,52 @@ local function counted(night)
     for _,p in pairs(night.people)do if not p.lead and p.first then return true end end
     return false
 end
+-- The nights the guild officers told us (AttendanceShare.lua), for the filters ALL and GUILD only.
+local function receivedNights(filter,since)
+    local AS=Z.AttendanceShare
+    if filter~=nil and filter~='ALL'and filter~='GUILD'or not(AS and AS.Received)then return{}end
+    return AS.Received(since)
+end
+local function officer()local AS=Z.AttendanceShare;return AS~=nil and AS.Right and AS.Right()==true end
+-- Rating of a person of an own or of a received night.
+local function rateOf(night,p)
+    if night.received then
+        local code=p.code
+        return code,code=='LATE'or code=='LATE_LEFT',code=='LEFT'or code=='LATE_LEFT'
+    end
+    return V.Rate(night,p)
+end
+-- The nights of the window: own ones, then received ones whose event the own list does not hold. Nights of a guild event count
+-- the leaders too when the viewer is an officer (the organizer of a received night is always a person of it).
+local function windowNights(filter,since)
+    local out,seen={},{}
+    for _,id in ipairs(sortedKeys(V.store and V.store.nights or{}))do
+        local night=V.store.nights[id]
+        if night.finish and night.begin>=since and matches(night,filter)and counted(night)then out[#out+1]={night=night,leads=night.scope=='GUILD'and officer()};seen[id]=true end
+    end
+    for _,night in ipairs(receivedNights(filter,since))do
+        if not seen[night.eventID]then seen[night.eventID]=true;out[#out+1]={night=night,leads=true}end
+    end
+    return out
+end
 -- The people of the last weeks: how often planned or there, there, late, missing, cancelled. Sorted by attendance, then name.
 function V.Overview(filter,weeks,now)
     now=now or A.Now();weeks=weeks or V.OVERVIEW_WEEKS
     local since=now-weeks*7*DAY;local by,rows={},{}
-    for _,id in ipairs(sortedKeys(V.store and V.store.nights or{}))do
-        local night=V.store.nights[id]
-        if night.finish and night.begin>=since and matches(night,filter)and counted(night)then
-            for _,key in ipairs(sortedKeys(night.people))do
-                local p=night.people[key]
-                if not p.lead then
-                    local code,late=V.Rate(night,p)
-                    if code then
-                        local who=nameKey(key);local row=by[who]
-                        if not row then row={key=key,name=p.name,classFile=p.classFile,nights=0,present=0,late=0,absent=0,declined=0};by[who]=row;rows[#rows+1]=row end
-                        row.key=key;if not row.classFile then row.classFile=p.classFile end
-                        row.nights=row.nights+1
-                        if isPresent(code)then row.present=row.present+1;if late then row.late=row.late+1 end
-                        elseif code=='ABSENT'then row.absent=row.absent+1
-                        else row.declined=row.declined+1 end
-                    end
+    for _,entry in ipairs(windowNights(filter,since))do
+        local night=entry.night
+        for _,key in ipairs(sortedKeys(night.people))do
+            local p=night.people[key]
+            if entry.leads or not p.lead then
+                local code,late=rateOf(night,p)
+                if code then
+                    local who=nameKey(key);local row=by[who]
+                    if not row then row={key=key,name=p.name,classFile=p.classFile,nights=0,present=0,late=0,absent=0,declined=0};by[who]=row;rows[#rows+1]=row end
+                    row.key=key;if not row.classFile then row.classFile=p.classFile end
+                    row.nights=row.nights+1
+                    if isPresent(code)then row.present=row.present+1;if late then row.late=row.late+1 end
+                    elseif code=='ABSENT'then row.absent=row.absent+1
+                    else row.declined=row.declined+1 end
                 end
             end
         end
@@ -416,20 +448,43 @@ function V.Overview(filter,weeks,now)
     end)
     return rows
 end
--- The last nights of one person in the same window (newest first): night, rating, flags.
+-- The last nights of one person in the same window (newest first): night, rating, flags. A received night names its organizer.
 function V.PersonNights(key,filter,weeks,now,limit)
     now=now or A.Now();weeks=weeks or V.OVERVIEW_WEEKS
     local since=now-weeks*7*DAY;local who=nameKey(key or'');local out={}
-    for _,night in ipairs(V.List())do
-        if night.finish and night.begin>=since and matches(night,filter)and counted(night)then
-            for at,p in pairs(night.people)do
-                if nameKey(at)==who and not p.lead then
-                    local code,late,left=V.Rate(night,p);if code then out[#out+1]={night=night,code=code,late=late,left=left}end
-                end
+    local list=windowNights(filter,since)
+    table.sort(list,function(a,b)
+        if a.night.begin~=b.night.begin then return a.night.begin>b.night.begin end
+        return a.night.eventID>b.night.eventID
+    end)
+    for _,entry in ipairs(list)do
+        local night=entry.night
+        for at,p in pairs(night.people)do
+            if nameKey(at)==who and(entry.leads or not p.lead)then
+                local code,late,left=rateOf(night,p);if code then out[#out+1]={night=night,code=code,late=late,left=left}end
             end
         end
     end
     while#out>(limit or 12)do out[#out]=nil end
+    return out
+end
+-- The finished nights of guild events that may be shared: scope GUILD of the guild matched by the function, begun within the
+-- window, with somebody besides the organizer seen. Each person is listed with the final rating (after a correction); people
+-- without a rating are left out. Nothing of arrival, departure or the plan.
+function V.ShareNights(matchGuild,now)
+    now=now or A.Now();local since=now-V.OVERVIEW_WEEKS*7*DAY;local out={}
+    if not V.store or now<=0 or type(matchGuild)~='function'then return out end
+    for _,id in ipairs(sortedKeys(V.store.nights))do
+        local night=V.store.nights[id]
+        if night.finish and night.scope=='GUILD'and night.scopeGuild and matchGuild(night.scopeGuild)and night.begin>=since and night.startsAt>=since and counted(night)then
+            local people={}
+            for _,key in ipairs(sortedKeys(night.people))do
+                local p=night.people[key];local code=V.Rate(night,p)
+                if code then people[#people+1]={key=nameKey(key),name=p.name,classFile=p.classFile,code=code,guest=p.guest==true,lead=p.lead==true}end
+            end
+            out[#out+1]={id=id,startsAt=night.startsAt,begin=night.begin,activity=night.activity,people=people}
+        end
+    end
     return out
 end
 -- Teams of the saved nights (id, name), for the filter.
