@@ -372,6 +372,8 @@ function S.applyRoute(route)
         U.SetAddonView(route.selection or U.addonIndex or 1)
     elseif section == 'rivalry' then
         U.SetRivalryView(route.view, route.selection)
+    elseif section == 'planner' and U.SetPlannerView then
+        U.SetPlannerView(subview)
     elseif section == 'guild' then
         U.SetGuildView(route.view)
     end
@@ -736,6 +738,9 @@ function U.CloseDialogs()
         'activityDetails',
         'activityArchive',
         'activityArchiveConfirm',
+        'plannerConfirm',
+        'plannerTeamDialog',
+        'plannerPersonDialog',
         'socialDiary',
         'notificationInbox',
         'pvpPreview',
@@ -831,6 +836,9 @@ local function makeModal(dialog)
             'activityDetails',
             'activityArchive',
             'activityArchiveConfirm',
+            'plannerConfirm',
+            'plannerTeamDialog',
+            'plannerPersonDialog',
             'socialDiary',
             'notificationInbox',
             'pvpPreview',

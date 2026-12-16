@@ -87,6 +87,18 @@ function U.InviteConfirmedParticipants(all)
             end
         end
     end
+    -- Confirmed entries (players without an application): same limits, one click each.
+    local entries={};if e.places then if all then entries=S.ConfirmedPlaces(e)elseif U.activityPlaceKey then local _,pl=S.FindPlace(e,U.activityPlaceKey);if pl and pl.state=='CONFIRMED'then entries[1]={key=U.activityPlaceKey,place=pl}end end end
+    for _,entry in ipairs(entries)do
+        if e.status=='OPEN'and e.endsAt>A.Now()and not A.GroupMembers()[entry.key]then
+            if all and sent>=free then skipped=skipped+1
+            else
+                local c=Z.db.contacts[entry.key];local ok,why
+                if c and not Z.db.blocked[entry.key]and Z.IsOnline(entry.key)then ok,why=A.Invite(c.target)else ok,why=A.InviteName(entry.place.name)end
+                if ok then sent=sent+1 else failed=failed+1;last=why end
+            end
+        end
+    end
     local text=all and Z.T('%d invitations sent; %d failed.',sent,failed)or sent>0 and tr('Invitation submitted; awaiting response.')or tr(last or'Inviting is temporarily unavailable.')
     if all and not state.canInvite then text=tr('You do not have permission to invite.')
     elseif skipped>0 then text=text..' '..(raid and tr('The raid is full.')or Z.T('Only %d free places. Convert the group to a raid to invite more.',free))end
@@ -119,7 +131,7 @@ function U.OpenActivity(key)
     if Z.db.blocked[r.owner]then return N.Fail('target-unavailable')end
     if U.activityDetailKey==key and U.activityDetails:IsShown()then U.RefreshActivityDetails();return true end
     if N.UnsavedInput()then return N.Fail('unsaved-input')end
-    U.CloseDialogs();U.activityDetailKey=key;U.activityParticipantKey=nil;U.activityWhisperId=nil;U.activityDetailNote:SetText('')
+    U.CloseDialogs();U.activityDetailKey=key;U.activityParticipantKey=nil;U.activityPlaceKey=nil;U.activityWhisperId=nil;U.activityDetailNote:SetText('')
     U.activityDetailRole:SetText(Z.Logic.Role(Z.db.roles)or'DAMAGER')
     if r.kind=='EVENT'and not r.own then S.Query(r.owner,r.id)elseif r.kind=='PVP'and not r.own then Z.PvPHelp.RequestDetails(r.owner,r.id)end
     U.activityDetails:Show();U.RefreshActivityDetails()
@@ -226,6 +238,7 @@ function U.RefreshActivityDetails()
     U.activityWaitlist:SetShown(r.own and r.kind=='EVENT')
     U.activityInvite:SetShown(r.own and r.kind=='EVENT')
     U.activityInviteAll:SetShown(r.own and r.kind=='EVENT')
+    U.activityPlaceAdd:SetShown(r.own and r.kind=='EVENT')
     if not r.own then
         U.activityJoin:SetEnabled(actionState.join)
         U.activityWithdraw:SetEnabled(actionState.withdraw)
@@ -235,16 +248,33 @@ function U.RefreshActivityDetails()
     U.activityArchiveAction:SetEnabled(actionState.archive)
     U.activityArchiveAction:SetText(tr(r.kind=='EVENT'and'Cancel event'or'Archive activity'))
     local source=r.kind=='EVENT'and e.participants or r.kind=='QUEST'and Z.db.questInterests[r.id]or r.kind=='PVP'and e.responses or Z.db.interests[r.id]
-    local people={};local keys={};for key in pairs(source or{})do keys[#keys+1]=key end;table.sort(keys)
-    for _,key in ipairs(keys)do local p=source[key];local who=key;local c=Z.db.contacts[key]
-        local name=c and c.target or r.kind=='EVENT'and p.target or key
-        local rating=U.PlayerRating(name)
-        local tail=' · '..(r.kind=='EVENT'and S.StateLabel(p.state)or Z.Locale.State(p.state))..(r.kind=='EVENT'and p.via and' · '..Z.T('Handed over by %s',Z.db.contacts[p.via]and Z.db.contacts[p.via].target or p.via)or'')..'\n'..(p.role and Z.Locale.Role(p.role)or'')
-        -- The private rating: stars (red mark for 1-2 stars) behind the name, stars and comment on hover.
-        people[#people+1]={selected=key==U.activityParticipantKey,text=name..U.RatingRowText(rating,true)..tail,display=rating and U.RatingDisplay(name,rating,tail)or nil,tooltip=rating and U.RatingTipText(rating)or nil,height=44,click=function()
-            U.SelectActivityParticipant(who)
-        end}
+    local people={};local entries={}
+    if r.kind=='EVENT'then for _,item in ipairs(S.OrderedPeople(e))do if item.kind~='ORG'then entries[#entries+1]=item end end
+    else local keys={};for key in pairs(source or{})do keys[#keys+1]=key end;table.sort(keys);for _,key in ipairs(keys)do entries[#entries+1]={kind='PART',key=key}end end
+    local place
+    if U.activityPlaceKey and not(e and e.places and S.FindPlace(e,U.activityPlaceKey))then U.activityPlaceKey=nil end
+    for _,item in ipairs(entries)do
+        if item.kind=='SUG'then
+            local name=item.name
+            people[#people+1]={text=tr('Substitute')..': '..name..' · '..Z.Locale.Role(item.role)..'\n'..tr('Click to reserve a place'),height=44,click=function()local ok,why=S.UseSubstitute(r.id,name);U.Message(ok and tr('Scheduled change saved.')or tr(why));U.RefreshActivityDetails()end}
+        elseif item.kind=='PLACE'then
+            local key,pl=item.key,item.data;if key==U.activityPlaceKey then place=pl end
+            local line=S.StateLabel(pl.state)..' · '..tr('No application')..(pl.from=='GUEST'and' · '..tr('Guest')or'')..' · '..Z.Locale.Role(pl.role)
+            people[#people+1]={selected=key==U.activityPlaceKey,text=pl.name..'\n'..line,display=U.ColoredName(pl.name,pl.classFile)..'\n'..Z.Kit.Paint('dim',line),height=44,click=function()
+                U.activityPlaceKey=key;U.activityParticipantKey=nil;U.RefreshActivityDetails()
+            end}
+        else
+            local key=item.key;local p=source[key];local who=key;local c=Z.db.contacts[key]
+            local name=c and c.target or r.kind=='EVENT'and p.target or key
+            local rating=U.PlayerRating(name)
+            local tail=' · '..(r.kind=='EVENT'and S.StateLabel(p.state)or Z.Locale.State(p.state))..(r.kind=='EVENT'and p.via and' · '..Z.T('Handed over by %s',Z.db.contacts[p.via]and Z.db.contacts[p.via].target or p.via)or'')..'\n'..(p.role and Z.Locale.Role(p.role)or'')
+            -- The private rating: stars (red mark for 1-2 stars) behind the name, stars and comment on hover.
+            people[#people+1]={selected=key==U.activityParticipantKey,text=name..U.RatingRowText(rating,true)..tail,display=rating and U.RatingDisplay(name,rating,tail)or nil,tooltip=rating and U.RatingTipText(rating)or nil,height=44,click=function()
+                U.SelectActivityParticipant(who)
+            end}
+        end
     end
+    if r.kind=='EVENT'and e.places then U.activityPlaceAdd:SetEnabled((e.status=='OPEN'or e.status=='DRAFT')and e.startsAt>A.Now())end
     -- Whisper requests stand below the ZENIAL applicants (only the own live group has them).
     local whisper
     if r.kind=='LIVE'and W then
@@ -263,6 +293,16 @@ function U.RefreshActivityDetails()
         return
     end
     U.activityReject:SetText(tr('Decline'))
+    if place then
+        -- An entered player: confirm, waitlist, or remove the entry.
+        U.activityReject:SetText(tr('Remove'))
+        U.activityAccept:SetText(tr('Confirm participant'))
+        U.activityAccept:SetEnabled(S.CanPlaceDecide(r.id,U.activityPlaceKey,'CONFIRMED')==true)
+        U.activityWaitlist:SetEnabled(S.CanPlaceDecide(r.id,U.activityPlaceKey,'WAITLIST')==true)
+        U.activityReject:SetEnabled((e.status=='OPEN'or e.status=='DRAFT')and e.startsAt>A.Now())
+        U.activityInvite:SetEnabled(false);U.activityInviteAll:SetEnabled(#S.ConfirmedPlaces(e)>0 and e.status=='OPEN')
+        return
+    end
     local p=source and source[U.activityParticipantKey]
     local ready=false
     if p and not Z.db.blocked[U.activityParticipantKey]then
@@ -276,6 +316,7 @@ function U.RefreshActivityDetails()
         U.activityWaitlist:SetEnabled(S.CanDecide(r.id,U.activityParticipantKey,'WAITLIST',U.activityParticipantRevision)==true)
         U.activityInvite:SetEnabled(canInviteParticipant(r,e,p,U.activityParticipantKey,U.activityParticipantRevision)==true)
         for key,participant in pairs(e.participants)do if canInviteParticipant(r,e,participant,key,participant.revision)then U.activityInviteAll:SetEnabled(true);break end end
+        if e.status=='OPEN'and#S.ConfirmedPlaces(e)>0 then U.activityInviteAll:SetEnabled(true)end
     else U.activityAccept:SetEnabled(ready and true or false);U.activityReject:SetEnabled(ready and true or false);U.activityWaitlist:SetEnabled(false)end
     U.activityAccept:SetText(tr(r.kind=='EVENT'and'Confirm participant'or r.kind=='PVP'and'Invite'or'Accept & invite'))
 end
@@ -284,7 +325,7 @@ function U.SelectActivityParticipant(key)
     local e=r.kind=='EVENT'and S.GetOwned(r.id)or r.data
     local source=r.kind=='EVENT'and e and e.participants or r.kind=='QUEST'and Z.db.questInterests[r.id]or r.kind=='PVP'and e and e.responses or Z.db.interests[r.id]
     local p=source and source[key];if not p then return end
-    U.activityParticipantKey=key;U.activityParticipantRevision=p.revision;U.activityWhisperId=nil
+    U.activityParticipantKey=key;U.activityPlaceKey=nil;U.activityParticipantRevision=p.revision;U.activityWhisperId=nil
     if r.kind=='EVENT'then Z.Notifications.Read('schedule:'..Z.me.key..':'..r.id..':'..key)
     elseif r.kind=='LIVE'or r.kind=='QUEST'then Z.Logic.MarkApplicationsRead(Z.db,r.kind=='QUEST'and'quest'or'group',r.id,key)end
     if r.kind=='LIVE'or r.kind=='QUEST'then Z.Notifications.Read('application:'..(r.kind=='QUEST'and'quest'or'group')..':'..r.id..':'..key)end
@@ -324,6 +365,12 @@ function U.DecideActivity(decision)
         if decision=='CONFIRMED'then U.InviteWhisperRequest(U.activityWhisperId)else U.RemoveWhisperRequest(U.activityWhisperId)end
         U.RefreshActivityDetails();return
     end
+    if r and r.own and r.kind=='EVENT'and U.activityPlaceKey then
+        local ok,why
+        if decision=='DECLINED'then ok,why=S.PlaceRemove(r.id,U.activityPlaceKey);if ok then U.activityPlaceKey=nil end
+        else ok,why=S.PlaceDecide(r.id,U.activityPlaceKey,decision)end
+        U.Message(ok and tr('Scheduled change saved.')or tr(why));U.RefreshActivityDetails();return
+    end
     if not r or not r.own or not U.activityParticipantKey or Z.db.blocked[U.activityParticipantKey]then return end
     if r.kind=='EVENT'then
         local ok,why=S.Decide(r.id,U.activityParticipantKey,decision,U.activityParticipantRevision)
@@ -362,6 +409,7 @@ function U.CreateActivityDetails(helpers)
     U.activityInvite=H.button(f,tr('Invite'),224,-512,196,function()U.InviteConfirmedParticipants(false)end)
     U.activityInviteAll=H.button(f,tr('Invite all confirmed'),224,-480,196,function()U.InviteConfirmedParticipants(true)end)
     U.activityEdit=H.button(f,tr('Edit'),432,-512,202,function()U.EditActivity()end)
+    U.activityPlaceAdd=H.button(f,tr('Enter player'),432,-480,202,function()local r=current();if r and r.own and r.kind=='EVENT'then U.OpenPlannerPlace(r.id)end end);U.activityPlaceAdd:Hide()
     U.activityDiary=H.button(f,tr('Social diary'),16,-480,196,function()U.ActivityDiary(U.activityDetailKey)end)
     H.button(f,tr('Close'),16,-512,196,function()f:Hide()end)
     H.makeModal(f);f:Hide()

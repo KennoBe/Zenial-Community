@@ -10,8 +10,9 @@ local SUBVIEWS={
     profile={public=true,characters=true,display=true,network=true},
     rivalry={overview=true,rivals=true},
     guild={overview=true,members=true,appointments=true,activity=true,help=true},
+    planner={appointments=true,teams=true},
 }
-local DEFAULT_SUBVIEW={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview"}
+local DEFAULT_SUBVIEW={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview",planner="appointments"}
 local function text(v,max)return type(v)=="string"and#v<=max and not v:find("[%z\1-\31\127|]")and v or""end
 local function copyDraft(raw)
     local out={};if type(raw)~="table"then return out end
@@ -145,7 +146,7 @@ function S.Initialize(root,characterKey,legacy)
             end
         end
     end
-    ui.characters[characterKey]=ui.characters[characterKey]or{section="today",memberStatus="ALL",subviews={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview"},drafts={}}
+    ui.characters[characterKey]=ui.characters[characterKey]or{section="today",memberStatus="ALL",subviews={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview",planner="appointments"},drafts={}}
     ui.characters[characterKey].section="today"
     if L.Int(now,1,4102444800)then ui.characters[characterKey].seenAt=now end
     ui.characters[characterKey].questCategories=ui.characters[characterKey].questCategories or{}

@@ -1,7 +1,7 @@
 ZenialCommunity = ZenialCommunity or {}
 -- The TOC is the source of truth. The fallback is only used when the client
 -- cannot report metadata and must equal the TOC (test_addon_version.lua).
-local FALLBACK_VERSION = "6.17.0-alpha.4"
+local FALLBACK_VERSION = "6.17.0-alpha.5"
 local function tocVersion()
     local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
     if type(get) ~= "function" then return nil end
@@ -289,6 +289,7 @@ function L.Load(raw)
     -- The private planner owns validation and preserves unsupported schemas.
     if raw.materialPlans~=nil then d.materialPlans=raw.materialPlans end
     if raw.scheduledGroups~=nil then d.scheduledGroups=raw.scheduledGroups end
+    if raw.plannerTeams~=nil then d.plannerTeams=raw.plannerTeams end
     for _,name in ipairs({"tradeStore","favorites","privateNotes","craftOrders","craftOrderOps","craftOrderHistory"})do if type(raw[name])=="table"then d[name]=raw[name]end end
     if type(raw.groupTemplates)=="table"then d.groupTemplates=raw.groupTemplates end
     return d

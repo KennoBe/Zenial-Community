@@ -36,8 +36,8 @@ end
 local EVENTS={DRAFT=true,OPEN=true,CANCELLED=true,FINISHED=true}
 local APPS={NONE=true,REQUESTED=true,CONFIRMED=true,WAITLIST=true,DECLINED=true,WITHDRAWN=true}
 local REASONS={OK=true,STALE=true,FULL=true,CLOSED=true,MISSING=true,CHANGED=true,PRIVACY=true}
-local STATE_EN={DRAFT='Draft',OPEN='Open',CANCELLED='Cancelled',FINISHED='Finished',NONE='No application',REQUESTED='Requested',CONFIRMED='Confirmed',WAITLIST='Waitlisted',DECLINED='Declined',WITHDRAWN='Withdrawn'}
-local STATE_DE={DRAFT='Entwurf',OPEN='Offen',CANCELLED='Abgesagt',FINISHED='Beendet',NONE='Keine Anmeldung',REQUESTED='Angefragt',CONFIRMED='Bestätigt',WAITLIST='Ersatzbank',DECLINED='Abgelehnt',WITHDRAWN='Zurückgezogen'}
+local STATE_EN={DRAFT='Draft',OPEN='Open',CANCELLED='Cancelled',FINISHED='Finished',NONE='No application',REQUESTED='Requested',CONFIRMED='Confirmed',WAITLIST='Waitlisted',DECLINED='Declined',WITHDRAWN='Withdrawn',RESERVED='Reserved'}
+local STATE_DE={DRAFT='Entwurf',OPEN='Offen',CANCELLED='Abgesagt',FINISHED='Beendet',NONE='Keine Anmeldung',REQUESTED='Angefragt',CONFIRMED='Bestätigt',WAITLIST='Ersatzbank',DECLINED='Abgelehnt',WITHDRAWN='Zurückgezogen',RESERVED='Vorgemerkt'}
 function S.StateLabel(state)return(Z.Locale.isGerman and STATE_DE[state]or STATE_EN[state])or Z.T('Unknown')end
 function S.DeliveryLabel(value)
     local labels={saved='Saved state',unknown='Unknown',querying='Verification in progress',offline='No direct route',pending='Awaiting organizer response',queued='Queued operation',verified='Verified with organizer',blocked='Blocked',unconfirmed='No confirmed response',deposited='Left with a participant; the organizer has not seen it yet',OK='Verified with organizer',STALE='Event changed; request rejected',FULL='Application limit reached',CLOSED='Registration closed',MISSING='Event unavailable',CHANGED='Scheduled event changed; apply again',PRIVACY='Publication withdrawn'}
@@ -49,6 +49,19 @@ local function id(v)return L.Text(v,32)and v:match('^%d+%.%d+$')~=nil end
 local function token(owner,eventID)return owner..':'..eventID end
 S.Token=token
 local function validRole(value)return value=='TANK'or value=='HEALER'or value=='DAMAGER'end
+-- Entries (places): players the organizer put on an event who have no application (no ZENIAL, or not applied yet). They stay
+-- with the organizer: nothing about them is ever sent; others only see fewer free places in the counts. Key = identity.
+local PLACE_STATES={RESERVED=true,CONFIRMED=true,WAITLIST=true,DECLINED=true}
+local PLACE_COUNTS={RESERVED=true,CONFIRMED=true}
+S.MAX_PLACES=40
+local function classToken(v)return v==nil or type(v)=='string'and#v<=16 and v:match('^%u[%u_]*$')~=nil end
+local function cleanPlace(key,p,owner)
+    if not L.ValidIdentityKey(key)or key==owner or type(p)~='table'or not L.Text(p.name,113)then return nil end
+    local _,full=L.Identity(p.name);if not full or not classToken(p.classFile)or not validRole(p.role)or not PLACE_STATES[p.state]then return nil end
+    if p.from=='TEAM'then if p.kind~='CORE'and p.kind~='SUB'then return nil end
+    elseif p.from~='GUEST'or p.kind~=nil then return nil end
+    return{name=full,classFile=p.classFile,role=p.role,state=p.state,from=p.from,kind=p.kind}
+end
 local function roles(r)return type(r)=='table'and L.Int(r.TANK,0,40)and L.Int(r.HEALER,0,40)and L.Int(r.DAMAGER,0,40)and r.TANK+r.HEALER+r.DAMAGER>=1 and r.TANK+r.HEALER+r.DAMAGER<=40 end
 local function usedCounts(used,slots)
     if used==nil then return true end
@@ -121,9 +134,23 @@ function S.Normalize(raw,owner)
         n=n+1
         if n>S.MAX_EVENTS or not validOwned(key,e,owner)then reject('owned:'..tostring(key),e)
         else
-            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.guildCalendar=S.CleanCalendarRef(e.guildCalendar);row.withdrawn=e.withdrawn==true or nil;row.guildWithdrawn=e.guildWithdrawn==true or nil;row.participants={}
+            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.guildCalendar=S.CleanCalendarRef(e.guildCalendar);row.withdrawn=e.withdrawn==true or nil;row.guildWithdrawn=e.guildWithdrawn==true or nil;row.participants={};row.teamID=id(e.teamID)and e.teamID or nil;row.places={}
             local m=0;for peer,p in pairs(e.participants)do m=m+1
                 if m>S.MAX_ENTRIES or not validParticipant(e,peer,p,owner)then reject('owned:'..key..':'..tostring(peer),p)else row.participants[peer]=cleanParticipant(p)end
+            end
+            -- Entries: each one on its own; one that doubles an application, exceeds the limits or overbooks a role is dropped.
+            local keys={};for peer in pairs(type(e.places)=='table'and e.places or{})do keys[#keys+1]=peer end;table.sort(keys)
+            local placed=0;for i,peer in ipairs(keys)do
+                local clean=i<=S.MAX_PLACES and cleanPlace(peer,e.places[peer],owner)
+                local taken=row.participants[peer]
+                if clean and not(taken and activeApp(taken))and placed+S.ActiveCount(row)<S.MAX_PARTICIPANTS then row.places[peer]=clean;placed=placed+1
+                else reject('owned:'..key..':E:'..tostring(peer),e.places[peer])end
+            end
+            -- Who was reserved as a core player when the event was made (local only, bounded).
+            row.teamCore={};if row.teamID and type(e.teamCore)=='table'then local n=0;for k,v in pairs(e.teamCore)do if v==true and type(k)=='string'and L.ValidIdentityKey(k)and n<S.MAX_PLACES then row.teamCore[k]=true;n=n+1 end end end
+            local counted=S.Counts(row)
+            for i=#keys,1,-1 do local p=row.places[keys[i]]
+                if p and PLACE_COUNTS[p.state]and counted[p.role]>row.roleSlots[p.role]then counted[p.role]=counted[p.role]-1;reject('owned:'..key..':E:'..tostring(keys[i]),p);row.places[keys[i]]=nil end
             end
             local over=false;for role,amount in pairs(S.Counts(row))do if amount>row.roleSlots[role]then over=true end end
             local live=S.Published(row)and e.status=='OPEN'
@@ -147,7 +174,7 @@ function S.Normalize(raw,owner)
         n=n+1
         if n>S.MAX_TEMPLATES or type(p)~='table'or not id(key)or p.id~=key or not header(p.base)or p.base.ownerKey~=owner or not T.Valid(p.localCivil)or not L.Int(p.nextIndex,1,520)
             or(p.organizerRole~=''and not validRole(p.organizerRole))then reject('templates:'..tostring(key),p)
-        else out.templates[key]={id=key,base=snapshot(p.base),localCivil={year=p.localCivil.year,month=p.localCivil.month,day=p.localCivil.day,hour=p.localCivil.hour,min=p.localCivil.min,sec=p.localCivil.sec or 0},nextIndex=p.nextIndex,organizerRole=p.organizerRole}end
+        else out.templates[key]={id=key,base=snapshot(p.base),localCivil={year=p.localCivil.year,month=p.localCivil.month,day=p.localCivil.day,hour=p.localCivil.hour,min=p.localCivil.min,sec=p.localCivil.sec or 0},nextIndex=p.nextIndex,organizerRole=p.organizerRole,teamID=id(p.teamID)and p.teamID or nil}end
     end
     n=0;for key,r in pairs(type(raw.reminded)=='table'and raw.reminded or{})do
         n=n+1
@@ -195,7 +222,18 @@ end
 function S.Counts(e)
     local used={TANK=0,HEALER=0,DAMAGER=0}
     if e.organizerRole and used[e.organizerRole]then used[e.organizerRole]=1 end
-    for _,p in pairs(e.participants or{})do if p.state=='CONFIRMED'then used[p.role]=used[p.role]+1 end end;return used
+    for _,p in pairs(e.participants or{})do if p.state=='CONFIRMED'then used[p.role]=used[p.role]+1 end end
+    for _,p in pairs(e.places or{})do if PLACE_COUNTS[p.state]and used[p.role]then used[p.role]=used[p.role]+1 end end;return used
+end
+-- The entry of a person: by the key it was made under, otherwise by the name (a contact may have been added since).
+function S.FindPlace(e,key)
+    local places=e.places;if not places or not key then return nil end
+    if places[key]then return key,places[key]end
+    for at,p in pairs(places)do if Z.ResolvePeerKey(p.name)==key then return at,p end end
+end
+function S.PlaceCount(e,except)
+    local n=0;local skip=except and S.FindPlace(e,except)
+    for at in pairs(e.places or{})do if at~=skip then n=n+1 end end;return n
 end
 function S.GetOwned(eventID)return S.store and S.store.owned[eventID]end
 function S.ActiveCount(e)local n=0;for _,p in pairs(e.participants or{})do if activeApp(p)then n=n+1 end end;return n end
@@ -217,10 +255,19 @@ function S.Create(input)
         if not GS or not L.Text(scopeGuild,64)or not GS.Matches(scopeGuild)then return nil,'Scheduled event fields are invalid.'end
         scope='GUILD'
     elseif input.scope~=nil and input.scope~='ALL'then return nil,'Scheduled event fields are invalid.'end
+    if input.teamID~=nil and not id(input.teamID)then return nil,'Scheduled event fields are invalid.'end
     if count(S.store.owned)>=S.MAX_EVENTS then return nil,'Scheduled storage is full (100 events). Wait for archive cleanup.'end
     local eventID=L.NextID(Z.db,A.Now());local now=A.Now();local e={id=eventID,ownerKey=Z.me.key,revision=1,contentRevision=1,status='DRAFT',activity=L.ActivityID(input.activity),startsAt=input.startsAt,endsAt=input.startsAt+input.duration*60,
-        roleSlots={TANK=input.roleSlots.TANK,HEALER=input.roleSlots.HEALER,DAMAGER=input.roleSlots.DAMAGER},note=input.note or'',organizerRole=ownRole,createdAt=now,updatedAt=now,public=false,templateID='',participants={},scope=scope,scopeGuild=scopeGuild}
-    S.store.owned[eventID]=e;changed();return eventID
+        roleSlots={TANK=input.roleSlots.TANK,HEALER=input.roleSlots.HEALER,DAMAGER=input.roleSlots.DAMAGER},note=input.note or'',organizerRole=ownRole,createdAt=now,updatedAt=now,public=false,templateID='',participants={},places={},scope=scope,scopeGuild=scopeGuild}
+    -- A fixed team: its core players get a reserved place. Too few places for a role: nothing is created. A team that is gone
+    -- (a weekly series outlives it) gives an event without places and a notice.
+    local notice
+    if input.teamID then
+        local ok,why,missing=S.SeedTeam(e,input.teamID)
+        if not ok then return nil,why end
+        if missing then notice=missing end
+    end
+    S.store.owned[eventID]=e;changed();return eventID,notice
 end
 local function pushAll(e)
     for key in pairs(e.participants)do local tok=token(key,e.id);S.pushAt[tok]=0;S.pushAttempts[tok]=0 end
@@ -234,10 +281,16 @@ function S.Edit(eventID,input,expectedRevision,byContent)
     -- Validate with the same creation rules before changing the existing record.
     if type(input)~='table'or not L.Text(input.activity,64)or not L.Text(input.note or'',192,true)or not roles(input.roleSlots)or not L.Int(input.startsAt,A.Now()+1,A.Now()+S.HORIZON)
         or not L.Int(input.duration,15,480)or input.startsAt+input.duration*60>4102444799 or(input.organizerRole~=''and not validRole(input.organizerRole))or input.organizerRole~=''and input.roleSlots[input.organizerRole]<1 then return false,'Scheduled event fields are invalid.'end
+    -- Reserved and confirmed entries keep their places: a smaller number of places than they hold is refused.
+    local held={TANK=0,HEALER=0,DAMAGER=0};if input.organizerRole~=''then held[input.organizerRole]=1 end
+    for _,p in pairs(e.places or{})do if PLACE_COUNTS[p.state]then held[p.role]=held[p.role]+1 end end
+    for role,amount in pairs(held)do if amount>input.roleSlots[role]then return false,'Fewer places than reserved players. Release reserved places first.'end end
     local ok,why=bump(e,true);if not ok then return false,why end
     e.activity=L.ActivityID(input.activity);e.startsAt=input.startsAt;e.endsAt=input.startsAt+input.duration*60;e.note=input.note or'';e.roleSlots={TANK=input.roleSlots.TANK,HEALER=input.roleSlots.HEALER,DAMAGER=input.roleSlots.DAMAGER};e.organizerRole=input.organizerRole
     -- An edited event leaves its weekly template: the template keeps the old time and would otherwise generate the next weeks from it.
     e.templateID=''
+    -- Applications must be confirmed again; so are the confirmed entries (they keep their place as reserved ones).
+    for _,p in pairs(e.places or{})do if p.state=='CONFIRMED'then p.state='RESERVED'end end
     invalidateApps(e,'CHANGED');return true
 end
 -- A guild event needs neither the public discovery switch nor the public network: the visible profile and the guild.
@@ -257,7 +310,7 @@ function S.Publish(eventID)
 end
 function S.Cancel(eventID,expectedRevision)
     local e=S.GetOwned(eventID);if not e or not editable()or e.revision~=expectedRevision or(e.status~='DRAFT'and e.status~='OPEN')then return false,'Scheduled event changed or is closed.'end
-    local ok,why=bump(e,true);if not ok then return false,why end;e.status='CANCELLED';invalidateApps(e,'CLOSED');return true
+    local ok,why=bump(e,true);if not ok then return false,why end;e.status='CANCELLED';e.places={};invalidateApps(e,'CLOSED');return true
 end
 function S.DeleteDraft(eventID)
     local e=S.GetOwned(eventID);if e and e.status=='DRAFT'and not next(e.participants)then dropOwned(eventID);changed();return true end;return false,'Only unused private drafts can be deleted.'
@@ -267,7 +320,7 @@ function S.SaveTemplate(eventID)
     if not e or not editable()or not civil then return nil,'Local time conversion is unavailable.'end
     if e.templateID~=''and S.store.templates[e.templateID]then return e.templateID end
     if count(S.store.templates)>=S.MAX_TEMPLATES then return nil,'No more than twenty recurrence templates.'end
-    local key=L.NextID(Z.db,A.Now());S.store.templates[key]={id=key,base=snapshot(e),localCivil=civil,organizerRole=e.organizerRole,nextIndex=1};e.templateID=key;changed();return key
+    local key=L.NextID(Z.db,A.Now());S.store.templates[key]={id=key,base=snapshot(e),localCivil=civil,organizerRole=e.organizerRole,nextIndex=1,teamID=e.teamID};e.templateID=key;changed();return key
 end
 function S.Preview(templateID,amount)
     local p=S.store and S.store.templates[templateID];if not p or not L.Int(amount,1,4)then return nil,'Choose one to four upcoming instances.'end
@@ -288,13 +341,14 @@ function S.Generate(templateID,proposal)
     local current,why=S.Preview(templateID,#proposal);if not current then return nil,why end
     for i,row in ipairs(current)do if type(proposal[i])~='table'or row.startsAt~=proposal[i].startsAt or row.index~=proposal[i].index then return nil,'Recurrence preview changed. Review it again.'end end
     if count(S.store.owned)+#current>S.MAX_EVENTS then return nil,'Scheduled storage is full (100 events). Wait for archive cleanup.'end
-    local p=S.store.templates[templateID];local created={}
+    local p=S.store.templates[templateID];local created,notice={}
     for _,row in ipairs(current)do
-        local eventID,reason=S.Create({activity=p.base.activity,startsAt=row.startsAt,duration=(p.base.endsAt-p.base.startsAt)/60,roleSlots=p.base.roleSlots,note=p.base.note,organizerRole=p.organizerRole,scope=p.base.scope,scopeGuild=p.base.scopeGuild})
+        local eventID,reason=S.Create({activity=p.base.activity,startsAt=row.startsAt,duration=(p.base.endsAt-p.base.startsAt)/60,roleSlots=p.base.roleSlots,note=p.base.note,organizerRole=p.organizerRole,scope=p.base.scope,scopeGuild=p.base.scopeGuild,teamID=p.teamID})
         if not eventID then for _,key in ipairs(created)do S.store.owned[key]=nil end;return nil,reason end
+        notice=notice or reason
         S.store.owned[eventID].templateID=templateID;created[#created+1]=eventID
     end
-    p.nextIndex=current[#current].index+1;changed();return created
+    p.nextIndex=current[#current].index+1;changed();return created,notice
 end
 function S.GenerateAndPublish(templateID,proposal)
     local template=S.store and S.store.templates[templateID]
@@ -306,7 +360,7 @@ function S.GenerateAndPublish(templateID,proposal)
         for _,created in ipairs(keys)do dropOwned(created)end
         template.nextIndex=previous;changed();return nil,reason
     end end
-    return keys
+    return keys,why
 end
 local function headerFields(e,state)
     return{e.id,e.revision,e.contentRevision,state or e.status,e.activity,e.startsAt,e.endsAt,e.roleSlots.TANK,e.roleSlots.HEALER,e.roleSlots.DAMAGER,e.note or''}
@@ -576,7 +630,7 @@ local function receiveAction(key,f)
     if e.status~='OPEN'or not S.Published(e)or not S.EnabledFor(e)or A.Now()>=e.endsAt or f[7]=='APPLY'and A.Now()>=e.startsAt
         or f[7]=='APPLY'and e.scope=='GUILD'and not Z.GuildSchedule.Matches(e.scopeGuild)then sendStatus(e,key,f[9],'CLOSED');return true end -- an organizer who left the guild takes no new applications
     -- 40 places for active applications; every entry, also a withdrawn or declined one, counts against a separate higher limit (the entries carry the protection against repeated requests).
-    if not p and count(e.participants)>=S.MAX_ENTRIES or f[7]=='APPLY'and not(p and activeApp(p))and S.ActiveCount(e)>=S.MAX_PARTICIPANTS then sendStatus(e,key,f[9],'FULL');return true end
+    if not p and count(e.participants)>=S.MAX_ENTRIES or f[7]=='APPLY'and not(p and activeApp(p))and S.ActiveCount(e)+S.PlaceCount(e,key)>=S.MAX_PARTICIPANTS then sendStatus(e,key,f[9],'FULL');return true end
     if not p and f[7]=='WITHDRAW'then sendStatus(e,key,f[9],'STALE');return true end
     -- A role without a place cannot be applied for (the applicant's own client checks this too).
     if f[7]=='APPLY'and(e.roleSlots[f[8]]or 0)<1 then sendStatus(e,key,f[9],'FULL');return true end
@@ -585,6 +639,15 @@ local function receiveAction(key,f)
     -- The nonces this member may still quote as proof of the last operation it saw accepted (ScheduledRelay.receiveStatement).
     if p.lastNonce and p.lastNonce~=f[9]then local list={p.lastNonce};for _,old in ipairs(p.proofs or{})do if#list<6 then list[#list+1]=old end end;p.proofs=list end
     p.state=f[7]=='APPLY'and'REQUESTED'or'WITHDRAWN';p.role=f[8];p.seq=seq;p.revision=math.min(MAX,p.revision+1);p.lastNonce=f[9];p.lastAction=f[7];p.lastContentRevision=content;p.reason='OK';p.via=nil;p.relayedAt=nil
+    -- A player with an entry who applies: the entry is taken up in the application (one place only).
+    if f[7]=='APPLY'then
+        local at,place=S.FindPlace(e,key)
+        if place then
+            e.places[at]=nil
+            local used=S.Counts(e)
+            if PLACE_COUNTS[place.state]and used[p.role]<e.roleSlots[p.role]then p.state='CONFIRMED'end
+        end
+    end
     sendStatus(e,key,f[9]);local tok=token(key,e.id);S.pushAt[tok]=A.Clock()+20;S.pushAttempts[tok]=1;notify(e,'SCHEDULE_APPLICATION',Z.me.key,key);return true
 end
 local function receiveStatus(key,route,f)
@@ -641,7 +704,7 @@ function S.PrivacyChanged()
         -- A guild event needs only consent and the visible profile (the public discovery switch is none of its business).
         local hidden=not Z.db.consent or not Z.db.visible
         for _,e in pairs(S.store.owned)do if e.status=='OPEN'and(e.scope~='GUILD'or hidden)then
-            local wasPublic=S.Published(e);e.status='CANCELLED';e.public=false;bump(e,true);invalidateApps(e,'PRIVACY')
+            local wasPublic=S.Published(e);e.status='CANCELLED';e.public=false;e.places={};bump(e,true);invalidateApps(e,'PRIVACY')
             -- A guild event takes its own field: an older version knows only "withdrawn" and would announce a blank public form of it.
             if wasPublic then if e.scope=='GUILD'then e.guildWithdrawn=true;guildEvents[#guildEvents+1]=e else e.withdrawn=true;withdrawn[#withdrawn+1]=e end end
         end end
@@ -795,5 +858,5 @@ function S.Tick()
     end
 end
 -- For ScheduledRelay.lua, which continues this module.
-S.internal={MAX=MAX,id=id,validRole=validRole,currentRoute=currentRoute,ensureFollow=ensureFollow,receiveAction=receiveAction,notify=notify,changed=changed,header=header,snapshot=snapshot}
+S.internal={MAX=MAX,id=id,validRole=validRole,bump=bump,activeApp=activeApp,count=count,editable=editable,placeStates=PLACE_STATES,placeCounts=PLACE_COUNTS,classToken=classToken,cleanPlace=cleanPlace,currentRoute=currentRoute,ensureFollow=ensureFollow,receiveAction=receiveAction,notify=notify,changed=changed,header=header,snapshot=snapshot}
 return S

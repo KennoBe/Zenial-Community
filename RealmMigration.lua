@@ -145,6 +145,7 @@ function Z.MigrateSurnameRealms(root,me,account)
                     if type(event)=="table"then
                         if map(event.ownerKey)~=event.ownerKey then ensure();event.ownerKey=map(event.ownerKey)end
                         keys(event.participants,ensure)
+                        keys(event.places,ensure)
                         for _,participant in pairs(type(event.participants)=="table"and event.participants or{})do if type(participant)=="table"and map(participant.via)~=participant.via then ensure();participant.via=map(participant.via)end end
                     end
                 end

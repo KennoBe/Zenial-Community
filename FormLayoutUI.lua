@@ -33,7 +33,7 @@ local function showSelection(shown)
 end
 function U.CaptureScheduledDraft()
     if not U.scheduledDate or U.activityStepBody~=U.scheduledEditor then return end
-    local d={editID=U.scheduledEditingID or'',revision=U.scheduledEditingRevision or 0,activity=U.scheduledActivity:GetText(),date=U.scheduledDate:GetText(),clock=U.scheduledClock:GetText(),duration=U.scheduledDuration:GetText(),organizerRole=U.scheduledOrganizerRole:GetText(),note=U.scheduledNote:GetText(),scope=U.scheduledScope:GetText(),calendar=U.scheduledCalendarCheck:GetChecked()==true}
+    local d={editID=U.scheduledEditingID or'',revision=U.scheduledEditingRevision or 0,activity=U.scheduledActivity:GetText(),date=U.scheduledDate:GetText(),clock=U.scheduledClock:GetText(),duration=U.scheduledDuration:GetText(),organizerRole=U.scheduledOrganizerRole:GetText(),note=U.scheduledNote:GetText(),scope=U.scheduledScope:GetText(),calendar=U.scheduledCalendarCheck:GetChecked()==true,team=U.scheduledTeam and U.scheduledTeam:GetText()or'NONE'}
     for role,f in pairs(U.scheduledSlots)do d[role]=f:GetText()end
     Z.UIState.ActivityInput('scheduled',d)
 end

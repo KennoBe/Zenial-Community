@@ -375,6 +375,18 @@ function S.createGroupsPage(f)
             makeModal = makeModal,
         }
     )
+    U.CreatePlannerTeams(U.pages[16], {
+        label = label,
+        button = button,
+        list = list,
+        rows = rows,
+        edit = edit,
+        selector = selector,
+        checkbox = checkbox,
+        panel = panel,
+        showControl = showControl,
+        makeModal = makeModal,
+    })
     U.groupOutgoingFrame = CreateFrame('Frame', nil, p)
     U.groupOutgoingFrame:SetPoint('TOPLEFT', 0, -36)
     U.groupOutgoingFrame:SetSize(856, 414)

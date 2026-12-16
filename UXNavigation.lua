@@ -99,6 +99,7 @@ local ROUTES = {
     -- Page 16 "Planner": the scheduled groups, below Activities in the sidebar.
     ['planner'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
     ['planner/appointments'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
+    ['planner/teams'] = r('planner', 'teams', 16, 'planner', 'teams'),
 }
 local KNOWN_SECTIONS = {}
 for key in pairs(ROUTES) do

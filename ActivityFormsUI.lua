@@ -224,6 +224,19 @@ local function layoutEvent()
         place(E.moreButton, LEFT, y, WIDTH, 26)
     end
     y = y - 26
+    -- Team: its own line, only when the player has teams and the event is new.
+    local team = U.scheduledTeam
+    local teamShown = team ~= nil and U.scheduledTeamAvailable == true
+    if team then
+        team.caption:SetShown(teamShown)
+        team:SetShown(teamShown)
+        if teamShown then
+            place(team.caption, LEFT, y - 15, 120, 14)
+            team:SetWidth(440)
+            place(team.button, LEFT + 150, y - 8, 440, 26)
+            y = y - 34
+        end
+    end
     if ticked then
         local check = U.scheduledCalendarCheck
         place(check, LEFT, y - 4, 24, 24)

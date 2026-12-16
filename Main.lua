@@ -584,6 +584,7 @@ local function initializeNetworkModules()
     Z.CommunityMap.Initialize()
     Z.UpdateNotice.Initialize(ZenialCommunityDB)
     Z.MaterialPlanner.Initialize()
+    if Z.PlannerTeams then Z.PlannerTeams.Initialize()end
     Z.ScheduledGroups.Initialize()
     Z.ActivityParty.Initialize()
     Z.ScheduledMesh.Initialize()

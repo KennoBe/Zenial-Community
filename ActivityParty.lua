@@ -23,7 +23,8 @@ function P.Native(r)
         for _,unit in ipairs(units)do
             local key,name,realm=A.UnitIdentity(unit);key=name and L.ScopeKey(name,realm,Z.me.faction)or key
             local p=key and e.participants and e.participants[key]
-            local booked=key==Z.me.key and e.organizerRole or p and p.state=='CONFIRMED'and p.role
+            local _,entry=key and S.FindPlace(e,key)
+            local booked=key==Z.me.key and e.organizerRole or p and p.state=='CONFIRMED'and p.role or entry and(entry.state=='RESERVED'or entry.state=='CONFIRMED')and entry.role
             local role=L.Role(A.Call(UnitGroupRolesAssigned,unit))or booked
             if L.Role(role)and role~=booked then
                 if L.Role(booked)then used[booked]=math.max(0,used[booked]-1)end
