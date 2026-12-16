@@ -157,6 +157,7 @@ ProfessionHistoryUI.lua
 NetworkSetup.lua
 CompanionUI.lua
 GuildActivity.lua
+GuildProgress.lua
 GuildCalendarUI.lua
 GuildUI.lua
 RecapPortrait.lua

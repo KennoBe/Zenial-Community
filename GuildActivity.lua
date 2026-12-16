@@ -270,6 +270,7 @@ local function guildConfirmed()
     if not A.Safe(live)or live~=name then return nil end
     return name
 end
+G.Confirmed=guildConfirmed
 function G.CanShare()
     local db=Z.db
     if not(db and db.consent and db.visible)or Z.offlineOnly then return false end
@@ -442,21 +443,27 @@ function G.OnEncounter(event,...)
     if not currentGuild()then return false end
     local kind,instance=readInstance()
     local names,unknown,more=G.Participants()
+    -- The guild progress counts a kill once for the own character (GuildProgress.lua).
+    local function progress(result,raid)
+        if(result=="new"or result=="merged")and Z.GuildProgress then pcall(Z.GuildProgress.OnBoss,raid,#names-1+more)end
+    end
     if kind=="party"or kind=="raid"then
         if not L.Int(instance,1,G.ID_MAX)then return false end
         local stay=enter(kind,instance,false)
-        G.Record("B",id,instance,names,unknown,more)
+        progress(G.Record("B",id,instance,names,unknown,more),kind=="raid")
         -- One dungeon run per stay: further bosses of the same stay add no run, entering again does.
         if kind=="party"and not stay.counted then stay.counted=true;G.Record("D",instance,instance,names,unknown,more)end
         return true
     end
     local data=Z.RealmTickerBosses;local boss=data and data.encounters[id]
-    if kind=="none"and boss and boss.kind=="W"then G.Record("B",id,0,names,unknown,more);return true end
+    if kind=="none"and boss and boss.kind=="W"then progress(G.Record("B",id,0,names,unknown,more),true);return true end
     return false
 end
 function G.OnLevel(level)
     if not A.Safe(level)or not L.Int(level,2,100)or not currentGuild()then return false end
-    G.Record("U",level,0,nil,false);return true
+    G.Record("U",level,0,nil,false)
+    if Z.GuildProgress then pcall(Z.GuildProgress.OnLevel,level)end
+    return true
 end
 -- PLAYER_ENTERING_WORLD (isInitialLogin, isReloadingUi) and ZONE_CHANGED_NEW_AREA: one battleground visit per stay.
 function G.OnInstance(reload)
