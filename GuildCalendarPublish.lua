@@ -9,6 +9,7 @@ local Z=ZenialCommunity
 local L,A,T=Z.Logic,Z.Adapter,Z.ScheduleTime
 local P={};Z.GuildCalendarPublish=P
 local TIMEOUT,MAX_OPEN,MAX_TITLE,MAX_DESC=10,12,31,255
+local SETTLE=5
 local TYPES={GUILD_EVENT=true,GUILD_ANNOUNCEMENT=true}
 local CREATORS={'CreateGuildSignUpEvent','CreateGuildAnnouncementEvent','CreateGuildAnnouncement'}
 local REQUIRED={'GetMonthInfo','GetNumDayEvents','GetDayEvent','OpenEvent','AddEvent','UpdateEvent','EventSetTitle','EventSetDescription','EventSetDate','EventSetTime'}
@@ -42,11 +43,18 @@ function P.Rights()
 end
 -- Asks the game for the calendar list without showing the calendar window (C_Calendar.OpenCalendar); the answer arrives as
 -- CALENDAR_UPDATE_EVENT_LIST. At most every 10 seconds, and only while the list has not been loaded since login.
-local loadAt=-100
+local loadAt,asked=-100,nil
+-- Somebody asked for the list. After a reload the game still has it and sends no CALENDAR_UPDATE_EVENT_LIST for the request
+-- (reported 2026-12-16): a list that brought no news within SETTLE seconds is the loaded one.
+function P.Asked()asked=asked or A.Clock()end
+function P.Loaded()
+    if not P.listLoaded and asked and A.Clock()-asked>=SETTLE then P.listLoaded=true end
+    return P.listLoaded
+end
 function P.Load()
-    if P.listLoaded or not has('OpenCalendar')then return false end
+    if P.Loaded()or not has('OpenCalendar')then return false end
     local clock=A.Clock();if clock<loadAt+10 then return false end
-    loadAt=clock;return call('OpenCalendar')
+    loadAt=clock;P.Asked();return call('OpenCalendar')
 end
 function P.OpenCalendar()
     if type(CalendarFrame)=='table'and CalendarFrame.IsShown and A.Call(CalendarFrame.IsShown,CalendarFrame)then return end
@@ -270,9 +278,9 @@ function P.Publish(e)
     local expected=expectation(e);if not expected then return fail('The calendar time is unavailable.')end
     local guild=guildName();if not guild then return false end
     local ok,why=P.Rights();if not ok then return fail(why)end
-    call('OpenCalendar')
+    call('OpenCalendar');P.Asked()
     -- The list arrives after the request; nothing is written before it has been loaded since login.
-    if not P.listLoaded then return false,LOADING end
+    if not P.Loaded()then return false,LOADING end
     local ref=P.Ref(e)
     -- An entry of another own event with the same title and start that is not confirmed yet: wait, so both do not end up in one.
     for id,other in pairs(P.pending)do
@@ -311,8 +319,8 @@ end
 function P.Remove(e)
     local ref=P.Ref(e);if not ref then return false end
     local expected=expectation(e)or{title='',year=ref.year,month=ref.month,day=ref.day,hour=ref.hour,min=ref.min}
-    call('OpenCalendar')
-    if not P.listLoaded then return false,LOADING end
+    call('OpenCalendar');P.Asked()
+    if not P.Loaded()then return false,LOADING end
     local found,unreadable=find(e,expected,ref)
     if unreadable then return fail('The calendar is not loaded yet. Open it once and try again.')end
     if not found then e.guildCalendar=nil;P.result[e.id]=nil;P.notFound[e.id]=nil;changed();return true,'Removed from the guild calendar.'end

@@ -280,7 +280,7 @@ function WD.Build()
     f.name:SetPoint('TOPLEFT', EDIT_X + 2, -112)
     -- The saved name is limited in bytes: the field must not accept more than W.Update stores.
     if f.name.SetMaxBytes then
-        f.name:SetMaxBytes(W.MAX_NAME)
+        f.name:SetMaxBytes(W.MAX_NAME + 1) -- the game counts the closing zero byte
     end
     f.name:SetScript('OnTextChanged', function(self)
         if not self.zenialFilling and W.Update(WD.kind, WD.selected, { name = self:GetText() }) then
@@ -291,7 +291,7 @@ function WD.Build()
     f.text = U.Finder.CreateEdit(f, EDIT_W, W.MAX_TEXT, '')
     f.text:SetPoint('TOPLEFT', EDIT_X + 2, -162)
     if f.text.SetMaxBytes then
-        f.text:SetMaxBytes(W.MAX_TEXT)
+        f.text:SetMaxBytes(W.MAX_TEXT + 1)
     end
     f.text:SetScript('OnTextChanged', function(self)
         if not self.zenialFilling and W.Update(WD.kind, WD.selected, { text = self:GetText() }) then

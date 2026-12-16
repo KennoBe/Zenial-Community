@@ -419,7 +419,8 @@ local function edit(parent, caption, x, y, w, max, multi)
     e:SetMaxLetters(max or 64)
     -- The checks (L.Text) count bytes: umlauts must not pass the field and fail the check.
     if e.SetMaxBytes then
-        e:SetMaxBytes(max or 64)
+        -- The game counts the closing zero byte: a limit of 10 would let only 9 characters in.
+        e:SetMaxBytes((max or 64) + 1)
     end
     e:SetFontObject('GameFontHighlightSmall')
     -- InputBoxTemplate selects all text on focus; the first key would replace a saved note.

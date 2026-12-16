@@ -210,7 +210,7 @@ local function build()
     e:SetSize(W - 24, 56)
     e:SetMultiLine(true)
     e:SetMaxLetters(500)
-    if e.SetMaxBytes then e:SetMaxBytes(500) end
+    if e.SetMaxBytes then e:SetMaxBytes(501) end -- the game counts the closing zero byte
     e:SetFontObject('GameFontHighlightSmall')
     T.StyleEditBox(e)
     T.FieldBackground(e)

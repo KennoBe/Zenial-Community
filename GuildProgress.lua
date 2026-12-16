@@ -385,7 +385,10 @@ end
 local function delay()local _,_,_,online=roster();return P.Random(1,3+math.min(20,online))end
 
 -- New start: a line "ZENIAL 12345678" in the guild information text.
+-- The game blocks GetGuildInfoText in combat (taint log 2026-12-16): nothing is read or written there.
+local function inCombat()return A.Call(InCombatLockdown)==true end
 local function infoText()
+    if inCombat()then return nil end
     local text=type(GetGuildInfoText)=="function"and A.Call(GetGuildInfoText)or nil
     return type(text)=="string"and A.Safe(text)and text or nil
 end
@@ -399,7 +402,7 @@ local function startIn(text)
 end
 -- Every 30 seconds. Without the line (text not loaded, line deleted) the known start stays.
 function P.ReadStart(g,now)
-    local clock=A.Clock();if not now and clock<(P.infoAt or 0)then return false end
+    local clock=A.Clock();if not now and clock<(P.infoAt or 0)or inCombat()then return false end
     P.infoAt=clock+30
     local text=infoText();local start=text and startIn(text)or 0
     if start<=g.start then return false end

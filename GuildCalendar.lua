@@ -189,8 +189,9 @@ function GC.Open(ref)
     if type(ref)~='table'or not ref.year then return false,MSG.lost end
     if GC.WindowOpen()then return false,MSG.window end
     if GC.pending then return false,MSG.busy end
-    if not GC.listLoaded then call('OpenCalendar');return false,MSG.loading end
     local hit,unreadable=locate(ref)
+    -- An entry that stands in the list can be opened; only a missing one may still be on its way.
+    if not hit and not(GC.listLoaded or P.Loaded())then call('OpenCalendar');P.Asked();return false,MSG.loading end
     if unreadable then return false,MSG.loading end
     if not hit then return false,MSG.lost end
     discard();notice(nil)

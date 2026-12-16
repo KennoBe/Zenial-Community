@@ -177,6 +177,13 @@ function U.RefreshScheduledGroups()
     for _,e in ipairs(source)do if e.status~='DRAFT'and(filter=='ALL_EVENTS'or filter=='MY_EVENTS'and e.ownerKey==Z.me.key or filter=='MY_APPLICATIONS'and applied(e)or filter=='GUILD_EVENTS'and e.scope=='GUILD')then
         data[#data+1]=e;if e.ownerKey==U.scheduledOwner and e.id==U.scheduledID then visibleSelection=true end
     end end
+    -- The guild events of the WoW calendar stand between them by time; a click opens their detail on the guild page.
+    if(filter=='ALL_EVENTS'or filter=='GUILD_EVENTS')and U.GuildCalendarRows then
+        local order={}
+        for _,r in ipairs(U.GuildCalendarRows())do data[#data+1]={calendarRow=r,startsAt=r.startsAt}end
+        for index,e in ipairs(data)do order[e]=index end
+        table.sort(data,function(a,b)if a.startsAt~=b.startsAt then return a.startsAt<b.startsAt end;return order[a]<order[b]end)
+    end
     -- An event asked for from elsewhere (Guild > Appointments): its page, its selection.
     local reveal=U.scheduledReveal;U.scheduledReveal=nil
     if reveal then for index,e in ipairs(data)do if e.ownerKey==reveal.owner and e.id==reveal.id then
@@ -186,14 +193,17 @@ function U.RefreshScheduledGroups()
     end end end
     local maxPage=math.max(1,math.ceil(#data/25));U.scheduledPage=math.min(U.scheduledPage or 1,maxPage)
     local first=(U.scheduledPage-1)*25+1;local items={}
-    for i=first,math.min(first+24,#data)do local e=data[i];local own=e.ownerKey==Z.me.key;local c=Z.db.contacts[e.ownerKey];local name=own and Z.me.target or c and c.target or e.ownerTarget or e.ownerKey
+    for i=first,math.min(first+24,#data)do if data[i].calendarRow then
+        local r=data[i].calendarRow
+        items[#items+1]={sameGuild=true,text=r.title..'\n'..T.Format(r.startsAt)..'\n'..tr('WoW calendar')..(r.creator and' · '..r.creator or''),height=82,click=function()U.OpenPlannerCalendarEvent(r)end}
+    else local e=data[i];local own=e.ownerKey==Z.me.key;local c=Z.db.contacts[e.ownerKey];local name=own and Z.me.target or c and c.target or e.ownerTarget or e.ownerKey
         items[#items+1]={sameGuild=e.scope=='GUILD'or nil,selected=e.ownerKey==U.scheduledOwner and e.id==U.scheduledID,text=U.ActivityName(e.activity)..' · '..S.StateLabel(e.status)..'\n'..T.Format(e.startsAt)..'\n'..name..' · '..S.Participation(e.ownerKey,e.id),height=82,click=function()
             -- The role of the application starts with the role of the profile, for each event chosen anew.
             if not own and(U.scheduledOwner~=e.ownerKey or U.scheduledID~=e.id)then U.scheduledRole:SetText(startRole(e.ownerKey,e.id))end
             U.scheduledOwner,U.scheduledID=e.ownerKey,e.id;U.scheduledParticipant=nil
             if not own then S.Query(e.ownerKey,e.id)end;U.RefreshScheduledGroups()
         end}
-    end
+    end end
     if not visibleSelection then U.scheduledOwner,U.scheduledID,U.scheduledParticipant,U.scheduledParticipantRevision=nil,nil,nil,nil end
     if U.scheduledDisplayedOwner~=U.scheduledOwner or U.scheduledDisplayedID~=U.scheduledID then
         for _,view in ipairs({U.scheduledDetails,U.scheduledParticipants})do view.zenialOffset=0;view:SetVerticalScroll(0)end

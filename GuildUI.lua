@@ -99,12 +99,13 @@ local function requestCalendar()
     local clock=Z.Adapter.Clock()
     if cal.requestAt and clock<cal.requestAt+CAL_REQUEST_GAP then return end
     cal.requestAt=clock
-    if type(C.OpenCalendar)=='function'then Z.Adapter.Call(C.OpenCalendar)end
+    if type(C.OpenCalendar)=='function'then Z.Adapter.Call(C.OpenCalendar);if Z.GuildCalendarPublish then Z.GuildCalendarPublish.Asked()end end
     U.ReadGuildCalendar()
 end
 function U.OnGuildCalendarEvent()
     if not U.ReadGuildCalendar()then return end
     if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.RefreshGuildPage then U.RefreshGuildPage()end
+    if U.page==16 and U.plannerView=='appointments'and U.scheduledFrame and U.scheduledFrame:IsShown()then U.RefreshScheduledGroups()end
 end
 function U.OpenGuildCalendar()
     local A=Z.Adapter
@@ -154,6 +155,13 @@ local function appointments()
         return order[a]<order[b]
     end)
     dateCache={key=key,rows=rows};return rows
+end
+-- The planner lists the guild events of the WoW calendar too: the entries that are no ZENIAL event already.
+function U.GuildCalendarRows()
+    if not(Z.Social and Z.db and Z.Social.InGuild())then return{}end
+    if U.page==16 then requestCalendar()end -- only while the planner is on screen
+    local out={};for _,r in ipairs(appointments())do if r.calendar then out[#out+1]=r end end
+    return out
 end
 -- Free places per role, "Tank 1 · Damage 2". nil when the event does not tell (never guessed).
 local function missingRoles(r)

@@ -58,17 +58,29 @@ function U.OpenGuildCalendarEvent(row)
     U.guildEventMode='detail';U.guildEventConfirm=false
     U.guildSig=nil;U.RefreshGuildPage();return true
 end
+-- From the planner: the detail lives on the guild page, "Back" leads to the planner again.
+function U.OpenPlannerCalendarEvent(row)
+    local G=GC()
+    if not(G and row and row.ref and G.Available())then U.OpenGuildCalendar();return false end
+    if not U.Navigate('guild','appointments')then return false end
+    local ok=U.OpenGuildCalendarEvent(row)
+    U.guildEventFromPlanner=ok or nil
+    return ok
+end
 -- Back to the list; refused while a write waits for its confirmation.
 function U.CloseGuildEvent()
     local G=GC()
     if G and not G.Close(true)then U.Message(tr(G.MSG.busy));return false end
-    U.guildEventMode=nil;U.guildEventConfirm=false;U.guildSig=nil;U.RefreshGuildPage();return true
+    local planner=U.guildEventFromPlanner;U.guildEventFromPlanner=nil
+    U.guildEventMode=nil;U.guildEventConfirm=false;U.guildSig=nil;U.RefreshGuildPage()
+    if planner then U.Navigate('planner','appointments')end
+    return true
 end
 -- Leaving the appointments view or the window: drops the open event without a message.
 function U.LeaveGuildEvent()
     local G=GC()
     if U.guildEventMode and G then G.Close(true)end
-    U.guildEventMode=nil;U.guildEventConfirm=false
+    U.guildEventMode=nil;U.guildEventConfirm=false;U.guildEventFromPlanner=nil
 end
 function U.OnGuildEventChanged()
     local G=GC();if not G then return end
