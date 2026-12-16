@@ -13,7 +13,7 @@ local TYPES={GUILD_EVENT=true,GUILD_ANNOUNCEMENT=true}
 local CREATORS={'CreateGuildSignUpEvent','CreateGuildAnnouncementEvent','CreateGuildAnnouncement'}
 local REQUIRED={'GetMonthInfo','GetNumDayEvents','GetDayEvent','OpenEvent','AddEvent','UpdateEvent','EventSetTitle','EventSetDescription','EventSetDate','EventSetTime'}
 local ERROR_EVENTS={'CALENDAR_UPDATE_ERROR','CALENDAR_UPDATE_ERROR_WITH_COUNT','CALENDAR_UPDATE_ERROR_WITH_PLAYER_NAME'}
-P.pending={};P.result={};P.notFound={}
+P.pending={};P.result={};P.notFound={};P.lastTry={}
 P.listLoaded=false
 local busy=false
 
@@ -34,8 +34,19 @@ function P.Available()
 end
 function P.Rights()
     if has('CanAddEvent')and read('CanAddEvent')~=true then return false,'The calendar does not allow you to create this event.'end
+    -- The guild rank right to edit guild events (global function of the game; in the API list of this repository,
+    -- _dev/research/cache/forever-addon-kit/data/forever_api.json, only its name is given). Without the function: as before.
+    if type(CanEditGuildEvent)=='function'and not A.Call(CanEditGuildEvent)then return false,'The calendar does not allow you to create this event.'end
     if has('IsActionPending')and read('IsActionPending')==true then return false,'The calendar is busy. Try again in a moment.'end
     return true
+end
+-- Asks the game for the calendar list without showing the calendar window (C_Calendar.OpenCalendar); the answer arrives as
+-- CALENDAR_UPDATE_EVENT_LIST. At most every 10 seconds, and only while the list has not been loaded since login.
+local loadAt=-100
+function P.Load()
+    if P.listLoaded or not has('OpenCalendar')then return false end
+    local clock=A.Clock();if clock<loadAt+10 then return false end
+    loadAt=clock;return call('OpenCalendar')
 end
 function P.OpenCalendar()
     if type(CalendarFrame)=='table'and CalendarFrame.IsShown and A.Call(CalendarFrame.IsShown,CalendarFrame)then return end
@@ -103,7 +114,16 @@ end
 -- Finding the entry --------------------------------------------------------------------------------------------------
 -- Looks through the months of the expected start and of the saved reference in the loaded list only: first by the native
 -- eventID, then by title + start time + creator. Returns the entry, or nil and a reason when the calendar cannot be read.
+-- Entries another own event has taken (its saved eventID): they never belong to this one, also when title and start are equal.
+local function claimed(e)
+    local ids={}
+    for _,o in pairs(Z.ScheduledGroups.store and Z.ScheduledGroups.store.owned or{})do
+        if o.id~=e.id and type(o.guildCalendar)=='table'and o.guildCalendar.eventID~=nil then ids[o.guildCalendar.eventID]=true end
+    end
+    return ids
+end
 local function find(e,expected,ref)
+    local taken=claimed(e)
     local shown=read('GetMonthInfo',0)
     if not(A.PublicTable(shown)and shown.year and shown.month)then return nil,'unreadable'end
     local months,seen={},{}
@@ -121,7 +141,7 @@ local function find(e,expected,ref)
                 if A.PublicTable(ev)and TYPES[ev.calendarType]and ev.sequenceType~='ONGOING'and ev.sequenceType~='END'then
                     local hit={offset=offset,day=d,index=index,eventID=ev.eventID,title=clean(ev.title),startTime=ev.startTime}
                     if ref and ref.eventID and ev.eventID==ref.eventID then hit.via='id';byID=byID or hit
-                    elseif not byTitle and mine(ev)and hit.title==expected.title and startMatches(ev.startTime,expected)then hit.via='title';byTitle=hit end
+                    elseif not byTitle and not(ev.eventID~=nil and taken[ev.eventID])and mine(ev)and hit.title==expected.title and startMatches(ev.startTime,expected)then hit.via='title';byTitle=hit end
                 end
             end
         end
@@ -179,7 +199,7 @@ function P.Check(listEvent,timeoutOnly)
                     if p.mode=='REMOVE'then
                         if not found and not unreadable then e.guildCalendar=nil;P.pending[id]=nil;P.result[id]=nil;changed() elseif expired then finish(id,'UNCONFIRMED')end
                     elseif matches(found,p.expected)then
-                        setRef(e,found,p.expected,p.guild);P.pending[id]=nil;P.result[id]=nil;changed()
+                        setRef(e,found,p.expected,p.guild);P.pending[id]=nil;P.result[id]=nil;P.lastTry[id]=nil;changed()
                     elseif expired then finish(id,'UNCONFIRMED')end
                     if P.result[id]=='UNCONFIRMED'then P.OpenCalendar()end
                 end
@@ -229,6 +249,7 @@ end
 local function begin(e,mode,expected,guild)
     P.result[e.id]=nil
     P.pending[e.id]={mode=mode,expected=expected,guild=guild,ref=e.guildCalendar,deadline=A.Clock()+TIMEOUT}
+    if mode~='REMOVE'then P.lastTry[e.id]={guild=guild,expected=expected}end
     arm();changed()
 end
 local function fail(reason)P.OpenCalendar();return false,reason end
@@ -253,8 +274,16 @@ function P.Publish(e)
     -- The list arrives after the request; nothing is written before it has been loaded since login.
     if not P.listLoaded then return false,LOADING end
     local ref=P.Ref(e)
+    -- An entry of another own event with the same title and start that is not confirmed yet: wait, so both do not end up in one.
+    for id,other in pairs(P.pending)do
+        if id~=e.id and other.mode~='REMOVE'and other.expected.title==expected.title and other.expected.year==expected.year and other.expected.month==expected.month
+            and other.expected.day==expected.day and other.expected.hour==expected.hour and other.expected.min==expected.min then return fail('The calendar is busy. Try again in a moment.')end
+    end
     local found,unreadable=find(e,expected,ref)
     if unreadable then return fail('The calendar is not loaded yet. Open it once and try again.')end
+    -- A try that was never confirmed and a changed event since: the entry of that try is changed, not entered a second time.
+    local last=P.lastTry[e.id]
+    if not found and not ref and last and last.guild==guild then found=find(e,last.expected,nil)end
     if not found and ref then
         -- A saved entry that is not in the list is never replaced automatically: look first, enter anew on the next click.
         local flag=P.notFound[e.id]

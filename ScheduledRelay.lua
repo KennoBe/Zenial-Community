@@ -26,6 +26,23 @@ local I = S.internal
 local R = { MAX_BOX = 40, MAX_DEPOSITS = 3, MAX_PROBES = 16, PROBE_EVERY = 120, MAX_HANDS = 3, MAX_TRIES = 20, MAX_VIA = 10 }
 Z.ScheduledRelay = R
 local MAX = I.MAX
+-- A guild event (scope GUILD) is talked about with members of its guild only: nobody else is asked about it and nobody
+-- else is answered. GuildSchedule.IsMember reads the loaded guild list.
+local function guildMember(key)
+    return Z.GuildSchedule ~= nil and Z.GuildSchedule.IsMember(key)
+end
+-- Whether an event may be talked about with this member now: a guild event only while its guild is the one the player is in
+-- (after a change of guild the id goes nowhere) and, if a member is named, only with members of that guild.
+local function guildOK(snap, key)
+    if snap.scope ~= 'GUILD' then
+        return true
+    end
+    local GS = Z.GuildSchedule
+    if not GS or not GS.Matches(snap.scopeGuild) then
+        return false
+    end
+    return key == nil or guildMember(key)
+end
 local ACTIVE = { REQUESTED = true, CONFIRMED = true, WAITLIST = true }
 local STATES = { REQUESTED = true, CONFIRMED = true, WAITLIST = true, DECLINED = true, WITHDRAWN = true }
 
@@ -206,8 +223,9 @@ local function receiveProbe(key, f)
     end
     local ownerKey = keyOf(f[5])
     local r = ownerKey and S.Follow(ownerKey, f[6])
-    if not r or r.state ~= 'CONFIRMED' or r.pending or r.snapshot.status ~= 'OPEN' or r.snapshot.endsAt <= A.Now() then
-        return true -- not a confirmed participant of that event: no answer
+    if not r or r.state ~= 'CONFIRMED' or r.pending or r.snapshot.status ~= 'OPEN' or r.snapshot.endsAt <= A.Now()
+        or not guildOK(r.snapshot, key) then
+        return true -- not a confirmed participant of that event (or a guild event and the asker is not in the guild): no answer
     end
     send(key, { 'Y', f[5], f[6] }, 75, 'SCHEDULERELAYY:' .. key .. ':' .. f[6])
     local row = r.box and r.box[key]
@@ -244,7 +262,7 @@ local function receiveYes(key, f)
     if given.to[key] or count(given.to) >= R.MAX_DEPOSITS then
         return true
     end
-    if send(key, statementFields(f[5], f[6], Z.me.target, ownStatement(r)), 90) then
+    if guildOK(r.snapshot, key) and send(key, statementFields(f[5], f[6], Z.me.target, ownStatement(r)), 90) then
         given.to[key] = true
     end
     return true
@@ -290,8 +308,14 @@ local function receiveStatement(key, f)
             receipt(key, f[5], f[6], f[7], m.seq, 'N') -- refused for good: the carrier stops handing it over
             return true
         end
-        if not proofHeld(e.participants[memberKey], m.proof) then
-            receipt(key, f[5], f[6], f[7], m.seq, 'N') -- a statement the member cannot have made
+        -- Guild event: where the member stands comes from the guild list. A list that is not loaded or incomplete and does not show
+        -- the member decides nothing, so there is no receipt and the carrier tries again later. A former member may still sign off.
+        local standing = S.Standing(e, memberKey)
+        if standing == 'UNKNOWN' then
+            return true
+        end
+        if not proofHeld(e.participants[memberKey], m.proof) or standing == 'NO' or standing == 'LEFT' and m.action ~= 'WITHDRAW' then
+            receipt(key, f[5], f[6], f[7], m.seq, 'N') -- a statement the member cannot have made (or a guild event of a member of another guild)
             return true
         end
         if not e.participants[memberKey] then
@@ -307,7 +331,7 @@ local function receiveStatement(key, f)
                 return true
             end
         end
-        if not e.participants[memberKey] and m.action == 'WITHDRAW' and e.status == 'OPEN' and e.public and A.Now() < e.endsAt and m.content == e.contentRevision
+        if not e.participants[memberKey] and m.action == 'WITHDRAW' and e.status == 'OPEN' and S.Published(e) and A.Now() < e.endsAt and m.content == e.contentRevision
             and count(e.participants) < S.MAX_ENTRIES then
             -- A sign-off that arrives before the application it follows: remember it, so the older application
             -- that arrives later through another carrier changes nothing (the direct way would answer STALE).
@@ -369,7 +393,8 @@ local function receiveDecision(key, f)
             local clock = A.Clock()
             local mark = tok .. ':' .. key
             local ownerTarget = ownerTargetOf(ownerKey, f[6])
-            if ownerTarget and ownerOffline(ownerKey) and clock >= (R.nudgeAt[mark] or 0) and count(R.nudgeAt) < 256 then
+            if ownerTarget and ownerOffline(ownerKey) and clock >= (R.nudgeAt[mark] or 0) and count(R.nudgeAt) < 256
+                and guildOK(r.snapshot, key) then
                 if send(key, { 'P', ownerTarget, f[6], math.max(r.appRevision or 0, r.relayed and r.relayed.appRevision or 0) }, 60, 'SCHEDULERELAYP:' .. mark) then
                     R.nudgeAt[mark] = clock + 60
                     R.asked[tok] = R.asked[tok] or {}
@@ -479,7 +504,7 @@ local function probe(tok, r, clock)
     end
     local keys = {}
     for key in pairs(Z.db.contacts) do
-        if key ~= r.ownerKey and key ~= Z.me.key and not Z.db.blocked[key] then
+        if key ~= r.ownerKey and key ~= Z.me.key and not Z.db.blocked[key] and guildOK(r.snapshot, key) then
             local route = I.currentRoute(key)
             if route and route.scheduledGroups then
                 keys[#keys + 1] = key
@@ -573,28 +598,29 @@ function R.Tick(now, clock)
             if r.state ~= 'CONFIRMED' or r.snapshot.status ~= 'OPEN' or now >= r.snapshot.endsAt then
                 r.box = nil
                 I.changed()
-            elseif sent < R.MAX_HANDS then
+            elseif sent < R.MAX_HANDS and guildOK(r.snapshot, nil) then
                 local ownerTarget = targetOf(r.ownerKey)
                 for memberKey, row in pairs(r.box) do
                     local mark = tok .. ':' .. memberKey
                     if ownerTarget and clock >= (R.handAt[mark] or 0) and sent < R.MAX_HANDS then
                         if row.m and not row.m.done then
-                            if (row.m.tries or 0) >= R.MAX_TRIES then
+                            if (row.m.tries or 0) >= R.MAX_TRIES and r.snapshot.scope ~= 'GUILD' then
                                 row.m.done = true
                                 I.changed()
                             elseif send(r.ownerKey, statementFields(ownerTarget, r.id, row.target, row.m), 90) then
                                 row.m.tries = (row.m.tries or 0) + 1
-                                R.handAt[mark] = clock + 30
+                                -- A guild event keeps trying until it ends (the guild list may stay incomplete for long): every 10 minutes.
+                                R.handAt[mark] = clock + (r.snapshot.scope == 'GUILD' and row.m.tries >= R.MAX_TRIES and 600 or 30)
                                 sent = sent + 1
                             end
                         end
-                        if row.d and not row.d.done and sent < R.MAX_HANDS then
-                            if (row.d.tries or 0) >= R.MAX_TRIES then
+                        if row.d and not row.d.done and sent < R.MAX_HANDS and guildOK(r.snapshot, memberKey) then
+                            if (row.d.tries or 0) >= R.MAX_TRIES and r.snapshot.scope ~= 'GUILD' then
                                 row.d.done = true
                                 I.changed()
                             elseif send(memberKey, decisionFields(ownerTarget, r.id, row.target, row.d), 85) then
                                 row.d.tries = (row.d.tries or 0) + 1
-                                R.handAt[mark] = clock + 30
+                                R.handAt[mark] = clock + (r.snapshot.scope == 'GUILD' and row.d.tries >= R.MAX_TRIES and 600 or 30)
                                 sent = sent + 1
                             end
                         end
@@ -605,13 +631,13 @@ function R.Tick(now, clock)
     end
     -- Organizer: leave decisions for members who cannot be reached with the confirmed participants who can.
     for _, e in pairs(S.store.owned) do
-        if e.status == 'OPEN' and e.public and e.endsAt > now and sent < R.MAX_HANDS then
+        if e.status == 'OPEN' and S.Published(e) and e.endsAt > now and sent < R.MAX_HANDS then
             for memberKey, p in pairs(e.participants) do
                 local memberTarget = targetOf(memberKey) or p.target
                 if memberTarget and STATES[p.state] and I.validRole(p.role) and p.revision > (p.ackAppRevision or 0) and not I.currentRoute(memberKey) then
                     for carrierKey, carrier in pairs(e.participants) do
                         -- Only a confirmed participant can carry the decision, so only these get a key and an entry.
-                        if carrierKey ~= memberKey and carrier.state == 'CONFIRMED' then
+                        if carrierKey ~= memberKey and carrier.state == 'CONFIRMED' and guildOK(e, carrierKey) then
                             local mark = e.id .. ':' .. memberKey .. ':' .. carrierKey
                             local tried = R.tried[mark]
                             if not tried or tried.revision ~= p.revision then

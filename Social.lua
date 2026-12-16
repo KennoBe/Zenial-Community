@@ -146,7 +146,7 @@ local function setMembers(list,total,onlineTotal,motd)
     end)
     local online=0;for _,entry in ipairs(list)do if entry.online then online=online+1 end end
     if type(onlineTotal)=="number"and onlineTotal>=online and onlineTotal<=total then online=onlineTotal end
-    local complete=#list==total
+    local complete=#list==total;guild.reads=(guild.reads or 0)+1
     if guild.membersLoaded and guild.membersComplete==complete and guild.totalCount==total and guild.onlineCount==online and guild.motd==motd and sameMembers(guild.members,list)then return end
     local ids={};for _,entry in ipairs(list)do if entry.id then ids[entry.id]=true end end
     guild.members,guild.memberIds,guild.membersLoaded,guild.membersComplete,guild.totalCount,guild.onlineCount,guild.motd=list,ids,true,complete,total,online,motd
@@ -259,7 +259,7 @@ local EMPTY_MEMBERS={}
 function S.InGuild()return S.GuildName()~=""end
 function S.GuildMembers()
     local present=not guild.left and guild.name~=""
-    return{guild=S.GuildName(),members=present and guild.members or EMPTY_MEMBERS,loaded=present and guild.membersLoaded,complete=guild.membersComplete,
+    return{guild=S.GuildName(),members=present and guild.members or EMPTY_MEMBERS,loaded=present and guild.membersLoaded,complete=guild.membersComplete,reads=guild.reads or 0,
         online=guild.onlineCount,total=guild.totalCount,motd=present and guild.motd or"",revision=guild.membersRev}
 end
 -- Roster identity of a member key, only inside the own world/faction scope.

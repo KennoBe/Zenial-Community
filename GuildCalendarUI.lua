@@ -218,12 +218,11 @@ local function buildForm(page)
     f.dateEdit=H.edit(f,'Date (YYYY-MM-DD)',0,0,150,10)
     f.timeEdit=H.edit(f,'Time (HH:MM)',0,0,100,5)
     f.typeSel=H.selector(f,'Type',0,0,190,GC()and GC().TYPE_ORDER or{'OTHER'},nil,function(v)return tr(TYPE_TEXT[v]or v)end)
-    f.kindSel=H.selector(f,'Kind',0,0,190,{'SIGNUP','ANNOUNCEMENT'},nil,function(v)return tr(KIND_TEXT[v]or v)end)
     f.descEdit=H.edit(f,'Description (optional)',0,0,300,255,true)
     f.hint=oneLine(K.Text(f,tr('The time is your local time.'),'caption','dim'));f.hint:SetHeight(14);f.hint:SetJustifyH('LEFT')
     f.msg=K.Text(f,'','body','warning');f.msg:SetJustifyH('LEFT');f.msg:SetJustifyV('TOP')
     if f.msg.SetWordWrap then f.msg:SetWordWrap(true)end
-    f.save=H.button(f,'Create appointment',0,0,200,function()U.SaveGuildEventForm()end,'primary');reasonTooltip(f.save)
+    f.save=H.button(f,'Save changes',0,0,200,function()U.SaveGuildEventForm()end,'primary');reasonTooltip(f.save)
     f.cancel=H.button(f,'Cancel',0,0,140,function()U.CancelGuildEventForm()end)
     return f
 end
@@ -235,12 +234,8 @@ function U.LayoutGuildEventForm(W,Hh)
     place(f.head,0,0,W)
     placeField(f.titleEdit,0,-30,W)
     local y=-84
-    local wide=W>=670
     placeField(f.dateEdit,0,y,150);placeField(f.timeEdit,160,y,100)
     placeSelector(f.typeSel,270,y,190)
-    if f.kindSel.button:IsShown()then
-        if wide then placeSelector(f.kindSel,470,y,190)else y=y-54;placeSelector(f.kindSel,0,y,190)end
-    end
     y=y-58
     placeField(f.descEdit,0,y,W)
     local hintY=y-17-54-4
@@ -249,57 +244,43 @@ function U.LayoutGuildEventForm(W,Hh)
     place(f.msg,0,msgY,W,math.max(20,bottom+msgY-GAP))
     place(f.save,0,-bottom,200);place(f.cancel,208,-bottom,140)
 end
-local function defaultStart()
-    local now=Z.Adapter.Now();local c=Z.ScheduleTime.Local(now+86400)
-    if not c then return'',''end
-    return string.format('%04d-%02d-%02d',c.year,c.month,c.day),'20:00'
-end
--- editing: true = change the open appointment; false = create a new one.
-function U.OpenGuildEventForm(editing)
+-- Changes the open WoW calendar appointment. New appointments are made in the planner (ScheduledGroupsUI.lua, "For: Guild").
+function U.OpenGuildEventForm()
     local G=GC();local f=U.guildEventForm;if not(G and f)then return false end
-    f.editing=editing==true
-    if f.editing then
+    f.editing=true
+    do
         local view=G.view;local m=view and view.status=='READY'and view.model;if not(m and m.canEdit)then return false end
         f.titleEdit:SetText(m.title);f.descEdit:SetText(m.rawDescription or'')
         local input=m.startsAt and Z.ScheduleTime.Input(m.startsAt,'LOCAL')
         local day,clock=(input or''):match('^(%S+)%s+(%S+)$')
         f.dateEdit:SetText(day or'');f.timeEdit:SetText(clock or'')
         f.typeSel:SetText(G.TypeKey(m.eventType))
-    else
-        local ok,why=G.CanCreate()
-        if not ok then if why then U.Message(tr(why))end;return false end
-        f.titleEdit:SetText('');f.descEdit:SetText('')
-        local day,clock=defaultStart();f.dateEdit:SetText(day);f.timeEdit:SetText(clock)
-        f.typeSel:SetText('OTHER');f.kindSel:SetText('SIGNUP')
-        G.ClearNotice()
     end
     f.error=nil;U.guildEventMode='form';U.guildSig=nil;U.RefreshGuildPage();return true
 end
 function U.CancelGuildEventForm()
     local G=GC()
     if G and G.pending then return end
-    U.guildEventMode=U.guildEventForm.editing and'detail'or nil
+    U.guildEventMode='detail'
     U.guildSig=nil;U.RefreshGuildPage()
 end
 function U.SaveGuildEventForm()
     local G=GC();local f=U.guildEventForm;if not(G and f)then return false end
     local startsAt,why=Z.ScheduleTime.Parse((f.dateEdit:GetText()or'')..' '..(f.timeEdit:GetText()or''),'LOCAL')
-    local form={title=f.titleEdit:GetText(),description=f.descEdit:GetText(),startsAt=startsAt,typeKey=f.typeSel:GetText(),signup=f.kindSel:GetText()~='ANNOUNCEMENT'}
+    local form={title=f.titleEdit:GetText(),description=f.descEdit:GetText(),startsAt=startsAt,typeKey=f.typeSel:GetText()}
     local ok,reason
     if not startsAt then ok,reason=false,why else
-        if f.editing then ok,reason=G.Update(form)else ok,reason=G.Create(form)end
+        ok,reason=G.Update(form)
     end
     f.error=not ok and reason or nil
     U.guildSig=nil;U.RefreshGuildPage();return ok
 end
 local function fillForm()
     local G=GC();local f=U.guildEventForm
-    f.head:SetText(tr(f.editing and'Edit guild appointment'or'Create guild appointment'))
-    H.showControl(f.kindSel,not f.editing)
-    f.save:SetText(tr(f.editing and'Save changes'or'Create appointment'))
+    f.head:SetText(tr('Edit guild appointment'))
+    f.save:SetText(tr('Save changes'))
     local pending=G.pending~=nil
-    local can,reason=true,nil
-    if f.editing then can=G.view~=nil and not pending else can,reason=G.CanCreate();if pending then can,reason=false,G.MSG.busy end end
+    local can,reason=G.view~=nil and not pending,nil
     setReason(f.save,can,reason);f.cancel:SetEnabled(not pending)
     if pending then f.msg:SetText(tr('Waiting for confirmation…'));tint(f.msg,'textSoft')
     elseif f.error then f.msg:SetText(tr(f.error));tint(f.msg,'warning')
@@ -334,7 +315,6 @@ function U.GuildEventRects(which)
         add('head',f.head,22);add('titleCaption',f.titleEdit.caption,14);add('title',f.titleEdit,24)
         add('dateCaption',f.dateEdit.caption,14);add('date',f.dateEdit,24);add('timeCaption',f.timeEdit.caption,14);add('time',f.timeEdit,24)
         add('typeCaption',f.typeSel.caption,14);add('type',f.typeSel.button,24)
-        if f.kindSel.button:IsShown()then add('kindCaption',f.kindSel.caption,14);add('kind',f.kindSel.button,24)end
         add('descCaption',f.descEdit.caption,14);add('desc',f.descEdit,54);add('hint',f.hint,14);add('msg',f.msg)
         add('save',f.save,26);add('cancel',f.cancel,26)
     else

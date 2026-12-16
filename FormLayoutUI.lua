@@ -33,7 +33,7 @@ local function showSelection(shown)
 end
 function U.CaptureScheduledDraft()
     if not U.scheduledDate or U.activityStepBody~=U.scheduledEditor then return end
-    local d={editID=U.scheduledEditingID or'',revision=U.scheduledEditingRevision or 0,activity=U.scheduledActivity:GetText(),date=U.scheduledDate:GetText(),clock=U.scheduledClock:GetText(),duration=U.scheduledDuration:GetText(),organizerRole=U.scheduledOrganizerRole:GetText(),note=U.scheduledNote:GetText()}
+    local d={editID=U.scheduledEditingID or'',revision=U.scheduledEditingRevision or 0,activity=U.scheduledActivity:GetText(),date=U.scheduledDate:GetText(),clock=U.scheduledClock:GetText(),duration=U.scheduledDuration:GetText(),organizerRole=U.scheduledOrganizerRole:GetText(),note=U.scheduledNote:GetText(),scope=U.scheduledScope:GetText(),calendar=U.scheduledCalendarCheck:GetChecked()==true}
     for role,f in pairs(U.scheduledSlots)do d[role]=f:GetText()end
     Z.UIState.ActivityInput('scheduled',d)
 end
@@ -84,7 +84,7 @@ function U.ApplyFormLayouts(helpers)
         if U.activityClosing then return end;U.activityClosing=true;if U.calendarPicker then U.calendarPicker:Hide()end;if U.templateNameDialog then U.templateNameDialog:Hide()end;U.CloseDropdowns();U.CaptureScheduledDraft();clearInputs(activityInputs())
         for _,f in ipairs({U.groupForm,U.questForm,U.scheduledEditor})do f:Hide()end
         U.groupEditing,U.questEditing=false,false;U.creatorFlow=false;U.activityStepBody=nil;U.activityClosing=false;U.modalBlocker:Hide()
-        Z.UIState.activityInputs={}
+        Z.UIState.activityInputs={};U.scheduledScopeHint=nil
     end)
     U.groupForm.formTitle=H.label(U.groupForm,'Details',16,-18,618,'GameFontNormalLarge')
     U.questForm.formTitle=H.label(U.questForm,'Details',16,-18,618,'GameFontNormalLarge')

@@ -78,7 +78,7 @@ local function readCalendar()
                             local id=tostring(e.eventID or title)..'|'..at
                             if not seen[id]and#rows<CAL_MAX then
                                 seen[id]=true
-                                rows[#rows+1]={kind='WOW',title=title,startsAt=now+(at-nowEpoch),calendar=true,own=false,ownerName='',ref=Z.GuildCalendar and Z.GuildCalendar.MakeRef(e)or nil}
+                                rows[#rows+1]={kind='WOW',title=title,startsAt=now+(at-nowEpoch),calendar=true,own=false,ownerName='',creator=type(e.invitedBy)=='string'and e.invitedBy~=''and e.invitedBy or nil,ref=Z.GuildCalendar and Z.GuildCalendar.MakeRef(e)or nil}
                             end
                         end
                     end
@@ -127,13 +127,27 @@ local function appointments()
     local rows={}
     if B then
         for _,r in ipairs(B.List({when='ALL'}))do
-            if r.kind=='EVENT'and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
+            local e=r.data
+            -- A guild event of another guild (the organizer changed guild) is not an appointment of this one.
+            local foreign=type(e)=='table'and e.scope=='GUILD'and not(Z.GuildSchedule and Z.GuildSchedule.Matches(e.scopeGuild))
+            if r.kind=='EVENT'and not foreign and(r.own or S.InGuildList(r.owner))then rows[#rows+1]=r end
         end
     end
     local order={}
     for index,r in ipairs(rows)do order[r]=index end
+    -- The same appointment as a ZENIAL guild event and as a WoW calendar entry (same start, creator = organizer) appears once.
+    local zenial={}
+    for _,r in ipairs(rows)do
+        if type(r.data)=='table'and r.data.scope=='GUILD'then zenial[#zenial+1]={at=r.startsAt,id=S.KeyIdentity(r.own and Z.me.key or r.owner)}end
+    end
+    local function duplicate(r)
+        if not r.creator then return false end
+        local who=S.RosterIdentity(r.creator);if not who then return false end
+        for _,z in ipairs(zenial)do if z.id==who and math.abs((z.at or 0)-r.startsAt)<60 then return true end end
+        return false
+    end
     for _,r in ipairs(cal.rows)do
-        if r.startsAt>=now then rows[#rows+1]=r;order[r]=#rows end
+        if r.startsAt>=now and not duplicate(r)then rows[#rows+1]=r;order[r]=#rows end
     end
     table.sort(rows,function(a,b)
         if(a.startsAt or 0)~=(b.startsAt or 0)then return(a.startsAt or 0)<(b.startsAt or 0)end
@@ -477,7 +491,7 @@ local function fillDates(dates)
             if roles and roles~=''then parts[#parts+1]=tr('Missing: %s',roles)elseif roles==''then parts[#parts+1]=tr('All roles taken')end
             if openAnswer(r)then parts[#parts+1]=tr('Waiting for an answer')end
             parts[#parts+1]=sourceName(r)
-            local key=r.key;click=function()U.OpenActivity(key)end
+            local owner,id=r.owner,r.id;click=function()if not U.OpenScheduledEvent(owner,id)then U.OpenActivity(r.key)end end
         end
         items[index]={text=activityName(r)..' · '..timeText(r),subtitle=table.concat(parts,' · '),height=DATE_ROW,
             icon=T.IconSpec('calendar'),iconColor='muted',iconSize=22,click=click}
@@ -486,9 +500,10 @@ local function fillDates(dates)
     H.rows(U.guildDateList,items,DATE_ROW)
     -- Header row: create button (its reason as tooltip) and the result of the last calendar write.
     if U.guildDateCreate:IsShown()then
-        local G=Z.GuildCalendar;local ok,why=G.CanCreate()
+        local G=Z.GuildCalendar;local ok,why=true,nil
+        if Z.ScheduledGroups and not Z.ScheduledGroups.EnabledFor({scope='GUILD'})then ok,why=false,'Publishing scheduled groups is unavailable.'end
         U.guildDateCreate:SetEnabled(ok==true);U.guildDateCreate.zenialReason=not ok and why or nil
-        local n=G.notice
+        local n=G and G.notice
         if n then U.guildDateNote:SetText(tr(n.text));T.Tint(U.guildDateNote,'SetTextColor',n.kind=='error'and'warning'or'success')else U.guildDateNote:SetText('')end
     end
 end
@@ -684,7 +699,8 @@ function U.LayoutGuild()
     place(U.guildMemberCount,0,0,math.floor(mw/2));place(U.guildMemberHint,math.floor(mw/2),0,mw-math.floor(mw/2))
     local listTop=U.LayoutGuildFilter(mw)
     sizeList(U.guildMemberList,0,-listTop,mw,math.max(80,mh-listTop))
-    local calendarOn=Z.GuildCalendar~=nil and Z.GuildCalendar.Available()
+    -- Creating is the planner's form with "Guild" (also without the WoW calendar); the button is always there.
+    local calendarOn=true
     U.guildDateCreate:SetShown(calendarOn)
     local header=calendarOn and 34 or 0
     place(U.guildDateCreate,mw-230,0,230);place(U.guildDateNote,0,-4,math.max(100,mw-242),26)
@@ -774,7 +790,7 @@ function U.CreateGuildPage(helpers)
     U.guildMenu.caption:Hide();U.guildMenu.button:Hide();U.guildMenu:SetPopupWidth(170)
     U.guildDates=CreateFrame('Frame',nil,page)
     U.guildDateList=H.list(U.guildDates,0,0,600,300)
-    U.guildDateCreate=H.button(U.guildDates,'Create guild appointment',0,0,230,function()U.OpenGuildEventForm(false)end,'primary')
+    U.guildDateCreate=H.button(U.guildDates,'Create guild appointment',0,0,230,function()U.NewGuildEvent()end,'primary')
     if U.GuildEventReasonTooltip then U.GuildEventReasonTooltip(U.guildDateCreate)end
     U.guildDateNote=oneLine(K.Text(U.guildDates,'','body','textSoft'));U.guildDateNote:SetHeight(26);U.guildDateNote:SetJustifyH('LEFT')
     U.BuildGuildEventViews(page,helpers)

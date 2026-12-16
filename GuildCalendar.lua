@@ -14,7 +14,6 @@ local GC={};Z.GuildCalendar=GC
 local OPEN_TIMEOUT,ACTION_TIMEOUT,MAX_TITLE,MAX_DESC,MAX_INVITES,MAX_SHOWN_DESC=10,12,31,255,200,700
 local TYPES={GUILD_EVENT=true,GUILD_ANNOUNCEMENT=true}
 local REQUIRED={'GetMonthInfo','GetNumDayEvents','GetDayEvent','OpenEvent','CloseEvent','GetEventInfo','GetNumInvites','EventGetInvite'}
-local WRITE={'AddEvent','UpdateEvent','EventSetTitle','EventSetDescription','EventSetDate','EventSetTime','EventSetType'}
 local ERROR_EVENTS={'CALENDAR_UPDATE_ERROR','CALENDAR_UPDATE_ERROR_WITH_COUNT','CALENDAR_UPDATE_ERROR_WITH_PLAYER_NAME'}
 local WATCHED={'CALENDAR_UPDATE_EVENT_LIST','CALENDAR_OPEN_EVENT','CALENDAR_UPDATE_EVENT','CALENDAR_UPDATE_INVITE_LIST','CALENDAR_ACTION_PENDING','CALENDAR_NEW_EVENT','CALENDAR_CLOSE_EVENT'}
 -- Enum values of the client (API documentation); used only when Enum is missing.
@@ -35,7 +34,6 @@ local MSG={
     other='The calendar opened a different entry. Try again.',
     unconfirmed='Not confirmed. Check the calendar.',
     failed='The calendar reported an error.',
-    noright='The calendar does not allow you to create guild appointments.',
     locked='This appointment is locked.',
     over='This appointment has passed.',
 }
@@ -60,10 +58,6 @@ local function body(text)
     text=text:gsub('\r\n?','\n'):gsub('[%z\1-\9\11-\31\127]',' '):gsub('|','||'):gsub('[ \t]+',' '):gsub('\n%s*\n%s*\n+','\n\n'):gsub('^%s+',''):gsub('%s+$','')
     if#text>MAX_SHOWN_DESC then text=P.Cut(text,MAX_SHOWN_DESC)..'…'end
     return text
-end
-local function ownName()
-    local name=A.Call(UnitName,'player')or Z.me and Z.me.target
-    return type(name)=='string'and name:match('^[^-]+'):lower()or nil
 end
 local function civil(t)
     if not(A.PublicTable(t)and t.year and t.month and t.monthDay and t.hour and t.minute)then return nil end
@@ -128,24 +122,6 @@ local function locate(ref)
         end
     end
 end
-local function mine(ev)
-    if ev.modStatus=='CREATOR'then return true end
-    if type(ev.invitedBy)=='string'and ev.invitedBy~=''then return ev.invitedBy:match('^[^-]+'):lower()==ownName()end
-    return false
-end
--- How many own entries of the day have this title and start (to see that one was added).
-local function countOwn(exp)
-    local shown=read('GetMonthInfo',0)
-    if not(A.PublicTable(shown)and shown.year and shown.month)then return nil end
-    local offset=exp.year*12+exp.month-(shown.year*12+shown.month)
-    local count,total=tonumber(read('GetNumDayEvents',offset,exp.day))or 0,0
-    for index=1,math.min(count,30)do
-        local ev=read('GetDayEvent',offset,exp.day,index)
-        if A.PublicTable(ev)and TYPES[ev.calendarType]and mine(ev)and clean(ev.title)==exp.title and sameStart(ev.startTime,exp)then total=total+1 end
-    end
-    return total
-end
-
 -- Reference of a calendar row (kept by GuildUI for every WoW appointment).
 function GC.MakeRef(ev)
     local t=ev.startTime;local title=clean(ev.title)
@@ -292,16 +268,6 @@ end
 -- Writing ------------------------------------------------------------------------------------------------------------
 function GC.TypeValue(key)return enum('CalendarEventType',TYPE_ENUM[key],TYPE_VALUE[key])end
 function GC.TypeKey(value)for _,key in ipairs(GC.TYPE_ORDER)do if GC.TypeValue(key)==value then return key end end;return'OTHER'end
--- Why a new appointment cannot be created now (nil = allowed).
-function GC.CanCreate()
-    if not GC.Available()then return false,MSG.missing end
-    for _,name in ipairs(WRITE)do if not has(name)then return false,MSG.missing end end
-    if not has('CreateGuildSignUpEvent')or not has('CreateGuildAnnouncementEvent')then return false,MSG.missing end
-    if GC.WindowOpen()then return false,MSG.window end
-    if read('CanAddEvent')~=true then return false,MSG.noright end
-    if GC.Busy()then return false,MSG.busy end
-    return true
-end
 -- Checks a form and returns the realm civil expectation. form: {title,description,startsAt,typeKey,signup}.
 function GC.Prepare(form)
     local title=clean(form.title)
@@ -321,18 +287,6 @@ end
 local function stage(exp)
     return call('EventSetTitle',exp.title)and call('EventSetDescription',exp.description)and call('EventSetDate',exp.month,exp.day,exp.year)
         and call('EventSetTime',exp.hour,exp.min)and call('EventSetType',exp.eventType)
-end
-function GC.Create(form)
-    local ok,why=GC.CanCreate();if not ok then return false,why end
-    if not GC.listLoaded then call('OpenCalendar');return false,MSG.loading end
-    local exp,reason=GC.Prepare(form);if not exp then return false,reason end
-    local before=countOwn(exp);if not before then return false,MSG.loading end
-    discard()
-    if not call(exp.signup and'CreateGuildSignUpEvent'or'CreateGuildAnnouncementEvent')then return false,MSG.cant end
-    if not(stage(exp)and call('AddEvent'))then call('CloseEvent');return false,MSG.cant end
-    notice(nil)
-    GC.pending={mode='CREATE',expected=exp,before=before,deadline=A.Clock()+ACTION_TIMEOUT}
-    arm();changed();return true
 end
 local function editable()
     local view=GC.view;local m=view and view.status=='READY'and view.model
@@ -361,7 +315,7 @@ function GC.Delete()
 end
 
 -- Confirmation -------------------------------------------------------------------------------------------------------
-local DONE={RESPOND='Answer saved.',CREATE='Appointment created.',UPDATE='Appointment changed.',DELETE='Appointment deleted.'}
+local DONE={RESPOND='Answer saved.',UPDATE='Appointment changed.',DELETE='Appointment deleted.'}
 local function done()
     local p=GC.pending;GC.pending=nil
     notice(DONE[p.mode],'ok')
@@ -371,7 +325,6 @@ end
 local function fail(text)
     local p=GC.pending;GC.pending=nil
     notice(text,'error')
-    if p and p.mode=='CREATE'then call('CloseEvent')end
     changed()
 end
 -- listEvent: the calendar list was just updated. The last read decides once the waiting time is over.
@@ -386,9 +339,7 @@ function GC.Check(listEvent)
     if not(listEvent or expired)then return end
     if not expired and has('IsActionPending')and read('IsActionPending')==true then return end
     local ok
-    if p.mode=='CREATE'then
-        local n=countOwn(p.expected);ok=n~=nil and n>p.before
-    elseif p.mode=='UPDATE'then
+    if p.mode=='UPDATE'then
         local hit=locate({eventID=p.eventID,year=p.expected.year,month=p.expected.month,day=p.expected.day})
         ok=hit~=nil and clean(hit.ev.title)==p.expected.title and sameStart(hit.ev.startTime,p.expected)
         if ok then

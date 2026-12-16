@@ -343,9 +343,10 @@ local function freshMessage(g,clock)
         end
         taken=taken+1
     end
-    for _=1,taken do table.remove(C.fresh,1)end
+    local took={}
+    for _=1,taken do took[#took+1]=table.remove(C.fresh,1)end
     if#C.fresh==0 then C.freshDue=nil end
-    return#parts>0 and"1E|"..table.concat(parts,";")or nil
+    return#parts>0 and"1E|"..table.concat(parts,";")or nil,took
 end
 -- Whether two others reported the key since the question.
 local function covered(key,since)
@@ -420,8 +421,14 @@ function C.Tick()
     for i=1,#sent do if clock-sent[i]<3600 then w=w+1;sent[w]=sent[i]end end
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=C.HOURLY_MAX then return false end
-    local text=freshMessage(g,clock)
-    if text then return send(text,clock)end
+    local text,took=freshMessage(g,clock)
+    if text then
+        if send(text,clock)then return true end
+        -- Refused by the game: the entries wait for the next try instead of being lost.
+        for i=#took,1,-1 do table.insert(C.fresh,1,took[i])end
+        C.freshDue=C.freshDue or clock+30
+        return false
+    end
     if C.helloAt and clock>=C.helloAt then
         if send("1H|"..C.Digest(g),clock)then
             C.helloLeft=C.helloLeft-1

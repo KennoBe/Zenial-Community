@@ -201,7 +201,7 @@ local function formFields()
     craftOrderForm = { U.craftOrderQuantity, U.craftMaterialCount, U.craftOrderTip, U.craftOrderNote, U.craftOrderMaterials },
     materialOrderForm = { U.materialOrderCount },
     activityCreator = { U.creatorWhen, U.creatorKind, U.creatorGoal, U.creatorText, U.groupCustom, U.groupKind, U.groupActivity, U.groupActivitySearch, U.groupFields and U.groupFields.size, U.groupFields and U.groupFields.min, U.groupFields and U.groupFields.max, U.groupFields and U.groupFields.tank, U.groupFields and U.groupFields.healer, U.groupFields and U.groupFields.dd, U.groupFields and U.groupFields.note, U.groupTemplateDuration, U.questPicker, U.questPickerSearch, U.questFields and U.questFields.title, U.questFields and U.questFields.zone, U.questFields and U.questFields.min, U.questFields and U.questFields.max, U.questFields and U.questFields.note, U.questDuration },
-    scheduledEditor = { U.scheduledKind, U.scheduledGoal, U.scheduledActivity, U.scheduledSearch, U.scheduledDay, U.scheduledTime, U.scheduledDuration, U.scheduledNote, U.scheduledOrganizerRole, U.scheduledSlots and U.scheduledSlots.TANK, U.scheduledSlots and U.scheduledSlots.HEALER, U.scheduledSlots and U.scheduledSlots.DAMAGER },
+    scheduledEditor = { U.scheduledKind, U.scheduledGoal, U.scheduledActivity, U.scheduledSearch, U.scheduledDay, U.scheduledTime, U.scheduledDuration, U.scheduledNote, U.scheduledOrganizerRole, U.scheduledSlots and U.scheduledSlots.TANK, U.scheduledSlots and U.scheduledSlots.HEALER, U.scheduledSlots and U.scheduledSlots.DAMAGER, U.scheduledScope, U.scheduledCalendarCheck },
     templateNameDialog = { U.groupTemplateName },
     scheduledSeries = { U.scheduledSeriesCount },
     }

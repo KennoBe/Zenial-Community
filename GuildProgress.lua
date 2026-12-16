@@ -133,16 +133,16 @@ function P.Guild(create)
     end
     return g,key
 end
--- Guild members by identity; the second value is true when the list is complete.
-local rosterRev,rosterIDs,rosterMaster
+-- Guild members by identity; the second value is true when the list is complete and every row has an identity.
+local rosterRev,rosterIDs,rosterMaster,rosterClear
 local function roster()
     local S=Z.Social;local info=S and S.GuildMembers and S.GuildMembers()
     if not(info and info.loaded)then return nil,false,nil,0 end
     if rosterRev~=info.revision or not rosterIDs then
-        rosterIDs,rosterMaster,rosterRev={},nil,info.revision
-        for _,m in ipairs(info.members)do if m.id then rosterIDs[m.id]=true;if m.rankIndex==0 then rosterMaster=m.id end end end
+        rosterIDs,rosterMaster,rosterRev,rosterClear={},nil,info.revision,true
+        for _,m in ipairs(info.members)do if m.id then rosterIDs[m.id]=true;if m.rankIndex==0 then rosterMaster=m.id end else rosterClear=false end end
     end
-    return rosterIDs,info.complete==true,rosterMaster,info.online or 0
+    return rosterIDs,info.complete==true and rosterClear,rosterMaster,info.online or 0
 end
 P.Roster=roster
 

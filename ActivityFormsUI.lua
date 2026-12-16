@@ -210,23 +210,41 @@ local E = Forms.event
 local function layoutEvent()
     local y = -282 -- lower edge of the role counters
     y = y - 12
-    place(E.moreButton, LEFT, y, WIDTH, 26)
+    -- For whom (All / Guild) sits on the line of the optional part; the guild calendar tick gets a line of its own, only for a
+    -- guild event (and then the optional part is a little tighter, so the dialog still fits the smallest window).
+    local ticked = false
+    if U.scheduledScope then
+        local scope = U.scheduledScope
+        place(E.moreButton, LEFT, y, 330, 26)
+        place(scope.caption, 350, y - 7, 40, 14)
+        scope:SetWidth(140)
+        place(scope.button, 392, y, 140, 26)
+        ticked = U.scheduledCalendarCheck:IsShown()
+    else
+        place(E.moreButton, LEFT, y, WIDTH, 26)
+    end
     y = y - 26
+    if ticked then
+        local check = U.scheduledCalendarCheck
+        place(check, LEFT, y - 4, 24, 24)
+        place(check.text, LEFT + 28, y - 9, WIDTH - 28, 14)
+        y = y - 30
+    end
     for _, region in ipairs(E.optional) do
         region:SetShown(E.more)
     end
     U.scheduledDuration.caption:Hide()
     if E.more then
         -- Duration on one line with its name: with the notice below, the dialog has to fit the smallest window.
-        y = y - 12
+        y = y - 12 + (ticked and 8 or 0)
         place(E.durationLabel, LEFT, y - 6, 150, 12)
         place(U.scheduledDuration, LEFT + 150, y, 60, 24)
-        y = y - 38
+        y = y - 38 + (ticked and 4 or 0)
         place(U.scheduledNote.caption, LEFT, y, 300, 14)
         place(U.scheduledNoteCount, 538, y, 96, 14)
         place(E.noteBox, LEFT, y - 18, WIDTH, 40)
         place(U.scheduledNote, LEFT, y - 18, WIDTH, 40)
-        y = y - 58
+        y = y - 58 + (ticked and 2 or 0)
     end
     -- Warning of an edited, published event.
     local notice = (U.scheduledEditorNotice:GetText() or '') ~= ''
@@ -277,6 +295,9 @@ function U.RefreshScheduledForm()
         parts[1] = tr('Comment')
     end
     E.moreButton:Set(E.more, #parts > 0 and table.concat(parts, ' · ') or tr('optional: duration, comment'))
+    if U.RefreshScheduledScope then
+        U.RefreshScheduledScope()
+    end
     layoutEvent()
 end
 function U.SetScheduledFormMore(open)

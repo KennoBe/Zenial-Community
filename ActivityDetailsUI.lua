@@ -47,6 +47,7 @@ function U.ActivityActionState(r)
         return result
     end
     local _,p=state(r);local e=r.kind=='EVENT'and S.Get(r.owner,r.id)or r.data
+    if r.kind=='EVENT'and S.KeepFresh then S.KeepFresh(r.owner,r.id)end
     local can=r.kind=='EVENT'and(S.CanApply(r.owner,r.id)==true or Z.ScheduledRelay~=nil and Z.ScheduledRelay.CanApply(r.owner,r.id))or r.kind~='EVENT'and not r.saved and Z.IsOnline(r.owner)and(not p or p.state=='withdrawn')
     if r.kind=='PVP'then can=e and e.response~='coming'and Z.IsOnline(r.owner)end
     result.join=can==true
@@ -172,7 +173,7 @@ function U.RefreshActivityDetails()
     local when=' · '..tr(r.kind=='EVENT'and'Scheduled'or'Now')
     fact(r.ownerName..when,K.Paint('text',r.ownerName)..K.Paint('dim',when),32)
     if r.kind=='EVENT'and not r.own then
-        local reach=tr(S.Reach(r.owner));fact(reach,K.Paint('textSoft',reach),32)
+        local reach=tr(S.Reach(r.owner,r.kind=='EVENT'and r.id or nil));fact(reach,K.Paint('textSoft',reach),32)
         local following=S.Follow(r.owner,r.id)
         if following then labelled(tr('Delivery: '),S.DeliveryLabel(following.delivery),32)end
     elseif r.kind=='EVENT'and r.own then
@@ -183,6 +184,7 @@ function U.RefreshActivityDetails()
     labelled(tr('Current party size')..': ',(party and party.total or tr('Unknown'))..(capacity and' / '..capacity or''),32)
     if r.kind=='EVENT'then
         local starts=Z.ScheduleTime.Format(e.startsAt);fact(starts,K.Paint('text',starts),42)
+        if e.scope=='GUILD'then labelled(tr('For')..': ',tr('Guild'),32)end
         local participation=S.Participation(r.owner,r.id)..' · '..S.StateLabel(e.status);fact(participation,K.Paint('textSoft',participation),48)
         local used=party and party.used or e.participants and S.Counts(e)or e.used;local roles,parts={},{}
         for _,role in ipairs({'TANK','HEALER','DAMAGER'})do roles[#roles+1]=Z.Locale.Role(role)..': '..(used and tostring(math.max(0,e.roleSlots[role]-used[role]))or tr('Unknown'))..'/'..e.roleSlots[role];parts[#parts+1]={role,roles[#roles]}end

@@ -58,7 +58,7 @@ function P.Query(r)
 end
 local function send(key,kind,id)
     local connected,c=route(key);local e=current(kind,Z.me.key,id)
-    if not connected or not Z.db.visible or not e or kind=='EVENT'and e.status~='OPEN'then return end
+    if not connected or not Z.db.visible or not e or kind=='EVENT'and(e.status~='OPEN'or not S.MayAsk(e,key))then return end
     local info=P.Native({kind=kind,data=e});P.sequence=P.sequence+1
     local u=info.used or{};local revision=kind=='EVENT'and e.revision or Z.db.rev
     return Z.Network3.QueueDirect(c.target,'SP',Z.Network3.Pack({'1',Z.session,connected.session,'D',kind,id,revision,P.sequence,info.total,u.TANK or 0,u.HEALER or 0,u.DAMAGER or 0}),40,'PARTYDATA:'..kind..':'..key..':'..id)

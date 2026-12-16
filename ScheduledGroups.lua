@@ -19,6 +19,13 @@ S.CARRY_HORIZON=14*86400;S.CARRY_INTERVAL=600
 -- state of the event and stop carrying it, and never list them.
 S.TOMBSTONE_GRACE=24*3600;S.REJECTED_TTL=180*86400
 local PRIVATE_ACTIVITY='Private event'
+-- Scope of an event: nil = the public network as before; 'GUILD' = members of the own guild only (GuildSchedule.lua). A
+-- guild event is never public (e.public stays false) and never reaches ScheduledMesh. S.Published says whether an event is
+-- announced anywhere: in the public network (public) or, for a guild event, in the guild.
+function S.Published(e)return type(e)=='table'and(e.public==true or e.scope=='GUILD'and e.status~='DRAFT'and not e.guildWithdrawn)or false end
+local function cleanScope(e)
+    if type(e)=='table'and e.scope=='GUILD'and L.Text(e.scopeGuild,64)then return'GUILD',e.scopeGuild end
+end
 local CARRIER={CONFIRMED=true,WAITLIST=true,REQUESTED=true}
 local function carriedSession(session)return type(session)=='string'and session:match('^%d+%.0%.')~=nil end
 -- Orders two states of one event: positive when a is newer than b.
@@ -53,6 +60,7 @@ local function header(e)
 end
 local function snapshot(e)
     local out={id=e.id,ownerKey=e.ownerKey,revision=e.revision,contentRevision=e.contentRevision,status=e.status,activity=e.activity,startsAt=e.startsAt,endsAt=e.endsAt,note=e.note or'',roleSlots={TANK=e.roleSlots.TANK,HEALER=e.roleSlots.HEALER,DAMAGER=e.roleSlots.DAMAGER}}
+    out.scope,out.scopeGuild=cleanScope(e)
     if e.used then out.used={TANK=e.used.TANK,HEALER=e.used.HEALER,DAMAGER=e.used.DAMAGER}end;return out
 end
 local function empty()return{version=S.VERSION,owned={},following={},templates={},reminded={},reminderSeq=0}end
@@ -67,7 +75,8 @@ local MAX_REJECTED=20
 local function activeApp(p)return p.state=='REQUESTED'or p.state=='CONFIRMED'or p.state=='WAITLIST'end
 local function validOwned(key,e,owner)
     return header(e)and key==e.id and e.ownerKey==owner and type(e.public)=='boolean'and not(e.public and e.status=='DRAFT')
-        and not(e.status=='OPEN'and not e.public)and L.Text(e.activity,64)and L.Int(e.createdAt,1,4102444799)and L.Int(e.updatedAt,e.createdAt,4102444799)
+        and(e.scope==nil or e.scope=='ALL'or e.scope=='GUILD'and L.Text(e.scopeGuild,64)and not e.public)
+        and not(e.status=='OPEN'and not e.public and e.scope~='GUILD')and L.Text(e.activity,64)and L.Int(e.createdAt,1,4102444799)and L.Int(e.updatedAt,e.createdAt,4102444799)
         and(e.organizerRole==''or validRole(e.organizerRole))and(e.organizerRole==''or e.roleSlots[e.organizerRole]>=1)
         and L.Text(e.templateID or'',32,true)and(e.templateID==''or id(e.templateID))and type(e.participants)=='table'
 end
@@ -112,13 +121,14 @@ function S.Normalize(raw,owner)
         n=n+1
         if n>S.MAX_EVENTS or not validOwned(key,e,owner)then reject('owned:'..tostring(key),e)
         else
-            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.guildCalendar=S.CleanCalendarRef(e.guildCalendar);row.withdrawn=e.withdrawn==true or nil;row.participants={}
+            local row=snapshot(e);row.public=e.public;row.createdAt=e.createdAt;row.updatedAt=e.updatedAt;row.organizerRole=e.organizerRole;row.templateID=e.templateID or'';row.guildCalendar=S.CleanCalendarRef(e.guildCalendar);row.withdrawn=e.withdrawn==true or nil;row.guildWithdrawn=e.guildWithdrawn==true or nil;row.participants={}
             local m=0;for peer,p in pairs(e.participants)do m=m+1
                 if m>S.MAX_ENTRIES or not validParticipant(e,peer,p,owner)then reject('owned:'..key..':'..tostring(peer),p)else row.participants[peer]=cleanParticipant(p)end
             end
             local over=false;for role,amount in pairs(S.Counts(row))do if amount>row.roleSlots[role]then over=true end end
-            if over or e.public and e.status=='OPEN'and published>=S.MAX_PUBLIC then reject('owned:'..key,e)
-            else if e.public and e.status=='OPEN'then published=published+1 end;out.owned[key]=row end
+            local live=S.Published(row)and e.status=='OPEN'
+            if over or live and published>=S.MAX_PUBLIC then reject('owned:'..key,e)
+            else if live then published=published+1 end;out.owned[key]=row end
         end
     end
     n=0;for key,r in pairs(type(raw.following)=='table'and raw.following or{})do
@@ -152,6 +162,7 @@ function S.Initialize()
         if not next(e.participants)then S.store.owned[key]=nil else e.status='CANCELLED' end
     end end
     S.announceAt,S.pushAt,S.pushAttempts,S.queryAt,S.queryNonce,S.rates,S.hellos={},{},{},{},{},{},{}
+    S.watchAt,S.leftSeen={},{}
     S.nextTick,S.nextPublish,S.nextPrune,S.nextReminders=0,0,0,0;S.syncedSessions={};S.decodePending={};S.querySentAt={}
 end
 local function changed()S.listCache=nil;if Z.MarkDirty then Z.MarkDirty('scheduled')end end
@@ -199,9 +210,16 @@ function S.Create(input)
         or not L.Int(input.startsAt,A.Now()+1,math.min(A.Now()+S.HORIZON,4102444799))or not L.Int(input.duration,15,480)
         or input.startsAt+input.duration*60>4102444799 or(input.organizerRole and input.organizerRole~=''and not validRole(input.organizerRole))then return nil,'Scheduled event fields are invalid.'end
     local ownRole=input.organizerRole or'';if ownRole~=''and input.roleSlots[ownRole]<1 then return nil,'Organizer role needs a slot.'end
+    -- The scope is fixed here for good. A guild event needs the guild the player is in right now.
+    local scope,scopeGuild
+    if input.scope=='GUILD'then
+        local GS=Z.GuildSchedule;scopeGuild=input.scopeGuild or GS and GS.GuildName()
+        if not GS or not L.Text(scopeGuild,64)or not GS.Matches(scopeGuild)then return nil,'Scheduled event fields are invalid.'end
+        scope='GUILD'
+    elseif input.scope~=nil and input.scope~='ALL'then return nil,'Scheduled event fields are invalid.'end
     if count(S.store.owned)>=S.MAX_EVENTS then return nil,'Scheduled storage is full (100 events). Wait for archive cleanup.'end
     local eventID=L.NextID(Z.db,A.Now());local now=A.Now();local e={id=eventID,ownerKey=Z.me.key,revision=1,contentRevision=1,status='DRAFT',activity=L.ActivityID(input.activity),startsAt=input.startsAt,endsAt=input.startsAt+input.duration*60,
-        roleSlots={TANK=input.roleSlots.TANK,HEALER=input.roleSlots.HEALER,DAMAGER=input.roleSlots.DAMAGER},note=input.note or'',organizerRole=ownRole,createdAt=now,updatedAt=now,public=false,templateID='',participants={}}
+        roleSlots={TANK=input.roleSlots.TANK,HEALER=input.roleSlots.HEALER,DAMAGER=input.roleSlots.DAMAGER},note=input.note or'',organizerRole=ownRole,createdAt=now,updatedAt=now,public=false,templateID='',participants={},scope=scope,scopeGuild=scopeGuild}
     S.store.owned[eventID]=e;changed();return eventID
 end
 local function pushAll(e)
@@ -222,11 +240,19 @@ function S.Edit(eventID,input,expectedRevision,byContent)
     e.templateID=''
     invalidateApps(e,'CHANGED');return true
 end
+-- A guild event needs neither the public discovery switch nor the public network: the visible profile and the guild.
+function S.EnabledFor(e)
+    if type(e)=='table'and e.scope=='GUILD'then return S.store~=nil and Z.db.consent and Z.db.visible and Z.identityReady and not Z.offlineOnly and true or false end
+    return S.Enabled()
+end
+-- Upcoming events announced anywhere (public network or guild): one limit for both kinds.
+function S.PublishedCount()
+    local n=0;for _,owned in pairs(S.store and S.store.owned or{})do if S.Published(owned)and owned.status=='OPEN'then n=n+1 end end;return n
+end
 function S.Publish(eventID)
-    local e=S.GetOwned(eventID);if not e or not S.Enabled()or(e.status~='DRAFT'and e.status~='OPEN')or A.Now()>=e.startsAt then return false,'Publishing scheduled groups is unavailable.'end
-    local n=0;for _,owned in pairs(S.store.owned)do if owned.public and owned.status=='OPEN'then n=n+1 end end
-    if not e.public and n>=S.MAX_PUBLIC then return false,'Publish no more than ten upcoming events.'end
-    if e.status=='DRAFT'then local ok,why=bump(e,false);if not ok then return false,why end;e.status='OPEN';e.public=true end
+    local e=S.GetOwned(eventID);if not e or not S.EnabledFor(e)or(e.status~='DRAFT'and e.status~='OPEN')or A.Now()>=e.startsAt or e.scope=='GUILD'and not(Z.GuildSchedule and Z.GuildSchedule.Matches(e.scopeGuild))then return false,'Publishing scheduled groups is unavailable.'end
+    if not S.Published(e)and S.PublishedCount()>=S.MAX_PUBLIC then return false,'Publish no more than ten upcoming events.'end
+    if e.status=='DRAFT'then local ok,why=bump(e,false);if not ok then return false,why end;e.status='OPEN';if e.scope~='GUILD'then e.public=true end end
     S.announceAt[eventID]=0;changed();return true
 end
 function S.Cancel(eventID,expectedRevision)
@@ -264,17 +290,17 @@ function S.Generate(templateID,proposal)
     if count(S.store.owned)+#current>S.MAX_EVENTS then return nil,'Scheduled storage is full (100 events). Wait for archive cleanup.'end
     local p=S.store.templates[templateID];local created={}
     for _,row in ipairs(current)do
-        local eventID,reason=S.Create({activity=p.base.activity,startsAt=row.startsAt,duration=(p.base.endsAt-p.base.startsAt)/60,roleSlots=p.base.roleSlots,note=p.base.note,organizerRole=p.organizerRole})
+        local eventID,reason=S.Create({activity=p.base.activity,startsAt=row.startsAt,duration=(p.base.endsAt-p.base.startsAt)/60,roleSlots=p.base.roleSlots,note=p.base.note,organizerRole=p.organizerRole,scope=p.base.scope,scopeGuild=p.base.scopeGuild})
         if not eventID then for _,key in ipairs(created)do S.store.owned[key]=nil end;return nil,reason end
         S.store.owned[eventID].templateID=templateID;created[#created+1]=eventID
     end
     p.nextIndex=current[#current].index+1;changed();return created
 end
 function S.GenerateAndPublish(templateID,proposal)
-    if not S.Enabled()then return nil,'Publishing scheduled groups is unavailable.'end
-    local public=0;for _,e in pairs(S.store.owned)do if e.public and e.status=='OPEN'then public=public+1 end end
-    if type(proposal)~='table'or public+#proposal>S.MAX_PUBLIC then return nil,'Publish no more than ten upcoming events.'end
-    local template=S.store.templates[templateID];local previous=template and template.nextIndex
+    local template=S.store and S.store.templates[templateID]
+    if not S.EnabledFor(template and template.base or nil)then return nil,'Publishing scheduled groups is unavailable.'end
+    if type(proposal)~='table'or S.PublishedCount()+#proposal>S.MAX_PUBLIC then return nil,'Publish no more than ten upcoming events.'end
+    local previous=template and template.nextIndex
     local keys,why=S.Generate(templateID,proposal);if not keys then return nil,why end
     for _,key in ipairs(keys)do local ok,reason=S.Publish(key);if not ok then
         for _,created in ipairs(keys)do dropOwned(created)end
@@ -289,11 +315,21 @@ local function decodeHeader(f,at,owner)
     local e={ownerKey=owner,id=f[at],revision=tonumber(f[at+1]),contentRevision=tonumber(f[at+2]),status=f[at+3],activity=f[at+4],startsAt=tonumber(f[at+5]),endsAt=tonumber(f[at+6]),roleSlots={TANK=tonumber(f[at+7]),HEALER=tonumber(f[at+8]),DAMAGER=tonumber(f[at+9])},note=f[at+10]}
     return header(e)and e or nil
 end
-function S.Record(e)
+local function recordWire(e,full)
     local h=headerFields(e);local used=S.Counts(e)
-    if not e.public then h[4]='DRAFT';h[5]='';h[11]='';used={TANK=0,HEALER=0,DAMAGER=0}end
+    if not full then h[4]='DRAFT';h[5]='';h[11]='';used={TANK=0,HEALER=0,DAMAGER=0}end
     local values={'1',Z.session,A.Now(),Z.me.faction};for _,v in ipairs(h)do values[#values+1]=v end
     for _,role in ipairs({'TANK','HEALER','DAMAGER'})do values[#values+1]=used[role]end;return Z.Network3.Pack(values)
+end
+-- The record for the public network. A guild event has none (nil): whatever calls this must not announce it.
+function S.Record(e)
+    if e.scope=='GUILD'then return nil end
+    return recordWire(e,e.public)
+end
+-- The record of an announced guild event with its full content. Only GuildSchedule.lua uses it, for the guild channel.
+function S.RecordGuild(e)
+    if e.scope~='GUILD'or not S.Published(e)or e.status~='OPEN'then return nil end
+    return recordWire(e,true)
 end
 function S.DecodeRecord(wire)
     if type(wire)~='string'or#wire>768 then return nil end
@@ -308,9 +344,13 @@ local function currentRoute(key)
     local c=Z.db.contacts[key];local p=Z.db.peers[key];local r=c and Z.BattleNetTransport.Route(c.target)
     if not Z.db.consent or not Z.identityReady or Z.offlineOnly or not c or not p or Z.db.blocked[key]or key==Z.me.key or not r or r.session~=p.verifiedSession or not Z.IsOnline(key)then return nil end;return r,c
 end
-function S.Reach(owner)
+function S.Reach(owner,eventID)
     if owner==Z.me.key then return 'Organizer'end
-    local r=currentRoute(owner);return r and(r.scheduledGroups and'Directly reachable'or'Scheduled groups unsupported or not yet verified')or'Organizer offline or not directly reachable'
+    local r=currentRoute(owner)
+    -- With the member search off nothing reaches the organizer of a guild event: say so where the reason of a grey button stands.
+    local e=eventID and S.Get(owner,eventID)
+    if not r and e and e.scope=='GUILD'and Z.db and not Z.db.autoDiscovery then return'Member search is paused. Sign-ups for guild events need it.'end
+    return r and(r.scheduledGroups and'Directly reachable'or'Scheduled groups unsupported or not yet verified')or'Organizer offline or not directly reachable'
 end
 function S.ParticipantStatus(key)
     if currentRoute(key)then return 'Directly reachable'end
@@ -347,7 +387,22 @@ function S.List(includeClosed)
             end
         end
     end
-    for key,r in pairs(S.store and S.store.following or{})do if not seen[key]and not Z.db.blocked[r.ownerKey]and(includeClosed or r.snapshot.status=='OPEN'and r.snapshot.endsAt>A.Now())then out[#out+1]=snapshot(r.snapshot);seen[key]=true end end
+    -- Guild events received over the guild channel (GuildSchedule.lua): kept per guild, shown while the organizer is on the guild list.
+    -- The newer revision of the stored event and of the followed one wins (a cancellation stands: it is the newer one).
+    local GS=Z.GuildSchedule
+    for _,g in ipairs(GS and GS.List()or{})do
+        local key=token(g.ownerKey,g.id)
+        if not seen[key]and not Z.db.blocked[g.ownerKey]then
+            local e=g;local follow=S.store and S.store.following[key]
+            if follow and g.status~='CANCELLED'and follow.snapshot.revision>=g.revision then e=snapshot(follow.snapshot);e.ownerTarget=g.ownerTarget;e.announcement=true end
+            seen[key]=true
+            if includeClosed or e.status=='OPEN'and e.endsAt>A.Now()then out[#out+1]=e end
+        end
+    end
+    for key,r in pairs(S.store and S.store.following or{})do
+        -- A followed guild event belongs to the guild it was made for: nothing of it shows once the player is in another one.
+        if not seen[key]and not Z.db.blocked[r.ownerKey]and(r.snapshot.scope~='GUILD'or GS and GS.Matches(r.snapshot.scopeGuild))and(includeClosed or r.snapshot.status=='OPEN'and r.snapshot.endsAt>A.Now())then out[#out+1]=snapshot(r.snapshot);seen[key]=true end
+    end
     table.sort(out,function(a,b)if a.startsAt~=b.startsAt then return a.startsAt<b.startsAt end;if a.ownerKey~=b.ownerKey then return a.ownerKey<b.ownerKey end;return a.id<b.id end);S.listCache=S.listCache or{};S.listCache[cacheKey]={rows=out,untilAt=A.Clock()+5};return out
 end
 function S.Get(owner,eventID)
@@ -395,8 +450,16 @@ function S.OnPeerOnline(target,session,force)
     for tok,r in pairs(S.store.following)do if r.ownerKey==key then r.verifiedSession=nil;S.queryAt[tok]=0;if r.pending then r.pending.next=0;r.pending.attempts=0 end end end
     for _,e in pairs(S.store.owned)do if e.participants[key]then local tok=token(key,e.id);S.pushAt[tok]=0;S.pushAttempts[tok]=0 end end;changed()
 end
+-- A guild event whose organizer is not reachable directly: the existing connection attempt (LocalNetwork, source guild) is
+-- started for the organizer, at most once a minute (GuildSchedule.Reach); the open operation goes on by itself afterwards.
+local function reachOwner(r)
+    if r.snapshot.scope=='GUILD'and Z.GuildSchedule then
+        local c=Z.db.contacts[r.ownerKey];local e=S.Get(r.ownerKey,r.id)
+        Z.GuildSchedule.Reach(r.ownerKey,c and c.target or e and e.ownerTarget,r.snapshot.scopeGuild)
+    end
+end
 local function sendQuery(r)
-    local route,contact=currentRoute(r.ownerKey);if not route or not route.scheduledGroups then r.delivery='offline';return false end
+    local route,contact=currentRoute(r.ownerKey);if not route or not route.scheduledGroups then r.delivery='offline';reachOwner(r);return false end
     local nonce=L.NextID(Z.db,A.Now());local wire=Z.Network3.Pack({'1',Z.session,route.session,r.id,r.snapshot.revision,nonce})
     if Z.Network3.QueueDirect(contact.target,'SQ',wire,85,'SCHEDULEQUERY:'..token(r.ownerKey,r.id))then S.queryNonce[token(r.ownerKey,r.id)]=nonce;S.querySentAt[token(r.ownerKey,r.id)]=A.Clock();S.queryAt[token(r.ownerKey,r.id)]=A.Clock()+60;r.delivery='querying';return true end;return false
 end
@@ -404,7 +467,16 @@ local sendPending
 function S.Query(owner,eventID)
     local e=S.Get(owner,eventID);local r=e and ensureFollow(e);if not r then return false,'Scheduled subscription storage is unavailable or full.'end
     if r.pending then if(r.pending.attempts or 0)>=3 then r.pending.attempts=0;r.pending.next=0;sendPending(r)end;return true end
+    S.watchAt[token(owner,eventID)]=A.Clock()+900 -- looked at: the answer is kept fresh for a while (see Tick)
     if A.Clock()<(S.queryAt[token(owner,eventID)]or 0)then return true end;return sendQuery(r)
+end
+-- A guild event on screen: when a route exists, the application is not open and the organizer has not confirmed lately, ask
+-- him (S.Query limits itself by queryAt). Without it the button would go grey five minutes after the last answer.
+function S.KeepFresh(owner,eventID)
+    local e=S.Get(owner,eventID);if not e or e.scope~='GUILD'or e.status~='OPEN'or owner==Z.me.key then return false end
+    local r=S.Follow(owner,eventID);if r and r.pending then return false end
+    if S.CanApply(owner,eventID)==true or not currentRoute(owner)then return false end
+    return S.Query(owner,eventID)
 end
 function S.CanApply(owner,eventID)
     local r=S.Follow(owner,eventID);local route=currentRoute(owner)
@@ -412,7 +484,7 @@ function S.CanApply(owner,eventID)
     return inactive and route and route.scheduledGroups and r.verifiedSession==route.session and A.Clock()-(r.verifiedAt or-1000)<300 and r.snapshot.status=='OPEN'and r.snapshot.startsAt>A.Now()and not r.pending or false
 end
 sendPending=function(r)
-    local route,contact=currentRoute(r.ownerKey);local p=r.pending;if not route or not route.scheduledGroups or not p then r.delivery='offline';return false end
+    local route,contact=currentRoute(r.ownerKey);local p=r.pending;if not route or not route.scheduledGroups or not p then r.delivery='offline';if p then reachOwner(r)end;return false end
     local wire=Z.Network3.Pack({'1',Z.session,route.session,r.id,p.contentRevision,p.seq,p.action,p.role,p.nonce})
     local queued=Z.Network3.QueueDirect(contact.target,'SA',wire,95,'SCHEDULEOP:'..token(r.ownerKey,r.id))
     r.delivery=queued and'pending'or'queued';p.next=A.Clock()+20;p.attempts=(p.attempts or 0)+1;return queued~=nil
@@ -434,9 +506,24 @@ function S.Withdraw(owner,eventID)
     local r=S.Follow(owner,eventID);if not S.CanWithdraw(owner,eventID)then return false,'No active scheduled application to withdraw.'end
     r.seq=r.seq+1;r.pending={action='WITHDRAW',role=L.Role(r.role)or'DAMAGER',seq=r.seq,contentRevision=r.snapshot.contentRevision,nonce=L.NextID(Z.db,A.Now()),attempts=0,next=0};r.updatedAt=A.Now();sendPending(r);changed();return true
 end
+-- Whether a peer may learn anything about an event of this client: a guild event only for members of the guild it was made
+-- for (the guild list decides) and for those who took part already. Everybody else is treated like an unknown event id.
+-- Where somebody stands with a guild event (the loaded guild list decides): OK = may ask and is answered in full; LEFT = a
+-- former participant who is not on a complete list any more: only the blank form with CLOSED, and a withdrawal still counts;
+-- UNKNOWN = the list is not loaded or incomplete and does not show the person: nothing is sent yet, asked again later;
+-- NO = not a member (or not a participant): treated like an unknown event id.
+function S.Standing(e,key)
+    if e.scope~='GUILD'then return'OK'end
+    local GS=Z.GuildSchedule;local part=e.participants and e.participants[key]
+    local state=GS and GS.MemberState(key)or'unknown'
+    if state=='member'then if part or S.Published(e)and GS.Matches(e.scopeGuild)then return'OK'end;return'NO'end
+    if state=='left'then return part and'LEFT'or'NO'end
+    return'UNKNOWN'
+end
+function S.MayAsk(e,key)return S.Standing(e,key)=='OK'end
 function S.CanDecide(eventID,peer,state,expectedAppRevision)
     local e=S.GetOwned(eventID);local p=e and e.participants[peer]
-    if not p or Z.db.blocked[peer]or not editable()or not S.Enabled()or e.status~='OPEN'or A.Now()>=e.startsAt or p.revision~=expectedAppRevision or(p.state~='REQUESTED'and p.state~='WAITLIST'and p.state~='CONFIRMED')or(state~='CONFIRMED'and state~='WAITLIST'and state~='DECLINED')then return false,'Application changed or event is closed.'end
+    if not p or Z.db.blocked[peer]or not editable()or not S.EnabledFor(e)or e.status~='OPEN'or A.Now()>=e.startsAt or p.revision~=expectedAppRevision or(p.state~='REQUESTED'and p.state~='WAITLIST'and p.state~='CONFIRMED')or(state~='CONFIRMED'and state~='WAITLIST'and state~='DECLINED')then return false,'Application changed or event is closed.'end
     if p.state==state then return false,'Participant already has this status.'end
     local used=S.Counts(e);if state=='CONFIRMED'and p.state~='CONFIRMED'and used[p.role]>=e.roleSlots[p.role]then return false,'This role is already full. Use the waitlist.'end
     if p.revision>=MAX then return false,'Scheduled revision limit reached.'end
@@ -456,28 +543,38 @@ local function rate(key)
     if not r then if count(S.rates)>=512 then return false end;r={at=clock,tokens=8};S.rates[key]=r end
     r.tokens=math.min(8,r.tokens+math.max(0,clock-r.at));r.at=clock;if r.tokens<1 then return false end;r.tokens=r.tokens-1;return true
 end
-local function statusWire(e,p,route,nonce,reason)
-    local h=headerFields(e);if not e.public then h[5]=e.status=='DRAFT'and''or PRIVATE_ACTIVITY;h[6]=e.createdAt;h[7]=e.createdAt+900;h[8],h[9],h[10]=0,0,1;h[11]=''end
+local function statusWire(e,p,route,nonce,reason,blank)
+    local h=headerFields(e);if blank or not S.Published(e)then h[5]=e.status=='DRAFT'and''or PRIVATE_ACTIVITY;h[6]=e.createdAt;h[7]=e.createdAt+900;h[8],h[9],h[10]=0,0,1;h[11]=''end
     local values={'1',Z.session,route.session};for _,v in ipairs(h)do values[#values+1]=v end
     local tail={p and p.state or'NONE',p and p.role or'',p and p.seq or 0,p and p.revision or 0,nonce or'',reason or p and p.reason or'OK'};for _,v in ipairs(tail)do values[#values+1]=v end
-    local used=e.public and S.Counts(e)or{TANK=0,HEALER=0,DAMAGER=0};for _,role in ipairs({'TANK','HEALER','DAMAGER'})do values[#values+1]=used[role]end;values[#values+1]=p and p.lastNonce or''
+    local used=not blank and S.Published(e)and S.Counts(e)or{TANK=0,HEALER=0,DAMAGER=0};for _,role in ipairs({'TANK','HEALER','DAMAGER'})do values[#values+1]=used[role]end;values[#values+1]=p and p.lastNonce or''
     return Z.Network3.Pack(values)
 end
 local function sendStatus(e,key,nonce,reason)
+    local standing=S.Standing(e,key)
+    -- An organizer without a guild (list unclear) still closes a participant's page when the event is not open any more: only the
+    -- blank form, never the content.
+    if standing=='UNKNOWN'and e.status~='OPEN'and e.participants and e.participants[key]then standing='LEFT'end
+    if standing~='OK'and standing~='LEFT'then return false end
     local route,contact=currentRoute(key);if not route then return false end
-    local queued=Z.Network3.QueueDirect(contact.target,'SS',statusWire(e,e.participants[key],route,nonce,reason),95,'SCHEDULESTATUS:'..token(key,e.id))
+    local left=standing=='LEFT'
+    local queued=Z.Network3.QueueDirect(contact.target,'SS',statusWire(e,e.participants[key],route,nonce,left and'CLOSED'or reason,left),95,'SCHEDULESTATUS:'..token(key,e.id))
     return queued~=nil
 end
 local function receiveAction(key,f)
     if#f~=9 or not id(f[4])or not L.Int(tonumber(f[5]),1,MAX)or not L.Int(tonumber(f[6]),1,MAX)or(f[7]~='APPLY'and f[7]~='WITHDRAW')or not validRole(f[8])or not id(f[9])then return false end
     local e=S.GetOwned(f[4]);if not e then return false end
+    local standing=S.Standing(e,key);if standing~='OK'and standing~='LEFT'then return false end
+    -- A former member may sign off (the answer is the blank form), but not sign up.
+    if standing=='LEFT'and f[7]=='APPLY'then sendStatus(e,key,f[9],'CLOSED');return true end
     local content,seq=tonumber(f[5]),tonumber(f[6]);local p=e.participants[key]
     if p and seq<=p.seq then
         if seq==p.seq and p.lastNonce==f[9]and p.lastAction==f[7]and p.lastContentRevision==content and p.role==f[8]then sendStatus(e,key,f[9]);return true end
         sendStatus(e,key,f[9],'STALE');return false
     end
     if content~=e.contentRevision then sendStatus(e,key,f[9],'STALE');return true end
-    if e.status~='OPEN'or not e.public or not S.Enabled()or A.Now()>=e.endsAt or f[7]=='APPLY'and A.Now()>=e.startsAt then sendStatus(e,key,f[9],'CLOSED');return true end
+    if e.status~='OPEN'or not S.Published(e)or not S.EnabledFor(e)or A.Now()>=e.endsAt or f[7]=='APPLY'and A.Now()>=e.startsAt
+        or f[7]=='APPLY'and e.scope=='GUILD'and not Z.GuildSchedule.Matches(e.scopeGuild)then sendStatus(e,key,f[9],'CLOSED');return true end -- an organizer who left the guild takes no new applications
     -- 40 places for active applications; every entry, also a withdrawn or declined one, counts against a separate higher limit (the entries carry the protection against repeated requests).
     if not p and count(e.participants)>=S.MAX_ENTRIES or f[7]=='APPLY'and not(p and activeApp(p))and S.ActiveCount(e)>=S.MAX_PARTICIPANTS then sendStatus(e,key,f[9],'FULL');return true end
     if not p and f[7]=='WITHDRAW'then sendStatus(e,key,f[9],'STALE');return true end
@@ -505,7 +602,7 @@ local function receiveStatus(key,route,f)
     if reason=='OK'and r.pending and nonce==r.pending.nonce and seq~=r.pending.seq then return false end
     if r.pending and seq==r.pending.seq and operationNonce~=r.pending.nonce then return false end
     if seq==r.acceptedSeq and seq>0 and operationNonce~=r.operationNonce then return false end
-    local previous=r.state;local changedContent=e.contentRevision~=r.snapshot.contentRevision;r.snapshot=snapshot(e);r.state=state;r.role=role;r.appRevision=revision;r.updatedAt=A.Now();r.verifiedSession=route.session;r.verifiedAt=A.Clock();r.superseded=nil;r.relayed=nil;r.delivery=reason=='OK'and'verified'or reason
+    local previous=r.state;local changedContent=e.contentRevision~=r.snapshot.contentRevision;local scope,scopeGuild=r.snapshot.scope,r.snapshot.scopeGuild;r.snapshot=snapshot(e);r.snapshot.scope,r.snapshot.scopeGuild=scope,scopeGuild;r.state=state;r.role=role;r.appRevision=revision;r.updatedAt=A.Now();r.verifiedSession=route.session;r.verifiedAt=A.Clock();r.superseded=nil;r.relayed=nil;r.delivery=reason=='OK'and'verified'or reason
     if r.pending and(nonce==r.pending.nonce or seq==r.pending.seq and operationNonce==r.pending.nonce)then r.pending=nil end
     r.seq=math.max(r.seq,seq);r.acceptedSeq=seq;r.operationNonce=operationNonce;r.authorityRevision=e.revision;S.queryNonce[tok]=nil;S.querySentAt[tok]=nil;S.queryAt[tok]=A.Clock()+60
     local contact=Z.db.contacts[key];Z.Network3.QueueDirect(contact.target,'SK',Z.Network3.Pack({'1',Z.session,route.session,e.id,e.revision,revision}),85,'SCHEDULEACK:'..tok)
@@ -522,7 +619,8 @@ function S.Receive(sender,kind,wire)
     elseif kind=='SA'then return receiveAction(key,f)
     elseif kind=='SQ'then
         if#f~=6 or not id(f[4])or not L.Int(tonumber(f[5]),1,MAX)or not id(f[6])then return false end
-        local e=S.GetOwned(f[4]);if not e or not e.public and not e.participants[key]then return false end;sendStatus(e,key,f[6]);return true
+        local e=S.GetOwned(f[4]);if not e or not S.Published(e)and not e.participants[key]then return false end
+        local standing=S.Standing(e,key);if standing~='OK'and standing~='LEFT'then return false end;sendStatus(e,key,f[6]);return true
     elseif kind=='SS'then return receiveStatus(key,route,f)
     elseif kind=='SK'then
         if#f~=6 or not id(f[4])or not L.Int(tonumber(f[5]),1,MAX)or not L.Int(tonumber(f[6]),0,MAX)then return false end
@@ -539,11 +637,16 @@ end
 function S.PrivacyChanged()
     if not S.store then return end
     if not Z.db.consent or not Z.db.visible or not Z.db.autoDiscovery then
-        local withdrawn={}
-        for _,e in pairs(S.store.owned)do if e.status=='OPEN'then
-            local wasPublic=e.public;e.status='CANCELLED';e.public=false;bump(e,true);invalidateApps(e,'PRIVACY')
-            if wasPublic then e.withdrawn=true;withdrawn[#withdrawn+1]=e end
+        local withdrawn,guildEvents={},{}
+        -- A guild event needs only consent and the visible profile (the public discovery switch is none of its business).
+        local hidden=not Z.db.consent or not Z.db.visible
+        for _,e in pairs(S.store.owned)do if e.status=='OPEN'and(e.scope~='GUILD'or hidden)then
+            local wasPublic=S.Published(e);e.status='CANCELLED';e.public=false;bump(e,true);invalidateApps(e,'PRIVACY')
+            -- A guild event takes its own field: an older version knows only "withdrawn" and would announce a blank public form of it.
+            if wasPublic then if e.scope=='GUILD'then e.guildWithdrawn=true;guildEvents[#guildEvents+1]=e else e.withdrawn=true;withdrawn[#withdrawn+1]=e end end
         end end
+        -- Once, the guild is told that these events are off (only with consent; the public network never hears of them).
+        if Z.GuildSchedule and#guildEvents>0 then Z.GuildSchedule.Withdrawn(guildEvents)end
         for _,r in pairs(S.store.following)do r.verifiedSession=nil end
         if Z.ScheduledMesh then
             Z.ScheduledMesh.PrivacyChanged()
@@ -598,7 +701,7 @@ local function carry(now,clock)
         -- The organizer himself told this participant that the event is cancelled (verified snapshot): the tombstone is
         -- carried on instead of the open state. A withdrawn event (blank form) is not carried by participants.
         local tomb=e.status=='CANCELLED'and r.state~='NONE'and e.activity~=PRIVATE_ACTIVITY and now<e.endsAt+S.TOMBSTONE_GRACE
-        if r.announced and r.ownerSession and not r.pending and not Z.db.blocked[r.ownerKey]and(e.endsAt>now or tomb)and e.startsAt<=now+S.CARRY_HORIZON
+        if e.scope~='GUILD'and r.announced and r.ownerSession and not r.pending and not Z.db.blocked[r.ownerKey]and(e.endsAt>now or tomb)and e.startsAt<=now+S.CARRY_HORIZON
             and not Z.IsOnline(r.ownerKey)and clock>=(S.carryAt[tok]or 0)then
             local contact=Z.db.contacts[r.ownerKey];local epoch=tonumber(r.ownerSession:match('^(%d+)%.'))
             if contact and epoch then
@@ -630,15 +733,40 @@ local function carry(now,clock)
         end
     end
 end
+-- A participant who left the guild cannot sign off any more (he gets only the blank form): the organizer's client does it, but
+-- only when the organizer is in the guild of the event and the complete guild list did not show the person in two different
+-- readings at least 60 seconds apart. Never with an incomplete or unloaded list.
+local function dropLeft(e,clock)
+    local GS=Z.GuildSchedule
+    if e.scope~='GUILD'or e.status~='OPEN'or not GS or not GS.Matches(e.scopeGuild)then return end
+    local complete,rev=GS.ListState()
+    for key,p in pairs(e.participants)do
+        local tok=token(key,e.id)
+        if(p.state=='REQUESTED'or p.state=='WAITLIST'or p.state=='CONFIRMED')and complete and GS.MemberState(key)=='left'then
+            local seen=S.leftSeen[tok]
+            if not seen then S.leftSeen[tok]={at=clock,rev=rev}
+            elseif rev~=seen.rev and clock-seen.at>=60 then
+                S.leftSeen[tok]=nil
+                if bump(e,false)then
+                    p.state='WITHDRAWN';p.revision=math.min(MAX,p.revision+1);p.reason='OK';p.via=nil;p.relayedAt=nil
+                    S.pushAt[tok]=0;S.pushAttempts[tok]=0;notify(e,'SCHEDULE_APPLICATION',Z.me.key,key);changed()
+                end
+            end
+        elseif not complete then -- the list cannot tell: what was seen so far does not count
+            S.leftSeen[tok]=nil
+        elseif GS.MemberState(key)=='member'then S.leftSeen[tok]=nil end
+    end
+end
 function S.Tick()
     S.DecodePending()
     if not S.store or not Z.db or A.Now()<1 or A.Clock()<S.nextTick then return end;S.nextTick=A.Clock()+1
     local now,clock=A.Now(),A.Clock();local sent=0
     for _,e in pairs(S.store.owned)do
         if(e.status=='OPEN'or e.status=='DRAFT')and now>=e.endsAt then e.status='FINISHED';bump(e,false);pushAll(e)end
-        if S.Enabled()and(e.public or e.withdrawn)and(e.status=='OPEN'or now-e.updatedAt<=1800 or S.TombstoneLive(e,now))and clock>=(S.announceAt[e.id]or 0)and clock>=S.nextPublish then
+        if e.scope~='GUILD'and S.Enabled()and(e.public or e.withdrawn)and(e.status=='OPEN'or now-e.updatedAt<=1800 or S.TombstoneLive(e,now))and clock>=(S.announceAt[e.id]or 0)and clock>=S.nextPublish then
             if Z.ScheduledMesh.Publish('SE',S.Record(e))then S.announceAt[e.id]=clock+600;S.nextPublish=clock+1 end
         end
+        dropLeft(e,clock)
         for peer,p in pairs(e.participants)do local tok=token(peer,e.id)
             if not Z.db.blocked[peer]and S.pushAt[tok]and clock>=S.pushAt[tok]and(S.pushAttempts[tok]or 0)<3 and sent<4 and currentRoute(peer)then
                 if sendStatus(e,peer,'')then S.pushAt[tok]=clock+20;S.pushAttempts[tok]=(S.pushAttempts[tok]or 0)+1;sent=sent+1 end
@@ -650,7 +778,7 @@ function S.Tick()
         if not Z.db.blocked[r.ownerKey]and r.snapshot.endsAt>now-86400 and sent<4 then
             if r.pending and clock>=(r.pending.next or 0)and(r.pending.attempts or 0)<3 then if sendPending(r)then sent=sent+1 end
             elseif r.pending and(r.pending.attempts or 0)>=3 and clock>=(r.pending.next or 0)then r.delivery='unconfirmed'
-            elseif not r.pending and r.state~='NONE'and clock>=(S.queryAt[tok]or 0)then if sendQuery(r)then sent=sent+1 end end
+            elseif not r.pending and(r.state~='NONE'or r.snapshot.scope=='GUILD'and S.watchAt[tok]and clock<S.watchAt[tok]and r.snapshot.status=='OPEN'and r.snapshot.startsAt>now)and clock>=(S.queryAt[tok]or 0)then if sendQuery(r)then sent=sent+1 end end
         end
     end
     carry(now,clock)
@@ -667,5 +795,5 @@ function S.Tick()
     end
 end
 -- For ScheduledRelay.lua, which continues this module.
-S.internal={MAX=MAX,id=id,validRole=validRole,currentRoute=currentRoute,ensureFollow=ensureFollow,receiveAction=receiveAction,notify=notify,changed=changed}
+S.internal={MAX=MAX,id=id,validRole=validRole,currentRoute=currentRoute,ensureFollow=ensureFollow,receiveAction=receiveAction,notify=notify,changed=changed,header=header,snapshot=snapshot}
 return S

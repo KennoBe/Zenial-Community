@@ -74,6 +74,7 @@ function U.RecreateActivity(key)
     if not r then U.Message(tr('This activity is no longer available.'));return end
     local e=r.data or{};U.CloseDialogs();U.creatorFlow=false
     if r.kind=='EVENT'then
+        U.scheduledScopeHint=e.scope=='GUILD'and'GUILD'or nil -- the old scope comes along
         U.OpenScheduledEditor()
         U.scheduledEditingID,U.scheduledEditingRevision=nil,nil
         U.scheduledActivity:SetText(e.activity);U.ConfigureScheduledActivity(nil,e.activity)

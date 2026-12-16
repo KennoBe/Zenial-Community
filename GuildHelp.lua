@@ -24,7 +24,7 @@ H.stats={sent=0,received=0,rejected=0}
 function H.Random(min,max)return min+(max-min)*math.random()end
 -- Everything that belongs to the guild of the moment and lives in memory only.
 function H.Reset()
-    H.peers,H.queue,H.senders,H.offered={},{},{},{}
+    H.peers,H.queue,H.senders,H.offered={},{},{},{};H.wishRetryAt=nil
     H.joined,H.helloAt,H.helloSent,H.replyAt,H.lastReply,H.nextSend,H.sentAt=nil,nil,false,nil,-10000,0,{}
     H.nextPurge,H.nextCheck,H.nextGroup,H.groupDirty,H.uiDirty,H.uiAt,H.wishSig,H.wishSent=0,0,0,true,false,0,nil,nil
     H.pendingCards={}
@@ -170,13 +170,13 @@ local function nextRev(prev)return math.max((prev or 0)+1,A.Now())end
 
 -- The guild list ----------------------------------------------------------------------------------------------------
 -- Members by identity {name,online}; nil while the list is not loaded.
-local mapRev,mapData
+local mapRev,mapData,mapComplete
 local function memberMap()
     local S=Z.Social;local info=S and S.GuildMembers and S.GuildMembers()
     if not(info and info.loaded)then return nil end
     if mapRev~=info.revision or not mapData then
-        mapData,mapRev={},info.revision
-        for _,m in ipairs(info.members)do if m.id then mapData[m.id]={name=m.name,online=m.online==true,level=m.level}end end
+        mapData,mapRev,mapComplete={},info.revision,info.complete==true
+        for _,m in ipairs(info.members)do if m.id then mapData[m.id]={name=m.name,online=m.online==true,level=m.level}else mapComplete=false end end
     end
     return mapData
 end
@@ -546,6 +546,7 @@ function H.Tick()
         end
     end
     if H.helloAt and clock>=H.helloAt then H.helloAt=nil;enqueue("Q","1Q|",0)end
+    if H.wishRetryAt and clock>=H.wishRetryAt then H.wishRetryAt=nil;queueWishes(0,not H.ShareWishes())end -- switched off meanwhile: the empty list goes out
     if H.replyAt and clock>=H.replyAt then
         H.replyAt=nil;H.lastReply=clock
         if#c.crafts>0 then queueCrafts(0)end
@@ -558,7 +559,21 @@ function H.Tick()
     if w>=H.HOURLY_MAX then return false end
     local q=H.queue
     for index,item in ipairs(q)do
-        if item.due<=clock then table.remove(q,index);return send(item.text,clock)end
+        if item.due<=clock then
+            -- The item leaves the queue only when the game has taken it; a refused one is tried again after a pause, a few times.
+            if send(item.text,clock)then table.remove(q,index);return true end
+            item.tries=(item.tries or 0)+1
+            if item.tries>=5 then
+                table.remove(q,index)
+                -- A part of the wish list is gone: the other parts of the set go too (a half set helps nobody) and the list is queued
+                -- again later, whole.
+                if item.tag:sub(1,1)=="W"then
+                    for i=#q,1,-1 do if q[i].tag:sub(1,1)=="W"then table.remove(q,i)end end
+                    H.wishRetryAt=clock+300
+                end
+            else item.due=clock+30 end
+            return false
+        end
     end
     return false
 end
@@ -643,14 +658,16 @@ function H.OnAddon(prefix,text,channel,sender)
         return false
     end
     if H.Guild(true)==nil then return false end
+    -- Only a complete list that does not show the sender rejects him: with the offline members hidden the list cannot tell, and
+    -- the guild channel itself shows that the sender is a member right now.
     local map=memberMap()
-    if map and not map[id]then H.stats.rejected=H.stats.rejected+1;return false end
+    if map and mapComplete and not map[id]then H.stats.rejected=H.stats.rejected+1;return false end
     local own=ownID();local c=H.Char(true)
     if kind=="Q"then
         if body~=""then H.stats.rejected=H.stats.rejected+1;return false end
         H.stats.received=H.stats.received+1
         local has=c and(#c.crafts>0 or H.ShareWishes())
-        if has and not H.replyAt and clock-H.lastReply>=H.REPLY_GAP then H.replyAt=clock+H.Random(H.REPLY_MIN,H.REPLY_MAX)end
+        if has and not H.replyAt then H.replyAt=math.max(clock,H.lastReply+H.REPLY_GAP)+H.Random(H.REPLY_MIN,H.REPLY_MAX)end
         return true
     elseif kind=="C"then
         local rev,list=parseCrafts(body)
