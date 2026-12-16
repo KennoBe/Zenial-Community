@@ -16,13 +16,13 @@ Z.GroupFinderArt = Art
 --   lore    Adventure Guide lore art: 390 x 336 px inside a 512 x 512 texture
 --   button  Adventure Guide dungeon button: 175 x 95 px inside a 256 x 128 texture
 --   screen  classic loading screen, a 4:3 picture stretched over the whole texture
---   wide    wide loading screen, a 16:9 picture stretched over the whole texture
+--   wide    loading screen of the Forever instances: 2992 x 1684 px, the picture has an empty strip above and below
 --   journal picture of DungeonJournal with that addon's own coordinates (shown there about 2.2 : 1)
 local KINDS = {
     lore = { 0, 0.76171875, 0, 0.65625, 390 / 336 },
     button = { 0, 0.68359375, 0, 0.7421875, 175 / 95 },
     screen = { 0.02, 0.98, 0.04, 0.96, 4 / 3 },
-    wide = { 0, 1, 0, 1, 16 / 9 },
+    wide = { 0, 1, 0.16, 0.842, 2992 / (1684 * 0.682) },
 }
 local JOURNAL_ASPECT = 2.2
 Art.KINDS = KINDS
