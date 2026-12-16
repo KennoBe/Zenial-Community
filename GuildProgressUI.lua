@@ -16,6 +16,7 @@ local BASE_HEIGHT,EXTRA_HEIGHT=ROWS_Y+GOALS*ROW+8,EXTRA_Y+26+8
 local NAME_W,COUNT_W,DOT,DOT_GAP,BAR_GAP=170,64,10,4,10
 local GOAL_NAMES={T='Shared bosses',B='Dungeon bosses',R='Raid bosses',U='Level-ups',P='Battlegrounds',H='Help'}
 local SEPARATORS={de='.',en=','}
+U.GuildGoalNames=GOAL_NAMES
 
 local function isGerman()return type(GetLocale)=='function'and GetLocale()=='deDE'end
 -- 1240 -> "1.240" (German) or "1,240".

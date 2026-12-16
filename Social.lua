@@ -125,11 +125,14 @@ local function memberEntry(index,row,officer)
     if type(row[4])=="number"and row[4]>=1 and row[4]<=120 then entry.level=math.floor(row[4])end
     local classFile=row[11];if type(classFile)=="string"and classFile:match("^%u+$")and#classFile<=16 then entry.classFile=classFile end
     if not entry.online then entry.hours=lastOnlineHours(index)end
+    -- The 17th value is the character GUID; only a clean string is kept (the guild welcome follows a member by it).
+    local guid,secret=plain(row[17])
+    if not secret and type(guid)=="string"and#guid<=64 and guid:match("^[%w%-]+$")then entry.guid=guid end
     entry.zone,entry.note=cleanText(row[6],64),cleanText(row[7],96)
     if officer then entry.officerNote=cleanText(row[8],96)end
     return entry
 end
-local MEMBER_FIELDS={"name","foreign","online","rank","rankIndex","level","classFile","hours","zone","note","officerNote"}
+local MEMBER_FIELDS={"name","foreign","online","rank","rankIndex","level","classFile","hours","zone","note","officerNote","guid"}
 local function sameMembers(a,b)
     if#a~=#b then return false end
     for index=1,#a do for _,field in ipairs(MEMBER_FIELDS)do if a[index][field]~=b[index][field]then return false end end end

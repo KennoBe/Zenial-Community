@@ -144,6 +144,7 @@ local function roster()
     end
     return rosterIDs,info.complete==true,rosterMaster,info.online or 0
 end
+P.Roster=roster
 
 -- Numbers ------------------------------------------------------------------------------------------------------------
 function P.LevelNeed(level)return P.LEVEL_STEP*level end
@@ -205,6 +206,7 @@ local function noticeLevel(g)
     if not P.joined or A.Clock()<P.joined+120 then return end
     g.level=level
     local U=Z.UI;if U and U.OnGuildLevelUp then pcall(U.OnGuildLevelUp,level)end
+    if Z.GuildChronicle then pcall(Z.GuildChronicle.OnGuildLevel,level)end
 end
 -- list = kinds counted at once, xp = experience before the doubling for guild members in the group.
 local function count(list,xp,together)
@@ -297,6 +299,7 @@ end
 
 -- Messages -----------------------------------------------------------------------------------------------------------
 local function hash(text,mod)local h=7;for i=1,#text do h=(h*31+text:byte(i))%mod end;return h end
+P.Hash=hash
 local function bucketOf(id)return hash(id,65521)%P.BUCKETS+1 end
 local function encodeRecord(r)return r.x..":"..r.w..":"..table.concat(r.c,",",1,PAID)..":"..table.concat(r.c,"",PAID+1)end
 local DIGITS="0123456789abcdefghijklmnopqrstuvwxyz"

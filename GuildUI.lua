@@ -505,6 +505,12 @@ local METRICS={
 local function buildActivity(page)
     local f=CreateFrame('Frame',nil,page);U.guildActivity=f
     U.guildActivityNote=oneLine(K.Text(f,'','caption','dim'));U.guildActivityNote:SetHeight(14)
+    -- Current: figures and the news of the game; Chronicle: the milestones of the guild. The choice lasts for the session.
+    U.guildActivityMode=U.guildActivityMode or'current'
+    U.guildActivitySwitch=K.Segmented(f,{{key='current',label=tr('Latest')},{key='chronicle',label=tr('Chronicle')}},function(key)
+        U.guildActivityMode=key;U.guildSig=nil;U.RefreshGuildPage()
+    end)
+    U.guildActivitySwitch:SetSegmentWidth(SWITCH);U.guildActivitySwitch:Select(U.guildActivityMode)
     local card=K.Card(f,'surface');U.guildMetricCard=card
     card.header=K.SectionHeader(card,tr('Guild figures'));card.header:SetPoint('TOPLEFT',12,-10)
     card.rows={}
@@ -559,6 +565,52 @@ local function activityItem(e,now)
     local clean={};for _,p in ipairs(parts)do if p and p~=''then clean[#clean+1]=p end end
     return{text=title,subtitle=table.concat(clean,' · '),height=ACTIVITY_ROW,icon=T.IconSpec(icon),iconColor='muted',iconSize=22}
 end
+-- Chronicle (GuildChronicle.lua): newest first, a heading per month.
+local CHRONICLE_HEAD=24
+local function chronicleItem(e,online)
+    local parts={sinceText(e.at)}
+    local title,icon,click
+    if e.kind=='K'then
+        title=Z.T('First recorded victory over %s',bossLabel(e));icon='star'
+        local place=bossPlace(e);if place then parts[#parts+1]=place end
+        local count=#e.names
+        if count>=2 then parts[#parts+1]=Z.T('%d participants: %s',count,table.concat(e.names,', '))
+        elseif count==1 then parts[#parts+1]=Z.T('Participant: %s',e.names[1])end
+        if(e.more or 0)>0 then parts[#parts+1]=Z.T(count>0 and'+%d more'or'%d participants',e.more)end
+    elseif e.kind=='M'then
+        title=Z.T('%s reached the maximum level',e.name);icon='characters'
+        if online then
+            parts[#parts+1]=tr('Click to congratulate')
+            click=function()
+                if not Z.Adapter.Whisper(e.name,tr('Congratulations on the maximum level!'))then U.Message(tr('Whisper is unavailable.'))end
+            end
+        end
+    elseif e.kind=='L'then
+        title=Z.T('Guild level %d reached',e.level);icon='star'
+    else
+        title=Z.T('Weekly goal in gold: %s',tr(U.GuildGoalNames and U.GuildGoalNames[e.goal]or e.goal));icon='star'
+    end
+    local clean={};for _,p in ipairs(parts)do if p and p~=''then clean[#clean+1]=p end end
+    return{text=title,subtitle=table.concat(clean,' · '),height=ACTIVITY_ROW,icon=T.IconSpec(icon),iconColor='muted',iconSize=22,click=click}
+end
+local function chronicleItems()
+    local C=Z.GuildChronicle;local view=C and C.View()
+    local items,month={},nil
+    if not view then return items end
+    -- Only a member who is online and not the own character can be congratulated.
+    local online,me={},Z.Logic.Identity(Z.me and Z.me.target)
+    for _,m in ipairs(Z.Social.GuildMembers().members)do if m.id and m.online and m.id~=me then online[m.id]=true end end
+    for _,e in ipairs(view.entries)do
+        local ok,label=pcall(date,'%Y-%m',e.at)
+        label=ok and label or''
+        if label~=month then
+            month=label
+            items[#items+1]={text=label,noWrap=true,height=CHRONICLE_HEAD,header=true,section=true,textInset=0,display=K.Paint('goldBright',label)}
+        end
+        items[#items+1]=chronicleItem(e,e.subject~=nil and online[e.subject]==true)
+    end
+    return items
+end
 local function fillActivity()
     local GA=Z.GuildActivity
     local card=U.guildMetricCard
@@ -566,7 +618,8 @@ local function fillActivity()
         U.guildActivityNote:SetText('');for _,row in ipairs(card.rows)do row:Hide()end
         U.SetEmptyHint(U.guildActivityList,'No activity yet.','bell');H.rows(U.guildActivityList,{},ACTIVITY_ROW);return
     end
-    GA.RequestNews()
+    local chronicle=U.guildActivityMode=='chronicle'
+    if not chronicle then GA.RequestNews()end
     local view=GA.View()
     U.guildActivityNote:SetText(view.since and Z.T('Recording since %s',sinceText(view.since))or'')
     for index,spec in ipairs(METRICS)do
@@ -579,11 +632,14 @@ local function fillActivity()
     last.value:SetText(lv and Z.T('%d of %d members',lv.count,lv.known)..(lv.complete and''or' · '..tr('incomplete'))or tr('no data'))
     card.source:SetText(tr('Source: ZENIAL reports of guild members'))
     local items,now={},Z.Adapter.Now()
-    for index,e in ipairs(view.entries)do items[index]=activityItem(e,now)end
-    if view.hidden>0 then
-        items[#items+1]={text=Z.T('%d more entries not shown',view.hidden),height=ACTIVITY_ROW,icon=T.IconSpec('bell'),iconColor='muted',iconSize=22}
+    if chronicle then items=chronicleItems()
+    else
+        for index,e in ipairs(view.entries)do items[index]=activityItem(e,now)end
+        if view.hidden>0 then
+            items[#items+1]={text=Z.T('%d more entries not shown',view.hidden),height=ACTIVITY_ROW,icon=T.IconSpec('bell'),iconColor='muted',iconSize=22}
+        end
     end
-    U.SetEmptyHint(U.guildActivityList,'No activity yet.','bell')
+    U.SetEmptyHint(U.guildActivityList,chronicle and'No entries yet.'or'No activity yet.','bell')
     H.rows(U.guildActivityList,items,ACTIVITY_ROW)
 end
 function U.OnGuildActivityChanged()
@@ -635,8 +691,9 @@ function U.LayoutGuild()
     sizeList(U.guildDateList,0,-header,mw,math.max(80,mh-header))
     U.LayoutGuildEvent(mw,mh);U.LayoutGuildEventForm(mw,mh)
     if U.guildActivity then
-        place(U.guildActivityNote,0,0,mw)
-        local cw=math.floor(mw*0.44);local top=20;local body=math.max(80,mh-top)
+        place(U.guildActivitySwitch,0,0)
+        place(U.guildActivityNote,SWITCH*2+GAP,-6,math.max(80,mw-SWITCH*2-GAP))
+        local cw=math.floor(mw*0.44);local top=34;local body=math.max(80,mh-top)
         local card=U.guildMetricCard;place(card,0,-top,cw,body);card.header:SetWidth(cw-24)
         card.source:ClearAllPoints();card.source:SetPoint('BOTTOMLEFT',12,8);card.source:SetWidth(cw-24)
         sizeList(U.guildActivityList,cw+GAP,-top,mw-cw-GAP,body)

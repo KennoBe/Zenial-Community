@@ -214,6 +214,7 @@ local function milestone(g,list,e)
     if count>=G.FIRST_MAX then return end
     g.first[e.v]=e.t
     list[#list+1]={k="S",v=e.v,i=e.i,t=e.t,l=e.t,r=0,rp={},p={},u=false,x=0}
+    if ownReported(e)and Z.GuildChronicle then pcall(Z.GuildChronicle.OnFirstKill,e)end
 end
 function G.Ingest(g,reporter,ev,now)
     if not G.WINDOW[ev.k]or not reporter or not reporter.key then return nil end
@@ -306,6 +307,7 @@ local function split(names,set)
     end
     return shown,hidden
 end
+G.VisibleSet,G.Split=visibleSet,split
 local function encodeEvent(item)
     local text=table.concat({item.k,item.v,item.i,item.t,item.u and"1"or"0",table.concat(item.p,",")},":")
     if(item.x or 0)>0 then text=text..":"..item.x end
@@ -465,6 +467,7 @@ function G.OnLevel(level)
     if not A.Safe(level)or not L.Int(level,2,100)or not currentGuild()then return false end
     G.Record("U",level,0,nil,false)
     if Z.GuildProgress then pcall(Z.GuildProgress.OnLevel,level)end
+    if Z.GuildChronicle then pcall(Z.GuildChronicle.OnLevel,level)end
     return true
 end
 -- PLAYER_ENTERING_WORLD (isInitialLogin, isReloadingUi) and ZONE_CHANGED_NEW_AREA: one battleground visit per stay.

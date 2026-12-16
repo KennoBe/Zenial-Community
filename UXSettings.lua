@@ -275,6 +275,13 @@ function U.CreateSettings(helpers)
         end
     end)
     U.wishOption:SetChecked(not Z.ui or Z.ui.wishTracker ~= false)
+    -- Cards for new members of the guild (GuildWelcome.lua).
+    U.guildWelcomeOption = checkbox(U.settingsToolsFrame, tr('New guild members'), 540, -266, 300, function(self)
+        if Z.ui then
+            Z.ui.guildWelcome = self:GetChecked() == true
+        end
+    end)
+    U.guildWelcomeOption:SetChecked(not Z.ui or Z.ui.guildWelcome ~= false)
     label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
     label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 16, -326, 800, 'GameFontHighlightSmall')
 
