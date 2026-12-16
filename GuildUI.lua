@@ -700,7 +700,8 @@ function U.LayoutGuild()
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
     place(U.guildTabs,0,0)
     for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity,U.guildHelp})do place(frame,0,-TOP,W,Hh-TOP)end
-    place(U.guildEvent,0,-TOP,W,Hh-TOP);place(U.guildEventForm,0,-TOP,W,Hh-TOP)
+    local own=U.guildEventHost~='planner' -- otherwise the views of an appointment stand in the planner
+    if own then place(U.guildEvent,0,-TOP,W,Hh-TOP);place(U.guildEventForm,0,-TOP,W,Hh-TOP)end
     place(U.guildEmpty,math.floor((W-520)/2),-(TOP+120),520)
     U.LayoutGuildOverview()
     local mw,mh=W,Hh-TOP
@@ -713,7 +714,7 @@ function U.LayoutGuild()
     local header=calendarOn and 34 or 0
     place(U.guildDateCreate,mw-230,0,230);place(U.guildDateNote,0,-4,math.max(100,mw-242),26)
     sizeList(U.guildDateList,0,-header,mw,math.max(80,mh-header))
-    U.LayoutGuildEvent(mw,mh);U.LayoutGuildEventForm(mw,mh)
+    if own then U.LayoutGuildEvent(mw,mh);U.LayoutGuildEventForm(mw,mh)end
     if U.guildActivity then
         place(U.guildActivitySwitch,0,0)
         place(U.guildActivityNote,SWITCH*2+GAP,-6,math.max(80,mw-SWITCH*2-GAP))
@@ -744,11 +745,14 @@ function U.RefreshGuildPage()
     U.guildTabs:SetShown(inGuild);U.guildEmpty:SetShown(not inGuild)
     U.guildOverview:SetShown(inGuild and U.guildView=='overview')
     U.guildMembers:SetShown(inGuild and U.guildView=='members')
-    if U.guildView~='appointments'or not inGuild then U.LeaveGuildEvent()end
-    local mode=U.guildEventMode
+    local own=U.guildEventHost~='planner'
+    if own and(U.guildView~='appointments'or not inGuild)then U.LeaveGuildEvent()end
+    local mode=own and U.guildEventMode or nil
     U.guildDates:SetShown(inGuild and U.guildView=='appointments'and not mode)
-    U.guildEvent:SetShown(inGuild and U.guildView=='appointments'and mode=='detail')
-    U.guildEventForm:SetShown(inGuild and U.guildView=='appointments'and mode=='form')
+    if own then
+        U.guildEvent:SetShown(inGuild and U.guildView=='appointments'and mode=='detail')
+        U.guildEventForm:SetShown(inGuild and U.guildView=='appointments'and mode=='form')
+    end
     U.guildActivity:SetShown(inGuild and U.guildView=='activity')
     if U.guildHelp then U.guildHelp:SetShown(inGuild and U.guildView=='help')end
     if not inGuild then
@@ -761,7 +765,7 @@ function U.RefreshGuildPage()
     elseif U.guildView=='members'then fillMembers(info)
     elseif U.guildView=='activity'then fillActivity()
     elseif U.guildView=='help'then if U.FillGuildHelp then U.FillGuildHelp()end
-    elseif U.guildEventMode then U.FillGuildEvent()
+    elseif mode then U.FillGuildEvent()
     else fillDates(dates)end
 end
 function U.OpenGuild(view)

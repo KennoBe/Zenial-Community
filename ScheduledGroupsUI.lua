@@ -157,6 +157,7 @@ end
 function U.LayoutScheduledGroups()
     local spec=U.scheduledDetailSpec;if not spec then return end
     U.LayoutScheduledDetails(spec[1],spec[2],spec[3])
+    if U.LayoutPlannerCalendarEvent then U.LayoutPlannerCalendarEvent()end
     for _,view in ipairs({U.scheduledDetails,U.scheduledParticipants})do if view.zenialRender then view.zenialRender()end end
 end
 -- An event only looked at leaves an entry in the following list (state NONE, nothing pending); it is no application.
@@ -177,7 +178,7 @@ function U.RefreshScheduledGroups()
     for _,e in ipairs(source)do if e.status~='DRAFT'and(filter=='ALL_EVENTS'or filter=='MY_EVENTS'and e.ownerKey==Z.me.key or filter=='MY_APPLICATIONS'and applied(e)or filter=='GUILD_EVENTS'and e.scope=='GUILD')then
         data[#data+1]=e;if e.ownerKey==U.scheduledOwner and e.id==U.scheduledID then visibleSelection=true end
     end end
-    -- The guild events of the WoW calendar stand between them by time; a click opens their detail on the guild page.
+    -- The guild events of the WoW calendar stand between them by time; a click shows their detail in the right column.
     if(filter=='ALL_EVENTS'or filter=='GUILD_EVENTS')and U.GuildCalendarRows then
         local order={}
         for _,r in ipairs(U.GuildCalendarRows())do data[#data+1]={calendarRow=r,startsAt=r.startsAt}end
@@ -195,9 +196,10 @@ function U.RefreshScheduledGroups()
     local first=(U.scheduledPage-1)*25+1;local items={}
     for i=first,math.min(first+24,#data)do if data[i].calendarRow then
         local r=data[i].calendarRow
-        items[#items+1]={sameGuild=true,text=r.title..'\n'..T.Format(r.startsAt)..'\n'..tr('WoW calendar')..(r.creator and' · '..r.creator or''),height=82,click=function()U.OpenPlannerCalendarEvent(r)end}
+        items[#items+1]={sameGuild=true,selected=U.PlannerCalendarSelected(r)or nil,text=r.title..'\n'..T.Format(r.startsAt)..'\n'..tr('WoW calendar')..(r.creator and' · '..r.creator or''),height=82,click=function()U.OpenPlannerCalendarEvent(r)end}
     else local e=data[i];local own=e.ownerKey==Z.me.key;local c=Z.db.contacts[e.ownerKey];local name=own and Z.me.target or c and c.target or e.ownerTarget or e.ownerKey
         items[#items+1]={sameGuild=e.scope=='GUILD'or nil,selected=e.ownerKey==U.scheduledOwner and e.id==U.scheduledID,text=U.ActivityName(e.activity)..' · '..S.StateLabel(e.status)..'\n'..T.Format(e.startsAt)..'\n'..name..' · '..S.Participation(e.ownerKey,e.id),height=82,click=function()
+            if U.guildEventHost=='planner'and not U.CloseGuildEvent()then return end -- a change in the WoW calendar still waits
             -- The role of the application starts with the role of the profile, for each event chosen anew.
             if not own and(U.scheduledOwner~=e.ownerKey or U.scheduledID~=e.id)then U.scheduledRole:SetText(startRole(e.ownerKey,e.id))end
             U.scheduledOwner,U.scheduledID=e.ownerKey,e.id;U.scheduledParticipant=nil
@@ -215,6 +217,8 @@ function U.RefreshScheduledGroups()
     U.scheduledStoreState:SetText(tr(not S.store and'Saved scheduled groups are unavailable. Data was preserved.'or S.loadError and'Invalid scheduled data was rejected.'or''))
     local e=selected();local own=e and e.ownerKey==Z.me.key
     if e and not own then S.KeepFresh(e.ownerKey,e.id)end
+    if e and U.guildEventHost=='planner'then U.LeaveGuildEvent()end
+    U.scheduledDetails:SetShown(U.guildEventHost~='planner'or not U.guildEventMode)
     local storeUnavailable=U.scheduledStoreState:GetText()~=''
     U.scheduledReminderHint:SetShown(e~=nil and not own and not storeUnavailable)
     U.scheduledConfirmHint:SetShown(not storeUnavailable and own==true)
@@ -234,10 +238,13 @@ function U.RefreshScheduledGroups()
     U.scheduledCalendar:SetShown(calendar~=nil);U.scheduledCalendar.zenialReason=calendar and calendar.reason or nil
     U.scheduledConfirmHint:SetWidth(calendar and 380 or 548)
     if calendar then U.scheduledCalendar:SetText(tr(calendar.label));U.scheduledCalendar:SetEnabled(true)end
+    if not e and U.FillPlannerCalendarEvent and U.FillPlannerCalendarEvent()then return end
+    U.scheduledDetails:Show()
     if not e then local hint=tr('Select a scheduled event.');U.LayoutScheduledDetails(48,0,false);H.rows(U.scheduledDetails,{{text=hint,display=Z.Kit.Paint('muted',hint),flat=true,textInset=0,height=48}},48);H.rows(U.scheduledParticipants,{},56);return end
     local following=S.Follow(e.ownerKey,e.id);local used=e.participants and S.Counts(e)or e.used
+    local reach,part=tr(S.Reach(e.ownerKey,e.id)),S.Participation(e.ownerKey,e.id)
     local details={{text=U.ActivityName(e.activity)..' · '..S.StateLabel(e.status),height=40},{text=T.Format(e.startsAt)..' – '..T.Format(e.endsAt),height=56},
-        {text=tr(S.Reach(e.ownerKey,e.id))..'\n'..S.Participation(e.ownerKey,e.id),height=48}}
+        {text=reach==part and reach or reach..'\n'..part,height=48}}
     if not own and not storeUnavailable then details[#details+1]={text=tr('Local reminders run only while WoW and the addon are running.'),height=36}end
 
     if e.scope=='GUILD'then details[#details+1]={text=tr('For')..': '..tr('Guild'),height=26}
@@ -315,7 +322,8 @@ end
 function U.CreateScheduledGroups(parent,helpers)
     H=helpers;local label,button,list,edit,selector=H.label,H.button,H.list,H.edit,H.selector
     local f=CreateFrame('Frame',nil,parent);U.scheduledFrame=f;f:SetPoint('TOPLEFT',0,0);f:SetSize(856,450)
-    U.scheduledFilter=selector(f,'Events',0,-36,250,{'ALL_EVENTS','MY_EVENTS','MY_APPLICATIONS','GUILD_EVENTS'},function()U.scheduledPage=1;U.RefreshScheduledGroups()end,function(v)return tr(({ALL_EVENTS='All scheduled events',MY_EVENTS='My scheduled events',MY_APPLICATIONS='My scheduled applications',GUILD_EVENTS='Guild events'})[v])end)
+    if f.HookScript then f:HookScript('OnHide',function()if U.guildEventHost=='planner'then U.LeaveGuildEvent()end end)end
+    U.scheduledFilter=selector(f,'Events',0,-36,250,{'ALL_EVENTS','MY_EVENTS','MY_APPLICATIONS','GUILD_EVENTS'},function()U.scheduledPage=1;if U.guildEventHost=='planner'then U.CloseGuildEvent()end;U.RefreshScheduledGroups()end,function(v)return tr(({ALL_EVENTS='All scheduled events',MY_EVENTS='My scheduled events',MY_APPLICATIONS='My scheduled applications',GUILD_EVENTS='Guild events'})[v])end)
     U.scheduledCount=label(f,'',0,-83,150);U.scheduledArchiveOpen=button(f,tr('Archive'),158,-84,92,function()U.OpenActivityArchive()end);U.scheduledArchiveOpen:SetHeight(22);U.scheduledList=list(f,0,-108,238,218)
     U.scheduledPrev=button(f,tr('Previous'),0,-380,118,function()U.scheduledPage=(U.scheduledPage or 1)-1;U.scheduledOwner,U.scheduledID,U.scheduledParticipant,U.scheduledParticipantRevision=nil,nil,nil,nil;U.RefreshScheduledGroups()end)
     U.scheduledNext=button(f,tr('Next'),132,-380,118,function()U.scheduledPage=(U.scheduledPage or 1)+1;U.scheduledOwner,U.scheduledID,U.scheduledParticipant,U.scheduledParticipantRevision=nil,nil,nil,nil;U.RefreshScheduledGroups()end)

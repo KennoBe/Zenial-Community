@@ -309,7 +309,10 @@ function GC.Delete()
     local view=editable();if not view then return false,MSG.cant end
     if GC.WindowOpen()then return false,MSG.window end
     if GC.Busy()then return false,MSG.busy end
-    if not call('RemoveEvent')then return false,MSG.cant end
+    -- RemoveEvent only signs the player off. The calendar of the game deletes an entry through its context menu functions.
+    local hit=locate(view.ref);if not hit then return false,MSG.lost end
+    if has('ContextMenuEventCanRemove')and read('ContextMenuEventCanRemove',hit.offset,hit.day,hit.index)~=true then return false,MSG.cant end
+    if not(has('ContextMenuSelectEvent')and has('ContextMenuEventRemove')and call('ContextMenuSelectEvent',hit.offset,hit.day,hit.index)and call('ContextMenuEventRemove'))then return false,MSG.cant end
     notice(nil)
     GC.pending={mode='DELETE',eventID=view.ref.eventID,ref=view.ref,deadline=A.Clock()+ACTION_TIMEOUT}
     arm();changed();return true

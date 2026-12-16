@@ -1,6 +1,7 @@
 -- Views of the WoW guild calendar inside the guild page (Termine): the detail of an appointment with participants and
 -- answers, and the form to create or edit one. Data and actions live in GuildCalendar.lua; the page itself in GuildUI.lua.
--- Both views take the place of the appointment list (no dialog), so they follow the page size.
+-- Both views take the place of the appointment list (no dialog), so they follow the page size. The planner shows the same two
+-- views in its right column (U.guildEventHost=='planner').
 local Z,U=ZenialCommunity,ZenialCommunity.UI
 local T,K=Z.Theme,Z.Kit
 if type(T)~='table'or type(K)~='table'then return U end
@@ -44,6 +45,15 @@ local function writeNotice(fs)
     if n then fs:SetText(tr(n.text));tint(fs,n.kind=='error'and'warning'or'success')else fs:SetText('')end
 end
 
+-- Where the two views stand: on the guild page, or in the right column of the planner.
+local function host(planner)
+    U.guildEventHost=planner and'planner'or nil
+    local parent=planner and U.scheduledFrame or U.guildPage
+    for _,f in ipairs({U.guildEvent,U.guildEventForm})do f:Hide();f:SetParent(parent)end
+end
+local function redraw()
+    if U.guildEventHost=='planner'then U.RefreshScheduledGroups()else U.guildSig=nil;U.RefreshGuildPage()end
+end
 -- Opening and closing --------------------------------------------------------------------------------------------------
 -- row: a WoW row of the appointment list (carries the calendar reference). Opens the detail inside the page.
 function U.OpenGuildCalendarEvent(row)
@@ -58,38 +68,65 @@ function U.OpenGuildCalendarEvent(row)
     U.guildEventMode='detail';U.guildEventConfirm=false
     U.guildSig=nil;U.RefreshGuildPage();return true
 end
--- From the planner: the detail lives on the guild page, "Back" leads to the planner again.
+-- From the list of the planner: the detail stands in its right column.
 function U.OpenPlannerCalendarEvent(row)
     local G=GC()
     if not(G and row and row.ref and G.Available())then U.OpenGuildCalendar();return false end
-    if not U.Navigate('guild','appointments')then return false end
-    local ok=U.OpenGuildCalendarEvent(row)
-    U.guildEventFromPlanner=ok or nil
-    return ok
+    local ok,why=G.Open(row.ref)
+    if not ok then if why then U.Message(tr(why))end;return false end
+    U.scheduledOwner,U.scheduledID,U.scheduledParticipant,U.scheduledParticipantRevision=nil,nil,nil,nil
+    host(true);U.guildEventMode='detail';U.guildEventConfirm=false
+    redraw();return true
+end
+function U.PlannerCalendarSelected(row)
+    local view=U.guildEventHost=='planner'and U.guildEventMode and GC().view;local a,b=view and view.ref,row.ref
+    if not a or not b then return false end
+    if a.eventID~=nil and b.eventID~=nil then return a.eventID==b.eventID end
+    return a.title==b.title and a.year==b.year and a.month==b.month and a.day==b.day and a.hour==b.hour and a.min==b.min
+end
+-- The right column of the planner: from the top of the details to the last row of buttons.
+function U.LayoutPlannerCalendarEvent()
+    if U.guildEventHost~='planner'then return end
+    local _,_,_,x,y=U.scheduledDetails:GetPoint(1);local _,_,_,_,bottom=U.scheduledEdit:GetPoint(1)
+    local W,Hh=U.scheduledDetails:GetWidth(),y-bottom+U.scheduledEdit:GetHeight()
+    place(U.guildEvent,x,y,W,Hh);place(U.guildEventForm,x,y,W,Hh)
+    U.LayoutGuildEvent(W,Hh);U.LayoutGuildEventForm(W,Hh)
+end
+-- Draws it there; false: nothing of the calendar is open.
+function U.FillPlannerCalendarEvent()
+    local mode=U.guildEventHost=='planner'and U.guildEventMode or nil
+    if mode=='detail'and not GC().view then U.LeaveGuildEvent();mode=nil end
+    if not mode then return false end
+    U.guildEvent:SetShown(mode=='detail');U.guildEventForm:SetShown(mode=='form')
+    U.LayoutPlannerCalendarEvent();U.FillGuildEvent();return true
 end
 -- Back to the list; refused while a write waits for its confirmation.
 function U.CloseGuildEvent()
     local G=GC()
     if G and not G.Close(true)then U.Message(tr(G.MSG.busy));return false end
-    local planner=U.guildEventFromPlanner;U.guildEventFromPlanner=nil
-    U.guildEventMode=nil;U.guildEventConfirm=false;U.guildSig=nil;U.RefreshGuildPage()
-    if planner then U.Navigate('planner','appointments')end
+    local planner=U.guildEventHost=='planner'
+    U.guildEventMode=nil;U.guildEventConfirm=false;redraw()
+    if planner then host(false)end
     return true
 end
 -- Leaving the appointments view or the window: drops the open event without a message.
 function U.LeaveGuildEvent()
     local G=GC()
     if U.guildEventMode and G then G.Close(true)end
-    U.guildEventMode=nil;U.guildEventConfirm=false;U.guildEventFromPlanner=nil
+    U.guildEventMode=nil;U.guildEventConfirm=false
+    if U.guildEventHost then host(false)end
 end
 function U.OnGuildEventChanged()
     local G=GC();if not G then return end
     if G.finished then
-        G.finished=nil;U.guildEventMode=nil;U.guildEventConfirm=false;U.ReadGuildCalendar()
+        G.finished=nil;U.guildEventMode=nil;U.guildEventConfirm=false
+        if U.guildEventHost then host(false);if G.notice then U.Message(tr(G.notice.text))end end
+        U.ReadGuildCalendar()
     end
     if U.guildEventMode=='detail'and not G.view then U.guildEventMode=nil end
     U.guildSig=nil
-    if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.RefreshGuildPage then U.RefreshGuildPage()end
+    if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.RefreshGuildPage then U.RefreshGuildPage()
+    elseif U.page==16 and U.plannerView=='appointments'and U.scheduledFrame and U.scheduledFrame:IsShown()then U.RefreshScheduledGroups()end
 end
 
 -- Detail ---------------------------------------------------------------------------------------------------------------
@@ -117,34 +154,39 @@ local function buildDetail(page)
         reasonTooltip(d.respond[index])
     end
     d.edit=H.button(d,'Edit',0,0,BUTTON_W,function()U.OpenGuildEventForm(true)end);reasonTooltip(d.edit)
-    d.delete=H.button(d,'Delete',0,0,BUTTON_W,function()U.guildEventConfirm=true;U.guildSig=nil;U.RefreshGuildPage()end,'danger');reasonTooltip(d.delete)
+    d.delete=H.button(d,'Delete',0,0,BUTTON_W,function()U.guildEventConfirm=true;redraw()end,'danger');reasonTooltip(d.delete)
     d.confirmText=K.Text(d,tr('Delete this appointment?'),'body','warning');d.confirmText:SetHeight(28);d.confirmText:SetJustifyH('LEFT')
     if d.confirmText.SetWordWrap then d.confirmText:SetWordWrap(true)end
     d.confirmYes=H.button(d,'Delete',0,0,BUTTON_W,function()
         U.guildEventConfirm=false
         local ok,why=GC().Delete();if not ok and why then U.Message(tr(why))end
-        U.guildSig=nil;U.RefreshGuildPage()
+        redraw()
     end,'danger')
-    d.confirmNo=H.button(d,'Cancel',0,0,BUTTON_W,function()U.guildEventConfirm=false;U.guildSig=nil;U.RefreshGuildPage()end)
+    d.confirmNo=H.button(d,'Cancel',0,0,BUTTON_W,function()U.guildEventConfirm=false;redraw()end)
     d.note=K.Text(d,'','body','textSoft');d.note:SetJustifyH('LEFT');d.note:SetJustifyV('MIDDLE')
     if d.note.SetWordWrap then d.note:SetWordWrap(true)end
     return d
 end
 function U.LayoutGuildEvent(W,Hh)
     local d=U.guildEvent;if not d then return end
+    -- In the planner: no way back (the list stands beside it), and the messages get their own line above the buttons.
+    local planner=U.guildEventHost=='planner'
+    local up,noteH=planner and 34 or 0,planner and 28+GAP or 0
     place(d.back,0,0,170);place(d.calendar,W-26,0)
-    place(d.title,0,-34,W);place(d.when,0,-60,W);place(d.meta,0,-80,W);place(d.answer,0,-98,W)
-    local actionY=Hh-ACTION_H;local body=math.max(120,actionY-TOP_AREA-GAP)
+    place(d.title,0,up-34,planner and W-34 or W);place(d.when,0,up-60,W);place(d.meta,0,up-80,W);place(d.answer,0,up-98,W)
+    local top=TOP_AREA-up
+    local actionY=Hh-ACTION_H;local body=math.max(120,actionY-top-GAP-noteH)
     local cw=math.floor(W*0.38)
-    place(d.descCard,0,-TOP_AREA,cw,body);d.descCard.header:SetWidth(cw-24);d.desc:SetWidth(cw-28);d.desc:SetHeight(math.max(20,body-44))
-    place(d.counts,cw+GAP,-TOP_AREA,W-cw-GAP)
-    sizeList(d.list,cw+GAP,-(TOP_AREA+18),W-cw-GAP,body-18)
-    local y=-(TOP_AREA+body+GAP)
+    place(d.descCard,0,-top,cw,body);d.descCard.header:SetWidth(cw-24);d.desc:SetWidth(cw-28);d.desc:SetHeight(math.max(20,body-44))
+    place(d.counts,cw+GAP,-top,W-cw-GAP)
+    sizeList(d.list,cw+GAP,-(top+18),W-cw-GAP,body-18)
+    local y=-(top+body+GAP+noteH)
     for index,b in ipairs(d.respond)do place(b,(index-1)*(BUTTON_W+8),y,BUTTON_W)end
     place(d.edit,0,y,BUTTON_W);place(d.delete,BUTTON_W+8,y,BUTTON_W)
-    place(d.confirmText,0,y,300,28);place(d.confirmYes,308,y,BUTTON_W);place(d.confirmNo,308+BUTTON_W+8,y,BUTTON_W)
+    local ask=math.min(300,W-2*(BUTTON_W+8))
+    place(d.confirmText,0,y,ask,28);place(d.confirmYes,ask+8,y,BUTTON_W);place(d.confirmNo,ask+8+BUTTON_W+8,y,BUTTON_W)
     local noteX=3*(BUTTON_W+8)+8
-    place(d.note,noteX,y,math.max(120,W-noteX),28)
+    if planner then place(d.note,0,y+28+GAP,W,28)else place(d.note,noteX,y,math.max(120,W-noteX),28)end
 end
 local function memberItem(inv,model)
     local G=GC()
@@ -215,7 +257,7 @@ local function fillDetail()
         setReason(d.edit,can and not noID,noID and G.MSG.cant or busyReason);setReason(d.delete,can and not noID,noID and G.MSG.cant or busyReason)
     end
     d.confirmText:SetShown(confirming);d.confirmYes:SetShown(confirming);d.confirmNo:SetShown(confirming)
-    d.back:SetEnabled(G.pending==nil)
+    d.back:SetShown(U.guildEventHost~='planner');d.back:SetEnabled(G.pending==nil)
     local pendingText=G.pending and tr('Waiting for confirmation…')
     d.note:SetShown(not confirming)
     if pendingText then d.note:SetText(pendingText);tint(d.note,'textSoft')else writeNotice(d.note)end
@@ -268,13 +310,13 @@ function U.OpenGuildEventForm()
         f.dateEdit:SetText(day or'');f.timeEdit:SetText(clock or'')
         f.typeSel:SetText(G.TypeKey(m.eventType))
     end
-    f.error=nil;U.guildEventMode='form';U.guildSig=nil;U.RefreshGuildPage();return true
+    f.error=nil;U.guildEventMode='form';redraw();return true
 end
 function U.CancelGuildEventForm()
     local G=GC()
     if G and G.pending then return end
     U.guildEventMode='detail'
-    U.guildSig=nil;U.RefreshGuildPage()
+    redraw()
 end
 function U.SaveGuildEventForm()
     local G=GC();local f=U.guildEventForm;if not(G and f)then return false end
@@ -285,7 +327,7 @@ function U.SaveGuildEventForm()
         ok,reason=G.Update(form)
     end
     f.error=not ok and reason or nil
-    U.guildSig=nil;U.RefreshGuildPage();return ok
+    redraw();return ok
 end
 local function fillForm()
     local G=GC();local f=U.guildEventForm
@@ -313,7 +355,7 @@ end
 function U.FillGuildEvent()
     local G=GC();if not G then return end
     if U.guildEventMode=='detail'then
-        if G.view then fillDetail()else U.guildEventMode=nil;U.guildSig=nil;U.RefreshGuildPage()end
+        if G.view then fillDetail()else U.guildEventMode=nil;redraw()end
     elseif U.guildEventMode=='form'then fillForm()end
 end
 -- Names, sizes and places of the parts of both views, for the layout test: {name={x=,y=,w=,h=}}.
