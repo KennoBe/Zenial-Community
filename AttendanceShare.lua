@@ -4,38 +4,45 @@
 --    only his own nights and stores what other officers send. A night of the scope ALL or TEAM, a night of another guild, the
 --    times of arrival and departure and the plans never leave the organizer. An organizer without the officer right shares
 --    nothing with officers.
---  * each member his own rating: whoever organizes answers the question 1P of a member with a whisper 1O that holds only the
---    rating of the addressed member, and tells him unasked whenever his list differs from the last one he was told (told), as soon
---    as he is online.
+--  * each member his own rating, by whisper, only about the addressed member: first a short 1S (checksum of his list and the
+--    newest night). With it he completes his list himself; only if the checksum does not fit he asks (1A) for the whole list
+--    (1O). 1S answers the question 1P after his login and goes out unasked whenever his list is another one than he was told
+--    last (told), as soon as he is online. A night that only grew too old is no change.
 -- Unknown rights give nothing and delete nothing. Kept per character in Z.db.guildAttendance. Hidden addon prefix; messages
 -- (version 1), at most 240 bytes, text escaped as %XX for every byte outside plain letters and digits and for the separators:
 --   1Q|                                      OFFICER: asks the officers once after the login
 --   1I|sum|part/parts|id:sum;id:sum...       OFFICER: the complete index of the own nights (id and checksum of the night); a
 --                                            night missing in a complete index is removed by the receiver; empty is valid
+--                                            (after a login, after a change, as an answer and about once an hour)
 --   1R|owner|id|sum                          OFFICER: asks the owner for a missing or changed night; whoever hears the same
 --                                            question stays silent
 --   1N|id|sum|part/parts|piece               OFFICER: one night in parts (id|start|activity|name,class,rating,flags;...), answers
 --                                            all askers at once; counts only if complete and its checksum is the named one
 --   1P|                                      GUILD: a member asks the organizers once after the login
---   1O|sum|part/parts|id,start,activity,rating;...   WHISPER: the whole list of one organizer for the addressed member only
--- The checksum covers the whole content; parts of different sets never mix (the set is named by the checksum).
+--   1S|from|sum|id,start,activity,rating     WHISPER: checksum of the nights since "from" of the addressed member, and the newest one
+--   1A|sum                                   WHISPER: his question for the whole list
+--   1O|from|sum|part/parts|id,start,activity,rating;...   WHISPER: the whole list of one organizer for the addressed member only
+-- The checksum of 1S and 1O is the sum of the checksums of the single nights, any other covers the whole content; parts of different sets never mix (the set is named by the checksum).
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local V=Z.Attendance
 local DAY=86400
 local AS={PREFIX="ZENIALAT1",VERSION=1,WEEKS=8,MESSAGE_BYTES=240,SEND_GAP=2,HOURLY_MAX=300,SEND_TRIES=5,RETRY_GAP=30,
-    HELLO_MIN=20,HELLO_MAX=60,REPLY_MIN=3,REPLY_MAX=40,REPLY_GAP=300,CHANGE_GAP=30,ANSWER_GAP=60,ANSWER_MAX=24,
-    REQUEST_MIN=3,REQUEST_MAX_DELAY=15,REQUEST_RETRY=90,REQUEST_TRIES=3,REQUESTS_MAX=40,
-    WHISPER_MIN=5,WHISPER_MAX=45,WHISPER_GAP=300,WHISPER_PENDING=40,TELL_GAP=60,
-    PARTS_MAX=40,NIGHTS_MAX=40,NIGHTS_TOTAL=300,PEOPLE_MAX=80,SENDERS_MAX=20,MINE_OWNERS=40,TOLD_MAX=200,
-    ASSEMBLY_MAX=24,ASSEMBLY_PER_OWNER=3,ASSEMBLY_TTL=300,SENDER_WINDOW=600,SENDER_MAX=400,SENDERS_KEEP=200,
-    QUEUE_MAX=400,CHECK_GAP=2,RIGHT_GAP=5,PURGE=300,CERTAIN=15,LOGIN_GRACE=60,OFFICER_FLAG=22,SLACK=DAY,rev=0}
+    HELLO_MIN=20,HELLO_MAX=60,REPLY_MIN=3,REPLY_MAX=40,REPLY_GAP=300,CHANGE_GAP=30,INDEX_MIN=3600,INDEX_MAX=5400,ANSWER_GAP=60,ANSWER_MAX=24,
+    REQUEST_MIN=3,REQUEST_MAX_DELAY=15,REQUEST_RETRY=90,REQUEST_TRIES=3,REQUESTS_MAX=300,REQUESTS_ACTIVE=3,
+    WHISPER_MIN=5,WHISPER_MAX=45,WHISPER_GAP=60,WHISPER_BACKLOG=40,OFFICER_RESERVE=100,OFFLINE_PAUSE=600,
+    ASK_MIN=1,ASK_MAX=5,ASK_RETRY=120,ASK_TRIES=3,BUILD=2,
+    PARTS_MAX=40,NIGHTS_MAX=40,NIGHTS_TOTAL=300,PEOPLE_MAX=80,SENDERS_MAX=20,MINE_OWNERS=40,TOLD_MAX=1000,MEMBERS_MAX=1000,
+    ASSEMBLY_MAX=24,ASSEMBLY_PER_OWNER=3,ASSEMBLY_TTL=300,SENDER_WINDOW=600,SENDER_MAX=400,SENDERS_KEEP=1000,
+    QUEUE_MAX=400,CHECK_GAP=2,RIGHT_GAP=5,PURGE=300,CERTAIN=15,LOGIN_GRACE=60,OFFICER_FLAG=22,SLACK=2*DAY,rev=0}
 Z.AttendanceShare=AS
 AS.stats={sent=0,received=0,rejected=0,skipped=0}
 function AS.Random(min,max)return min+(max-min)*math.random()end
 function AS.Reset()
-    AS.queue,AS.senders,AS.assembly,AS.wants,AS.answers,AS.answered,AS.whispers,AS.whispered,AS.telling={},{},{},{},{},{},{},{},{}
-    AS.joined,AS.helloAt,AS.helloGuildAt,AS.replyAt,AS.lastReply,AS.indexDue,AS.queuedIndex,AS.tellAt,AS.tellRev=nil,nil,nil,nil,-10000,nil,nil,0,nil
-    AS.rowsCache,AS.nextSend,AS.nextCheck,AS.nextPurge,AS.sentTimes,AS.since=nil,0,0,0,{},{}
+    AS.queue,AS.senders,AS.assembly,AS.wants,AS.answers,AS.answered={},{},{},{},{},{}
+    AS.whispers,AS.whispered,AS.asks,AS.listedAt,AS.asking,AS.paused={},{},{},{},{},{}
+    AS.joined,AS.helloAt,AS.helloGuildAt,AS.replyAt,AS.lastReply,AS.indexDue,AS.queuedIndex,AS.indexAgain=nil,nil,nil,nil,-10000,nil,nil,nil
+    AS.tellAt,AS.tellRev,AS.missed=0,nil,nil
+    AS.rowsCache,AS.nights,AS.nextSend,AS.nextCheck,AS.nextPurge,AS.sentTimes,AS.since=nil,{},0,0,0,{},{}
 end
 AS.Reset()
 AS.startAt=0
@@ -59,20 +66,23 @@ local function unesc(s)
     if type(s)~="string"or s:gsub("%%%x%x",""):find("%",1,true)then return nil end
     return(s:gsub("%%(%x%x)",function(h)return string.char(tonumber(h,16))end))
 end
-local HEX="0123456789abcdef"
-local function hash(text)
-    local h,m=5381,4294967291
+local HEX,MOD="0123456789abcdef",4294967291
+local function number(text)
+    local h=5381
     for i=1,#text,48 do
         local bytes={text:byte(i,math.min(i+47,#text))}
-        for j=1,#bytes do h=(h*131+bytes[j])%m end
+        for j=1,#bytes do h=(h*131+bytes[j])%MOD end
     end
-    h=(h*131+#text)%m
+    return(h*131+#text)%MOD
+end
+local function hex(h)
     local out={}
     for i=8,1,-1 do local d=h%16;out[i]=HEX:sub(d+1,d+1);h=(h-d)/16 end
     return table.concat(out)
 end
+local function hash(text)return hex(number(text))end
 AS.Hash=hash
-local EMPTY=hash("") -- checksum of an empty list
+local EMPTY=hex(0) -- checksum of an empty list of own nights
 local RATE={PRESENT="P",LATE="L",LEFT="E",LATE_LEFT="B",ABSENT="A",EXCUSED="X",DECLINED="D"}
 local RATE_OF={};for name,code in pairs(RATE)do RATE_OF[code]=name end
 local CLASS={WARRIOR="WA",PALADIN="PA",HUNTER="HU",ROGUE="RO",PRIEST="PR",SHAMAN="SH",MAGE="MA",WARLOCK="WL",DRUID="DR",DEATHKNIGHT="DK",MONK="MO",DEMONHUNTER="DH",EVOKER="EV"}
@@ -106,58 +116,81 @@ end
 local function personText(p)
     return esc(p.name)..","..(p.classFile and CLASS[p.classFile]or"")..","..RATE[p.code]..","..(p.guest and"G"or"")..(p.lead and"L"or"")
 end
--- Everything that can be shared right now, computed again only when Attendance changed (or every ten minutes: the window moves).
--- rows: the nights (record, checksum), index: body and checksum, lists: per member the own ratings (1O).
-function AS.Rows()
-    local now=A.Now();local gkey=guildKeyOf(guildName())
-    local sig=V.revision.."|"..tostring(gkey).."|"..math.floor(now/600)
-    local c=AS.rowsCache;if c and c.sig==sig then return c end
-    c={sig=sig,rows={},byID={},lists={},indexBody="",indexSum=hash("")}
-    if gkey and V.store then
-        local list=V.ShareNights(matchesGuild,now)
-        table.sort(list,function(a,b)if a.startsAt~=b.startsAt then return a.startsAt>b.startsAt end;return a.id>b.id end)
-        for _,night in ipairs(list)do
-            if#c.rows>=AS.NIGHTS_MAX then AS.stats.skipped=AS.stats.skipped+1
-            elseif eventID(night.id)and L.Text(night.activity,64)then
-                local people,seen={},{}
-                local list={}
-                for _,p in ipairs(night.people)do
-                    local key=L.Text(p.name,113)and identity(p.name)
-                    if key and RATE[p.code]then list[#list+1]={key=key,name=p.name,classFile=p.classFile,code=p.code,guest=p.guest,lead=p.lead}end
-                end
-                table.sort(list,function(a,b)return a.key<b.key end)
-                night.people=list
-                for _,p in ipairs(list)do
-                    if#people<AS.PEOPLE_MAX and not seen[p.key]then seen[p.key]=true;people[#people+1]=personText(p)end
-                end
-                local record=night.id.."|"..night.startsAt.."|"..esc(night.activity).."|"..table.concat(people,";")
-                local sum=hash(record)
-                if#people>0 and pieces(#("1N|"..night.id.."|"..sum.."|99/99|"),record)then
-                    local row={id=night.id,sum=sum,record=record,startsAt=night.startsAt,activity=night.activity,people=night.people}
-                    c.rows[#c.rows+1]=row;c.byID[row.id]=row
-                else AS.stats.skipped=AS.stats.skipped+1 end
-            end
-        end
-        table.sort(c.rows,function(a,b)return a.id<b.id end)
-        local entries={};for _,row in ipairs(c.rows)do entries[#entries+1]=row.id..":"..row.sum end
-        c.indexBody=table.concat(entries,";");c.indexSum=hash(c.indexBody)
-        -- Per member: the nights where he was rated (not as guest, not as leader), newest first.
-        local by={}
-        for _,row in ipairs(c.rows)do
-            for _,p in ipairs(row.people)do
-                if not p.guest and not p.lead then
-                    local l=by[p.key];if not l then l={};by[p.key]=l end
-                    l[#l+1]={id=row.id,startsAt=row.startsAt,activity=row.activity,code=p.code}
-                end
-            end
-        end
-        for key,l in pairs(by)do
-            table.sort(l,function(a,b)if a.startsAt~=b.startsAt then return a.startsAt>b.startsAt end;return a.id>b.id end)
-            local items={};for i=1,math.min(#l,AS.NIGHTS_MAX)do local n=l[i];items[i]=n.id..","..n.startsAt..","..esc(n.activity)..","..RATE[n.code]end
-            local body=table.concat(items,";")
-            if pieces(#"1O|00000000|99/99|",body)then c.lists[key]={body=body,sum=hash(body),count=#items}end
+-- One night of a member's list: the text on the wire and its checksum.
+local function itemOf(id,start,activity,code)
+    local text=id..","..start..","..esc(activity)..","..RATE[code]
+    return{id=id,startsAt=start,text=text,h=number(text)}
+end
+-- Checksum of the nights of a list since a time, how many they are, and the newest of them.
+local function total(list,from)
+    local h,n,newest=0,0,nil
+    for _,item in ipairs(list or{})do
+        if item.startsAt>=from then
+            h=(h+item.h)%MOD;n=n+1
+            if not newest or item.startsAt>newest.startsAt or item.startsAt==newest.startsAt and item.id>newest.id then newest=item end
         end
     end
+    return hex(h),n,newest
+end
+-- What one night needs to be shared; computed again only when this night changed.
+local function buildNight(id,stamp)
+    local night=V.ShareNight(id);local out={id=id,stamp=stamp,members={}}
+    if not night or not eventID(id)or not L.Text(night.activity,64)then return out end
+    local list,seen={},{}
+    for _,p in ipairs(night.people)do
+        local key=L.Text(p.name,113)and identity(p.name)
+        if key and RATE[p.code]and not seen[key]then seen[key]=true;p.key=key;list[#list+1]=p end
+    end
+    table.sort(list,function(a,b)return a.key<b.key end)
+    local people,items={},{}
+    for _,p in ipairs(list)do
+        if#people>=AS.PEOPLE_MAX then break end
+        people[#people+1]=personText(p)
+        -- his own list: not as a guest, not as the leader
+        if not p.guest and not p.lead then
+            if not items[p.code]then items[p.code]=itemOf(id,night.startsAt,night.activity,p.code)end
+            out.members[p.key]=items[p.code]
+        end
+    end
+    if#people==0 then return out end
+    out.startsAt=night.startsAt
+    local record=id.."|"..night.startsAt.."|"..esc(night.activity).."|"..table.concat(people,";")
+    local sum=hash(record)
+    if pieces(#("1N|"..id.."|"..sum.."|99/99|"),record)then out.record,out.sum=record,sum end
+    return out
+end
+-- Everything that can be shared right now. rows: the nights for the officers (record, checksum), from: the time the window begins,
+-- index: body and checksum, by: per member his nights, also older ones (told may speak of them). Computed again when Attendance
+-- changed, the guild changed or a day began. With a limit at most that many nights are computed: nil until all are done.
+function AS.Rows(limit)
+    local now=A.Now();local gkey=guildKeyOf(guildName())
+    local from=math.floor((now-AS.WEEKS*7*DAY)/DAY)*DAY
+    local sig=V.revision.."|"..tostring(gkey).."|"..from
+    local c=AS.rowsCache;if c and c.sig==sig then return c end
+    local ids=gkey and V.ShareIDs(matchesGuild,from-AS.WEEKS*7*DAY)or{}
+    local cache,keep,used,todo=AS.nights,{},{},0
+    for _,id in ipairs(ids)do
+        used[id]=true
+        local stamp=V.stamps[id]or 0;local night=cache[id]
+        if not night or night.stamp~=stamp then
+            if limit and todo>=limit then return nil end
+            night=buildNight(id,stamp);cache[id]=night;todo=todo+1
+        end
+        if night.startsAt then keep[#keep+1]=night end
+    end
+    for id in pairs(cache)do if not used[id]then cache[id]=nil end end
+    table.sort(keep,function(a,b)if a.startsAt~=b.startsAt then return a.startsAt>b.startsAt end;return a.id>b.id end)
+    local over=keep[AS.NIGHTS_MAX+1];if over and over.startsAt>=from then from=over.startsAt+1 end
+    c={sig=sig,from=from,rows={},byID={},by={}}
+    for _,night in ipairs(keep)do
+        if night.startsAt>=from then
+            if night.record then c.rows[#c.rows+1]=night;c.byID[night.id]=night else AS.stats.skipped=AS.stats.skipped+1 end
+        end
+        for key,item in pairs(night.members)do local l=c.by[key];if not l then l={};c.by[key]=l end;l[#l+1]=item end
+    end
+    table.sort(c.rows,function(a,b)return a.id<b.id end)
+    local entries={};for _,row in ipairs(c.rows)do entries[#entries+1]=row.id..":"..row.sum end
+    c.indexBody=table.concat(entries,";");c.indexSum=hash(c.indexBody)
     AS.rowsCache=c
     return c
 end
@@ -230,7 +263,9 @@ function AS.Normalize(raw,now)
         local n=0
         for _,key in ipairs(sortedKeys(raw.told))do
             local t=raw.told[key]
-            if n<AS.TOLD_MAX and L.Text(key,113)and identity(key)==key and type(t)=="table"and sumOK(t.sum)and L.Int(t.at,1,4102444799)and(now==0 or now-t.at<=AS.WEEKS*7*DAY)then out.told[key]={at=t.at,sum=t.sum};n=n+1 end
+            if n<AS.TOLD_MAX and L.Text(key,113)and identity(key)==key and type(t)=="table"and sumOK(t.sum)and L.Int(t.at,1,4102444799)and L.Int(t.from,1,4102444799)and(now==0 or now-t.at<=AS.WEEKS*7*DAY)then
+                out.told[key]={at=t.at,from=t.from,sum=t.sum};n=n+1
+            end
         end
     end
     out.officers=cleanOfficers(raw.officers,now);out.mine=cleanMine(raw.mine,now)
@@ -319,8 +354,7 @@ end
 local function wipe(store,gkey)
     store.officers,store.mine,store.told,store.shared,store.sentIndex={},{},{},nil,nil
     store.guild=gkey or ""
-    AS.wants,AS.assembly,AS.telling={},{},{}
-    local q=AS.queue;for i=#q,1,-1 do table.remove(q,i)end
+    AS.wants,AS.assembly,AS.asking,AS.asks,AS.whispers,AS.queue,AS.queuedIndex={},{},{},{},{},{},nil
     changed()
 end
 -- Deletions only on certainty: a stable state, not in the first minute after the login.
@@ -334,38 +368,47 @@ local function maintain(clock,gkey)
     if stable("denied",AS.right==false,clock)and next(store.officers)then
         store.officers={};AS.wants={}
         local q=AS.queue;for i=#q,1,-1 do if q[i].channel=="OFFICER"then table.remove(q,i)end end
+        AS.queuedIndex=nil
         changed()
     end
 end
 
 -- Sending ---------------------------------------------------------------------------------------------------------------------
-local function enqueue(tag,text,delay,channel,target,mark,prefixTag)
-    local q=AS.queue
-    for i=#q,1,-1 do
-        local t=q[i].tag
-        if t==tag or prefixTag and t:sub(1,#prefixTag)==prefixTag then table.remove(q,i)end
+-- A set is everything that belongs together (the parts of an index, of a night, of a list). It replaces an older one of the same
+-- name and is queued as a whole or not at all.
+local function queued(set)for _,item in ipairs(AS.queue)do if item.set==set then return true end end;return false end
+local function removeSet(set)local q=AS.queue;for i=#q,1,-1 do if q[i].set==set then table.remove(q,i)end end end
+local function enqueue(set,texts,channel,target,mark)
+    removeSet(set)
+    if#AS.queue+#texts>AS.QUEUE_MAX then return false end
+    for i,text in ipairs(texts)do
+        AS.queue[#AS.queue+1]={set=set,text=text,due=A.Clock(),channel=channel,target=target,key=AS.guildKey,mark=mark,last=i==#texts,tries=0}
     end
-    while#q>=AS.QUEUE_MAX do table.remove(q,1)end
-    q[#q+1]={tag=tag,text=text,due=A.Clock()+(delay or 0),channel=channel,target=target,key=AS.guildKey,mark=mark,tries=0}
+    return true
+end
+-- A text in parts behind a head: head, part/parts, piece. nil: too long.
+local function inParts(head,body)
+    local list=pieces(#(head.."99/99|"),body);if not list then return nil end
+    for i,piece in ipairs(list)do list[i]=head..i.."/"..#list.."|"..piece end
+    return list
 end
 local function dropSet(item)
-    local q,m=AS.queue,item.mark
-    if not m then
-        for i=#q,1,-1 do if q[i]==item then table.remove(q,i)end end
-        if item.tag=="Q"then AS.helloAt=A.Clock()+300 elseif item.tag=="P"then AS.helloGuildAt=A.Clock()+300 end
-        return
-    end
-    for i=#q,1,-1 do if q[i].mark and q[i].mark.set==m.set then table.remove(q,i)end end
-    if m.kind=="I"and AS.queuedIndex==m.sum then AS.queuedIndex=nil;AS.indexDue=A.Clock()+AS.RETRY_GAP end
-    if m.kind=="R"and AS.wants[m.key]then AS.wants[m.key].queued=false end
-    if m.kind=="O"then AS.telling[m.id]=nil end
+    removeSet(item.set)
+    local m=item.mark or{}
+    if item.set=="Q"then AS.helloAt=A.Clock()+300
+    elseif item.set=="P"then AS.helloGuildAt=A.Clock()+300
+    elseif item.set=="I"then AS.queuedIndex=nil;AS.indexDue=A.Clock()+AS.RETRY_GAP
+    elseif m.want and AS.wants[m.want]then AS.wants[m.want].queued=false end
 end
 local function transportReady()
     local fn=C_ChatInfo and C_ChatInfo.SendAddonMessage
     return type(fn)=="function"and A.Call(C_ChatInfo.InChatMessagingLockdown)==false
 end
+-- true: sent. Otherwise false, and whether the player is offline (then only this player waits, not everything).
 local function send(item,clock)
     AS.nextSend=clock+AS.SEND_GAP
+    local guard=item.target and Z.WhisperGuard or nil
+    if guard and not guard.Begin(item.target,"attendance")then return false end
     local called,r
     if item.target then called,r=pcall(C_ChatInfo.SendAddonMessage,AS.PREFIX,item.text,item.channel,item.target)
     else called,r=pcall(C_ChatInfo.SendAddonMessage,AS.PREFIX,item.text,item.channel)end
@@ -373,7 +416,9 @@ local function send(item,clock)
     if called and A.Safe(r)and(r==nil or r==true or r==(e and e.Success or 0))then
         AS.sentTimes[#AS.sentTimes+1]=clock;AS.stats.sent=AS.stats.sent+1;return true
     end
-    AS.nextSend=clock+30
+    if item.target and called and A.Safe(r)and e and e.TargetOffline~=nil and r==e.TargetOffline then return false,true end
+    if guard then guard.Undo(item.target)end
+    AS.nextSend=clock+AS.RETRY_GAP
     return false
 end
 function AS.Register()
@@ -391,105 +436,128 @@ local function allowed(item,share,officer)
     if not share then return"hold"end
     local m=members();local id=identity(item.target)
     if not m or not id or not m.ids[id]or not m.online[id]or blocked(item.target)then return"drop"end
+    -- Without the protection of the whispers (an offline player would give a line in the chat) nothing is whispered.
+    local guard=Z.WhisperGuard
+    if not guard or not guard.CanSend(item.target)then return"hold"end
     return"send"
 end
 local function finished(item,clock)
-    local m=item.mark;if not m or not m.last then return end
+    local m=item.mark;if not m or not item.last then return end
     local store,now=AS.store,A.Now()
-    if m.kind=="I"then
-        store.sentIndex=m.sum;if AS.queuedIndex==m.sum then AS.queuedIndex=nil end
+    if item.set=="I"then
+        store.sentIndex=m.sum;AS.queuedIndex=nil
         if m.count>0 then store.shared=now end
-    elseif m.kind=="O"then
-        AS.whispered[m.id],AS.telling[m.id]=clock,nil
-        if m.count==0 then store.told[m.id]=nil
-        elseif store.told[m.id]or count(store.told)<AS.TOLD_MAX then store.told[m.id]={at=now,sum=m.sum}end
-    elseif m.kind=="R"then
-        local w=AS.wants[m.key];if w then w.queued=false end
+    elseif m.told then
+        AS.whispered[m.told]=clock
+        if store.told[m.told]or count(store.told)<AS.TOLD_MAX then store.told[m.told]={at=now,from=m.from,sum=m.sum}end
+    elseif m.want then
+        local w=AS.wants[m.want];if w then w.queued=false end
     end
 end
 -- Queue the whole index (the complete list of the own nights).
 local function queueIndex(c)
-    local sum,body=c.indexSum,c.indexBody
-    local list=pieces(#("1I|"..sum.."|99/99|"),body,AS.PARTS_MAX)
-    if not list then return false end
-    for i,piece in ipairs(list)do
-        enqueue("I:"..sum..":"..i,"1I|"..sum.."|"..i.."/"..#list.."|"..piece,0,"OFFICER",nil,{set="I:"..sum,kind="I",sum=sum,count=#c.rows,last=i==#list},i==1 and"I:"or nil)
-    end
-    AS.queuedIndex=sum;return true
+    local texts=inParts("1I|"..c.indexSum.."|",c.indexBody)
+    if not texts or not enqueue("I",texts,"OFFICER",nil,{sum=c.indexSum,count=#c.rows})then return false end
+    AS.queuedIndex=c.indexSum;return true
 end
 local function queueNight(row,key)
-    local head="1N|"..row.id.."|"..row.sum.."|"
-    local list=pieces(#(head.."99/99|"),row.record)
-    if not list or#AS.queue+#list>AS.QUEUE_MAX then return false end
-    for i,piece in ipairs(list)do
-        enqueue("N:"..key..":"..i,head..i.."/"..#list.."|"..piece,0,"OFFICER",nil,{set="N:"..key,kind="N",key=key,last=i==#list},i==1 and"N:"..key..":"or nil)
-    end
-    return true
+    return enqueue("N:"..key,inParts("1N|"..row.id.."|"..row.sum.."|",row.record),"OFFICER")
 end
-local function queueMine(id,name,list)
-    local sum,body,n=list and list.sum or hash(""),list and list.body or"",list and list.count or 0
-    local parts=pieces(#("1O|"..sum.."|99/99|"),body);if not parts then return false end
-    for i,piece in ipairs(parts)do
-        enqueue("O:"..id..":"..i,"1O|"..sum.."|"..i.."/"..#parts.."|"..piece,0,"WHISPER",name,{set="O:"..id,kind="O",id=id,sum=sum,count=n,last=i==#parts},i==1 and"O:"..id..":"or nil)
-    end
-    AS.telling[id]=sum
-    return true
+-- What a member should know: the checksum of his list and the newest night of it.
+local function queueSum(id,name,c)
+    local sum,_,newest=total(c.by[id],c.from)
+    local head="1S|"..c.from.."|"..sum.."|";local text=newest and newest.text or""
+    if#head+#text>AS.MESSAGE_BYTES then text=""end
+    return enqueue("S:"..id,{head..text},"WHISPER",name,{told=id,from=c.from,sum=sum})
+end
+local function queueMine(id,name,c)
+    local items={}
+    for _,item in ipairs(c.by[id]or{})do if item.startsAt>=c.from then items[#items+1]=item.text end end
+    local sum=total(c.by[id],c.from)
+    local texts=inParts("1O|"..c.from.."|"..sum.."|",table.concat(items,";"))
+    return texts~=nil and enqueue("O:"..id,texts,"WHISPER",name,{told=id,from=c.from,sum=sum})
 end
 local function recentShared()return AS.store.shared~=nil and A.Now()-AS.store.shared<=AS.WEEKS*7*DAY end
 
--- What the own data needs: the index after a change (collected for CHANGE_GAP seconds), answers, questions, whispers.
-local function sync(clock,share,officer)
-    local store=AS.store;local c=AS.Rows()
-    if officer then
-        local need=c.indexSum~=store.sentIndex and(#c.rows>0 or recentShared())
-        if need and c.indexSum~=AS.queuedIndex then
+-- What the officers need: the index after a change (collected for CHANGE_GAP seconds), after the login and about once an hour, the
+-- answers, and the questions for the nights of others (few at a time: the answer for a night is up to a dozen messages).
+local function syncOfficers(clock,c)
+    local store=AS.store;local speaks=#c.rows>0 or recentShared()
+    if c.indexSum~=store.sentIndex and speaks then
+        if c.indexSum~=AS.queuedIndex then
             if not AS.indexDue then AS.indexDue=clock+AS.CHANGE_GAP end
-            if clock>=AS.indexDue then AS.indexDue=nil;queueIndex(c)end
-        elseif not need then AS.indexDue=nil end
-        -- the questions of the others, answered with the index (also when it is empty and was shared lately)
-        if AS.replyAt and clock>=AS.replyAt then
-            AS.replyAt=nil;AS.lastReply=clock
-            if#c.rows>0 or recentShared()then queueIndex(c)end
+            if clock>=AS.indexDue and queueIndex(c)then AS.indexDue=nil end
         end
-        for key,a in pairs(AS.answers)do
-            if clock>=a.due then
-                AS.answers[key]=nil
-                local row=c.byID[a.id]
-                if row and row.sum==a.sum then queueNight(row,key)end
-            end
+    else AS.indexDue=nil end
+    if not AS.indexAgain then AS.indexAgain=clock+AS.Random(AS.INDEX_MIN,AS.INDEX_MAX)end
+    if clock>=AS.indexAgain then AS.indexAgain=nil;AS.replyAt=AS.replyAt or clock end
+    if AS.replyAt and clock>=AS.replyAt and(not speaks or queueIndex(c))then AS.replyAt=nil;AS.lastReply=clock end
+    for key,a in pairs(AS.answers)do
+        if clock>=a.due then
+            local row=c.byID[a.id]
+            if not row or row.sum~=a.sum or queueNight(row,key)then AS.answers[key]=nil end
         end
-        -- own wants
-        for key,w in pairs(AS.wants)do
-            local rec=store.officers[w.ownerID];local have=rec and rec.nights[w.id]
-            if have and have.sum==w.sum or w.tries>=AS.REQUEST_TRIES and clock>=w.due then AS.wants[key]=nil
-            elseif clock>=w.due and not w.queued then
-                w.tries=w.tries+1;w.queued=true;w.due=clock+AS.REQUEST_RETRY
-                enqueue("R:"..key,"1R|"..esc(w.owner).."|"..w.id.."|"..w.sum,0,"OFFICER",nil,{set="R:"..key,kind="R",key=key,last=true})
+    end
+    local active=0
+    for key,w in pairs(AS.wants)do
+        local rec=store.officers[w.ownerID];local have=rec and rec.nights[w.id]
+        if have and have.sum==w.sum or w.tries>=AS.REQUEST_TRIES and clock>=w.due and not w.queued then AS.wants[key]=nil
+        elseif w.queued or w.tries>0 and clock<w.due then active=active+1 end
+    end
+    if active<AS.REQUESTS_ACTIVE then
+        for _,key in ipairs(sortedKeys(AS.wants))do
+            local w=AS.wants[key]
+            if active>=AS.REQUESTS_ACTIVE then break end
+            if clock>=w.due and not w.queued and enqueue("R:"..key,{"1R|"..esc(w.owner).."|"..w.id.."|"..w.sum},"OFFICER",nil,{want=key})then
+                w.tries=w.tries+1;w.queued=true;w.due=clock+AS.REQUEST_RETRY;active=active+1
             end
         end
     end
-    -- Members whose list is another one than they were told (a raid that ended while the organizer was away, a correction, a
-    -- deletion): told unasked once they are online.
-    if AS.tellRev~=V.revision then AS.tellRev,AS.tellAt=V.revision,clock+AS.CHANGE_GAP end -- several corrections go out as one
-    if share and clock>=AS.tellAt then
-        AS.tellAt=clock+AS.CHANGE_GAP
-        local m=members()
-        local function tell(id,l)
-            local t=store.told[id];local sum=l and l.sum or EMPTY
-            if(t and t.sum or EMPTY)==sum or AS.telling[id]==sum or AS.whispers[id]or clock-(AS.whispered[id]or-10000)<AS.TELL_GAP then return end
-            if m.ids[id]and m.online[id]and not blocked(m.names[id])then queueMine(id,m.names[id],l)end
-        end
-        if m then
-            for id,l in pairs(c.lists)do tell(id,l)end
-            for id in pairs(store.told)do if not c.lists[id]then tell(id,nil)end end
+end
+local function backlog()local n=0;for _,item in ipairs(AS.queue)do if item.target then n=n+1 end end;return n end
+-- What the members need: their questions first, then everybody whose list is another one than he was told (a raid that ended while
+-- the organizer was away, a correction, a deletion). Only as many at once as the queue should hold.
+local function syncMembers(clock,c)
+    local m=members();if not m then return end
+    local store,room=AS.store,AS.WHISPER_BACKLOG-backlog()
+    local function reachable(id)return m.ids[id]and m.online[id]and not blocked(m.names[id])end
+    for id,due in pairs(AS.asks)do
+        if room<=0 then return end
+        if clock>=due then
+            AS.asks[id]=nil
+            if reachable(id)and queueMine(id,m.names[id],c)then AS.listedAt[id]=clock;room=room-1 end
         end
     end
-    -- answers to a question of a member (1P)
     for id,due in pairs(AS.whispers)do
+        if room<=0 then return end
         if clock>=due then
             AS.whispers[id]=nil
-            local m=members();local l=c.lists[id]
-            if share and m and m.ids[id]and m.online[id]and(l or store.told[id])and not blocked(m.names[id])then queueMine(id,m.names[id],l)end
+            local _,n=total(c.by[id],c.from)
+            if reachable(id)and(n>0 or store.told[id])and queueSum(id,m.names[id],c)then room=room-1 end
+        end
+    end
+    if AS.tellRev~=V.revision then AS.tellRev,AS.tellAt=V.revision,clock+AS.CHANGE_GAP end -- several corrections go out as one
+    if clock<AS.tellAt then return end
+    AS.tellAt=clock+AS.CHANGE_GAP
+    local full=count(store.told)>=AS.TOLD_MAX
+    local function tell(id,list)
+        local t=store.told[id]
+        if not t and full or room<=0 or not reachable(id)then return end
+        -- Compared over the time the member was told about: a night that only grew too old changes nothing.
+        if total(list,t and t.from or c.from)==(t and t.sum or EMPTY)then return end
+        if clock<(AS.paused[id]or 0)or clock-(AS.whispered[id]or-10000)<AS.WHISPER_GAP or AS.whispers[id]or queued("S:"..id)or queued("O:"..id)then return end
+        if queueSum(id,m.names[id],c)then room=room-1 end
+    end
+    for id,list in pairs(c.by)do tell(id,list)end
+    for id in pairs(store.told)do if not c.by[id]then tell(id,nil)end end
+end
+-- The own question for a whole list whose checksum did not fit.
+local function syncAsking(clock)
+    local m=members();if not m then return end
+    for ownerID,a in pairs(AS.asking)do
+        if clock>=a.due then
+            if a.tries>=AS.ASK_TRIES then AS.asking[ownerID]=nil
+            elseif enqueue("A:"..ownerID,{"1A|"..a.sum},"WHISPER",m.names[ownerID]or a.name)then a.tries=a.tries+1;a.due=clock+AS.ASK_RETRY end
         end
     end
 end
@@ -498,6 +566,7 @@ function AS.Tick()
     local G=Z.GuildActivity;local store=AS.store
     if not Z.db or not G or not store or not V or not V.store then return false end
     local db=Z.db;if not db.consent or Z.offlineOnly then return false end
+    if inCombat()then return false end -- neither guild functions nor work nor messages in a fight
     local clock=A.Clock()
     local gkey=guildKeyOf(guildName())
     if clock-(AS.rightAt or-10000)>=AS.RIGHT_GAP then AS.rightAt=clock;AS.right=readRight()end
@@ -509,6 +578,10 @@ function AS.Tick()
             AS.nextPurge=clock+AS.PURGE
             for id,row in pairs(AS.senders)do if clock-row.at>AS.SENDER_WINDOW then AS.senders[id]=nil end end
             for key,asm in pairs(AS.assembly)do if clock-asm.at>AS.ASSEMBLY_TTL then AS.assembly[key]=nil end end
+            for key,at in pairs(AS.answered)do if clock-at>AS.ANSWER_GAP then AS.answered[key]=nil end end
+            for id,at in pairs(AS.paused)do if clock>=at then AS.paused[id]=nil end end
+            for id,at in pairs(AS.whispered)do if clock-at>AS.WHISPER_GAP then AS.whispered[id]=nil end end
+            for id,at in pairs(AS.listedAt)do if clock-at>AS.WHISPER_GAP then AS.listedAt[id]=nil end end
             local before=totalNights(store);prune(store,A.Now())
             if before~=totalNights(store)then changed()end
         end
@@ -522,27 +595,34 @@ function AS.Tick()
         AS.replyAt=clock+AS.Random(AS.HELLO_MIN,AS.HELLO_MAX)
         AS.joined=clock;AS.helloGuildAt=clock+AS.Random(AS.HELLO_MIN,AS.HELLO_MAX);AS.helloAt=clock+AS.Random(AS.HELLO_MIN,AS.HELLO_MAX)
     end
-    if checked and share then sync(clock,share,officer)end
-    if share and AS.helloGuildAt and clock>=AS.helloGuildAt then AS.helloGuildAt=nil;enqueue("P","1P|",0,"GUILD")end
-    if officer and AS.helloAt and clock>=AS.helloAt then AS.helloAt=nil;enqueue("Q","1Q|",0,"OFFICER")end
+    if checked and share then
+        local c=AS.Rows(AS.BUILD)
+        if c then if officer then syncOfficers(clock,c)end;syncMembers(clock,c)end
+        syncAsking(clock)
+    end
+    if share and AS.helloGuildAt and clock>=AS.helloGuildAt and enqueue("P",{"1P|"},"GUILD")then AS.helloGuildAt=nil end
+    -- Officer messages came in while the right was not known: ask again.
+    if officer and AS.missed then AS.missed=nil;AS.helloAt=AS.helloAt or clock+AS.Random(AS.HELLO_MIN,AS.HELLO_MAX)end
+    if officer and AS.helloAt and clock>=AS.helloAt and enqueue("Q",{"1Q|"},"OFFICER")then AS.helloAt=nil end
     if clock<AS.nextSend or not transportReady()then return false end
     local sent,w=AS.sentTimes,0
     for i=1,#sent do if clock-sent[i]<3600 then w=w+1;sent[w]=sent[i]end end
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=AS.HOURLY_MAX then return false end
+    -- Officers and questions first, then the whispers, and these never use up the whole hour.
     local q=AS.queue
-    for index=#q,1,-1 do if q[index].key~=gkey then table.remove(q,index)end end
-    local index=1
-    while q[index]do
-        local item=q[index]
-        if item.due>clock then index=index+1
-        else
-            local verdict=allowed(item,share,officer)
+    for pass=1,w<AS.HOURLY_MAX-AS.OFFICER_RESERVE and 2 or 1 do
+        local index=1
+        while q[index]do
+            local item=q[index]
+            local verdict=item.due<=clock and(item.target~=nil)==(pass==2)and allowed(item,share,officer)or"hold"
             if verdict=="drop"then dropSet(item);index=1
             elseif verdict=="hold"then index=index+1
             else
-                if send(item,clock)then table.remove(q,index);finished(item,clock);return true end
-                item.tries=(item.tries or 0)+1
+                local ok,offline=send(item,clock)
+                if ok then table.remove(q,index);finished(item,clock);return true end
+                if offline then AS.paused[identity(item.target)]=clock+AS.OFFLINE_PAUSE;dropSet(item);return false end
+                item.tries=item.tries+1
                 if item.tries>=AS.SEND_TRIES then dropSet(item)else item.due=clock+AS.RETRY_GAP end
                 return false
             end
@@ -652,21 +732,20 @@ local function receiveNight(ownerID,ownerName,id,sum,text)
     AS.wants[wantKey(ownerID,id,sum)]=nil
     changed();return true
 end
-local function receiveMine(ownerID,ownerName,sum,body)
-    if hash(body)~=sum then return false end
-    local list,seen={},{}
-    local now=A.Now()
-    if body~=""then
-        for item in(body..";"):gmatch("([^;]*);")do
-            local id,start,act,code=item:match("^(%d+%.%d+),(%d+),([^,]*),(%u)$")
-            start=start and#start<=10 and tonumber(start)
-            local activity=act and unesc(act)
-            if not id or#id>32 or seen[id]or#list>=AS.NIGHTS_MAX or not L.Int(start,1,4102444799)or start<cutoff(now)or start>now+AS.SLACK
-                or not activity or not L.Text(activity,64)or not RATE_OF[code]then return false end
-            seen[id]=true;list[#list+1]={id=id,start=start,activity=activity,code=RATE_OF[code]}
-        end
-    end
+-- One night of the own list; nil when it is damaged.
+local function parseItem(item,from,now)
+    local id,start,act,code=item:match("^(%d+%.%d+),(%d+),([^,]*),(%u)$")
+    start=start and#start<=10 and tonumber(start)
+    local activity=act and unesc(act)
+    if not id or#id>32 or not L.Int(start,1,4102444799)or start<math.max(from,cutoff(now))or start>now+AS.SLACK or not activity or not L.Text(activity,64)or not RATE_OF[code]then return nil end
+    return{id=id,start=start,activity=activity,code=RATE_OF[code]}
+end
+-- Keeps the list of an organizer if it has the checksum he named.
+local function keepMine(ownerID,ownerName,sum,list)
+    local items={};for i,n in ipairs(list)do items[i]=itemOf(n.id,n.start,n.activity,n.code)end
+    if#list>AS.NIGHTS_MAX or total(items,0)~=sum then return false end
     local store=AS.store
+    AS.asking[ownerID]=nil;removeSet("A:"..ownerID)
     if#list==0 then
         if store.mine[ownerID]then store.mine[ownerID]=nil;changed()end
         return true
@@ -675,10 +754,37 @@ local function receiveMine(ownerID,ownerName,sum,body)
     store.mine[ownerID]={name=ownerName,nights=list}
     changed();return true
 end
+local function receiveSum(ownerID,ownerName,from,sum,text)
+    local now=A.Now();local list,new={},nil
+    if text~=""then new=parseItem(text,from,now);if not new then return false end;list[1]=new end
+    local rec=AS.store.mine[ownerID]
+    for _,n in ipairs(rec and rec.nights or{})do if n.start>=from and not(new and n.id==new.id)then list[#list+1]=n end end
+    if sum==EMPTY then list={}end
+    if not keepMine(ownerID,ownerName,sum,list)then
+        if not rec and count(AS.store.mine)>=AS.MINE_OWNERS then return false end
+        local a=AS.asking[ownerID]
+        if not a or a.sum~=sum then
+            if not a and count(AS.asking)>=AS.MINE_OWNERS then return false end
+            AS.asking[ownerID]={name=ownerName,sum=sum,tries=0,due=A.Clock()+AS.Random(AS.ASK_MIN,AS.ASK_MAX)}
+        end
+    end
+    return true
+end
+local function receiveMine(ownerID,ownerName,from,sum,body)
+    local list,seen,now={},{},A.Now()
+    if body~=""then
+        for item in(body..";"):gmatch("([^;]*);")do
+            local n=parseItem(item,from,now)
+            if not n or seen[n.id]or#list>=AS.NIGHTS_MAX then return false end
+            seen[n.id]=true;list[#list+1]=n
+        end
+    end
+    return keepMine(ownerID,ownerName,sum,list)
+end
 local function scheduleAnswer(ownerID,id,sum,clock)
     local key=id..":"..sum
-    local row=AS.Rows().byID[id]
-    if not row or row.sum~=sum or AS.answers[key]or clock-(AS.answered[key]or-10000)<AS.ANSWER_GAP or count(AS.answers)>=AS.ANSWER_MAX then return false end
+    local row=AS.rowsCache and AS.rowsCache.byID[id] -- not computed yet: he asks again
+    if not row or row.sum~=sum or AS.answers[key]or queued("N:"..key)or clock-(AS.answered[key]or-10000)<AS.ANSWER_GAP or count(AS.answers)>=AS.ANSWER_MAX then return false end
     AS.answered[key]=clock;AS.answers[key]={id=id,sum=sum,due=clock+AS.Random(AS.REPLY_MIN,AS.REPLY_MAX)}
     return true
 end
@@ -689,41 +795,47 @@ function AS.OnAddon(prefix,text,channel,sender)
     local id,name=L.Identity(sender);if not id or not name or id==ownID()then return false end
     local kind,body=text:match("^1(%u)|(.*)$")
     if not kind then if not text:match("^%d%u|")then AS.stats.rejected=AS.stats.rejected+1 end;return false end
-    if not(kind=="Q"or kind=="I"or kind=="R"or kind=="N"or kind=="P"or kind=="O")then return false end
+    if not kind:match("^[QIRNPSAO]$")then return false end
     local clock=A.Clock()
-    if not senderAllowed(id,clock)then AS.stats.rejected=AS.stats.rejected+1;return false end
     local function reject()AS.stats.rejected=AS.stats.rejected+1;return false end
     local function accept()AS.stats.received=AS.stats.received+1;return true end
+    -- Only members of the own guild are heard, and only their messages are counted.
     local map=members()
-    local listed=map~=nil and map.ids[id]==true
+    if not(map and map.ids[id])or not senderAllowed(id,clock)then return reject()end
     if kind=="P"then
         if channel~="GUILD"or body~=""then return reject()end
-        if not listed or blocked(sender)or not canShare()then return false end
-        local c=AS.Rows();local l=c.lists[id]
-        if(l or store.told[id])and not AS.whispers[id]and count(AS.whispers)<AS.WHISPER_PENDING and clock-(AS.whispered[id]or-10000)>=AS.WHISPER_GAP then
-            AS.whispers[id]=clock+AS.Random(AS.WHISPER_MIN,AS.WHISPER_MAX)
+        if blocked(sender)or not canShare()then return false end
+        AS.paused[id]=nil
+        if not AS.whispers[id]and count(AS.whispers)<AS.MEMBERS_MAX then
+            AS.whispers[id]=math.max(clock+AS.Random(AS.WHISPER_MIN,AS.WHISPER_MAX),(AS.whispered[id]or-10000)+AS.WHISPER_GAP)
         end
         return accept()
     end
-    if kind=="O"then
-        if channel~="WHISPER"then return reject()end
-        if not listed or blocked(sender)then return reject()end
-        local sum,part,parts,piece=body:match("^(%x+)|(%d+)/(%d+)|(.*)$")
+    if kind=="S"or kind=="A"or kind=="O"then
+        if channel~="WHISPER"or blocked(sender)then return reject()end
+        if kind=="A"then
+            if not sumOK(body)then return reject()end
+            if not AS.asks[id]and canShare()then AS.asks[id]=math.max(clock,(AS.listedAt[id]or-10000)+AS.WHISPER_GAP)end
+            return accept()
+        end
+        local from,sum,rest=body:match("^(%d+)|(%x+)|(.*)$")
+        from=whole(from,1,4102444799)
+        if not from or not sumOK(sum)then return reject()end
+        if kind=="S"then return receiveSum(id,name,from,sum,rest)and accept()or reject()end
+        local part,parts,piece=rest:match("^(%d+)/(%d+)|(.*)$")
         part,parts=whole(part,1,AS.PARTS_MAX),whole(parts,1,AS.PARTS_MAX)
-        if not sumOK(sum)or not part or not parts or part>parts then return reject()end
-        local whole_,pending=assemble("O|"..id.."|"..sum,id,part,parts,piece,clock)
-        if not whole_ then return pending and accept()or reject()end
-        if receiveMine(id,name,sum,whole_)then return accept()end
-        return reject()
+        if not part or not parts or part>parts then return reject()end
+        local a=AS.asking[id];if a then a.due=math.max(a.due,clock+AS.ASK_RETRY)end
+        local text2,pending=assemble("O|"..id.."|"..from.."|"..sum,id,part,parts,piece,clock)
+        if not text2 then return pending and accept()or reject()end
+        return receiveMine(id,name,from,sum,text2)and accept()or reject()
     end
     -- the rest speaks on the officer channel only, and only between officers
     if channel~="OFFICER"then return reject()end
-    if AS.Right()~=true then return false end
-    if not listed then return reject()end
+    if AS.Right()~=true then AS.missed=true;return false end
     if kind=="Q"then
         if body~=""then return reject()end
-        local c=AS.Rows()
-        if officerReady()and(#c.rows>0 or recentShared())and not AS.replyAt then
+        if officerReady()and not AS.replyAt then
             AS.replyAt=math.max(clock,AS.lastReply+AS.REPLY_GAP)+AS.Random(AS.REPLY_MIN,AS.REPLY_MAX)
         end
         return accept()
@@ -758,7 +870,7 @@ function AS.OnAddon(prefix,text,channel,sender)
             local key=wantKey(ownerID,nid,sum);local w=AS.wants[key]
             if w then
                 -- the same question was asked already: ours stays out and waits for the answer
-                local q=AS.queue;for i=#q,1,-1 do if q[i].tag=="R:"..key then table.remove(q,i)end end
+                removeSet("R:"..key)
                 w.queued=false;w.due=math.max(w.due,clock+AS.REQUEST_RETRY);w.tries=math.min(AS.REQUEST_TRIES,w.tries+1)
             end
         end

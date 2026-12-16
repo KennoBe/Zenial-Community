@@ -247,13 +247,8 @@ local function filterLabel(value)
     for _,t in ipairs(V.Teams())do if t.id==value then return t.name end end
     return tr('Team')
 end
--- Until the player chooses: his own attendance when he organizes nothing himself and no officer data came, otherwise everybody.
-local function defaultFilter()
-    local AS=Z.AttendanceShare
-    if AS and AS.HasOfficerData and AS.HasOfficerData()then return'ALL'end
-    for _,night in ipairs(V.List())do if night.finish then return'ALL'end end
-    return'MINE'
-end
+-- Until the player chooses: everybody when he has nights to show (own or received ones), otherwise his own attendance.
+local function defaultFilter()return#V.Overview('ALL',V.OVERVIEW_WEEKS)>0 and'ALL'or'MINE'end
 -- The nights organizers told the player about himself, and how often he was there.
 local function refreshMine()
     local AS=Z.AttendanceShare
