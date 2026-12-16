@@ -588,6 +588,7 @@ local function initializeNetworkModules()
     Z.MaterialPlanner.Initialize()
     if Z.PlannerTeams then Z.PlannerTeams.Initialize()end
     Z.ScheduledGroups.Initialize()
+    if Z.Attendance then Z.Attendance.Initialize()end
     Z.ActivityParty.Initialize()
     Z.ScheduledMesh.Initialize()
     if Z.CrossFaction then Z.CrossFaction.Initialize()end
@@ -801,6 +802,7 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.db then Z.ObserveFinderGroup()end
         if Z.db and Z.SocialDiary then Z.SocialDiary.OnEvent(event)end
         if Z.LocalNetwork then Z.LocalNetwork.RefreshGroup()end
+        if Z.Attendance then pcall(Z.Attendance.OnRoster)end
         A.DiscoveryTick(true)
     elseif event=="PLAYER_GUILD_UPDATE" then A.DiscoveryTick(true)
     elseif event=="LFG_LIST_AVAILABILITY_UPDATE"then
@@ -820,6 +822,7 @@ frame:SetScript("OnEvent",function(_,event,...)
     elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnEncounter(event,...)end
         -- Dungeon runs and dungeon bosses of the monthly recap (Recap.lua).
         if Z.Recap then Z.Recap.OnEncounter(event,...)end
+        if Z.Attendance then pcall(Z.Attendance.OnEncounter,event,...)end
     elseif event=="CHAT_MSG_COMBAT_HOSTILE_DEATH"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnHostileDeath((...))end
     elseif event=="PLAYER_REGEN_DISABLED"then if Z.RealmTicker then Z.RealmTicker.OnCombat()end
     elseif event=="CHAT_MSG_SAY"or event=="CHAT_MSG_YELL"then if Z.CrossFaction then pcall(Z.CrossFaction.OnChat,event,...)end
@@ -867,6 +870,7 @@ local quarterSteps={
     {"MaterialPlanner",function()Z.MaterialPlanner.Tick()end},
     {"ScheduledMesh",function()Z.ScheduledMesh.Tick()end},
     {"ScheduledGroups",function()Z.ScheduledGroups.Tick()end},
+    {"Attendance",function()if Z.Attendance then Z.Attendance.Tick()end end},
     {"ActivityParty",function()Z.ActivityParty.Tick()end},
     {"QuestMesh",function()Z.QuestMesh.Tick()end},
     {"CommunityMap",function()Z.CommunityMap.Tick()end},
@@ -895,6 +899,7 @@ end
 local function tickSecond()
     if Z.Social and Z.Social.GuildTick then Z.Social.GuildTick()end
     if Z.UI and Z.UI.RefreshTimed then Z.UI.RefreshTimed(A.Clock())end
+    if Z.UI and Z.UI.TickRaidNight then pcall(Z.UI.TickRaidNight,A.Clock())end
     if Z.CrossFaction then pcall(function()Z.CrossFaction.Tick()end)end
     if Z.ChannelBeacon then pcall(Z.ChannelBeacon.Tick)end
 end

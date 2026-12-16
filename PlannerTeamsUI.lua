@@ -4,7 +4,7 @@ local Z,L,A,S,P,U=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,
 local K,T=Z.Kit,Z.Theme
 local H
 local ROLES={'TANK','HEALER','DAMAGER'}
-local VIEWS={appointments=true,teams=true}
+local VIEWS={appointments=true,teams=true,raidnight=true,attendance=true}
 local function tr(v)return Z.T(v)end
 local function trim(v)return(v or''):match('^%s*(.-)%s*$')or''end
 -- A name without a realm belongs to the realm of the player.
@@ -21,9 +21,11 @@ local function kindLabel(kind)return tr(kind=='SUB'and'Substitute'or'Core')end
 -- View switch
 -- ---------------------------------------------------------------------------------------------
 local function applyView()
-    local teams=U.plannerView=='teams'
-    if U.scheduledFrame then U.scheduledFrame:SetShown(not teams)end
-    if U.plannerTeamsFrame then U.plannerTeamsFrame:SetShown(teams)end
+    local view=U.plannerView
+    if U.scheduledFrame then U.scheduledFrame:SetShown(view=='appointments')end
+    if U.plannerTeamsFrame then U.plannerTeamsFrame:SetShown(view=='teams')end
+    if U.raidNightFrame then U.raidNightFrame:SetShown(view=='raidnight')end
+    if U.attendanceFrame then U.attendanceFrame:SetShown(view=='attendance')end
     if U.plannerTabs then U.plannerTabs:Select(U.plannerView)end
 end
 function U.SetPlannerView(view)
@@ -243,8 +245,10 @@ function U.CreatePlannerTeams(page,helpers)
         local event=ownEvent();if not U.plannerTeam or not event then return end
         local added,left=P.FromEvent(U.plannerTeam,event.id);U.Message(groupResult(added,left));refreshAll()
     end)
-    U.plannerTabs=K.Segmented(page,{{key='appointments',label=tr('Appointments')},{key='teams',label=tr('Teams')}},function(key)U.SetPlannerView(key)end)
+    U.plannerTabs=K.Segmented(page,{{key='appointments',label=tr('Appointments')},{key='teams',label=tr('Teams')},{key='raidnight',label=tr('Raid night')},{key='attendance',label=tr('Attendance')}},function(key)U.SetPlannerView(key)end)
     U.plannerTabs:SetSegmentWidth(120);U.plannerTabs:ClearAllPoints();U.plannerTabs:SetPoint('TOPLEFT',0,0);U.plannerTabs.zenialOwnLayout=true
     buildConfirm();buildTeamName();buildPerson()
+    if U.CreateRaidNight then U.CreateRaidNight(page,helpers)end
+    if U.CreateAttendance then U.CreateAttendance(page,helpers)end
     applyView()
 end

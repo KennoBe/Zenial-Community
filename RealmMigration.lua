@@ -139,6 +139,8 @@ function Z.MigrateSurnameRealms(root,me,account)
                 if type(plan)=="table"and type(plan.order)=="table"and map(plan.order.peer)~=plan.order.peer then ensure();plan.order.peer=map(plan.order.peer)end
             end
             if type(profile.tradeStore)=="table"then for _,seen in pairs(type(profile.tradeStore.alertsSeen)=="table"and profile.tradeStore.alertsSeen or{})do tokens(seen,ensure)end end
+            -- The raid nights of the organizer (Attendance.lua) name people by their keys.
+            if type(profile.attendance)=="table"then for _,night in pairs(type(profile.attendance.nights)=="table"and profile.attendance.nights or{})do if type(night)=="table"then keys(night.people,ensure)end end end
             local groups=profile.scheduledGroups
             if type(groups)=="table"then
                 for _,event in pairs(type(groups.owned)=="table"and groups.owned or{})do

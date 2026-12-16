@@ -70,10 +70,12 @@ local function pendingInvite(r,key)
     if Z.Logic.Count(U.activityInvitePending)>=256 and oldest then U.activityInvitePending[oldest]=nil end
     U.activityInvitePending[r.key..':'..key]=now+30
 end
-function U.InviteConfirmedParticipants(all)
-    local r=current();local e=r and r.own and r.kind=='EVENT'and S.GetOwned(r.id);if not e then return end
+-- Invites the confirmed people of an own event; shared by the event dialog and the raid night. token is the key of the activity
+-- (EVENT:<owner>:<id>), which also keys the "invitation sent" marks; selection names the one person to invite when all is false.
+function U.InviteEventPeople(token,e,all,selection,done)
+    local r={key=token}
     local keys={};if all then for key,p in pairs(e.participants)do if p.state=='CONFIRMED'then keys[#keys+1]={key=key,revision=p.revision}end end
-    elseif U.activityParticipantKey then keys[1]={key=U.activityParticipantKey,revision=U.activityParticipantRevision}end
+    elseif selection.participantKey then keys[1]={key=selection.participantKey,revision=selection.participantRevision}end
     table.sort(keys,function(a,b)return a.key<b.key end)
     local sent,failed,skipped,last=0,0,0,nil
     -- A group holds 5, a raid 40: more confirmed players than free places are not invited at all.
@@ -88,7 +90,7 @@ function U.InviteConfirmedParticipants(all)
         end
     end
     -- Confirmed entries (players without an application): same limits, one click each.
-    local entries={};if e.places then if all then entries=S.ConfirmedPlaces(e)elseif U.activityPlaceKey then local _,pl=S.FindPlace(e,U.activityPlaceKey);if pl and pl.state=='CONFIRMED'then entries[1]={key=U.activityPlaceKey,place=pl}end end end
+    local entries={};if e.places then if all then entries=S.ConfirmedPlaces(e)elseif selection.placeKey then local _,pl=S.FindPlace(e,selection.placeKey);if pl and pl.state=='CONFIRMED'then entries[1]={key=selection.placeKey,place=pl}end end end
     for _,entry in ipairs(entries)do
         if e.status=='OPEN'and e.endsAt>A.Now()and not A.GroupMembers()[entry.key]then
             if all and sent>=free then skipped=skipped+1
@@ -103,7 +105,16 @@ function U.InviteConfirmedParticipants(all)
     if all and not state.canInvite then text=tr('You do not have permission to invite.')
     elseif skipped>0 then text=text..' '..(raid and tr('The raid is full.')or Z.T('Only %d free places. Convert the group to a raid to invite more.',free))end
     U.Message(text)
-    U.RefreshActivityDetails()
+    if done then done()end
+end
+function U.InviteConfirmedParticipants(all)
+    local r=current();local e=r and r.own and r.kind=='EVENT'and S.GetOwned(r.id);if not e then return end
+    U.InviteEventPeople(r.key,e,all,{participantKey=U.activityParticipantKey,participantRevision=U.activityParticipantRevision,placeKey=U.activityPlaceKey},U.RefreshActivityDetails)
+end
+-- The raid night invites all confirmed people of its event the same way.
+function U.InviteRaidNight(eventID)
+    local e=eventID and S.GetOwned(eventID);if not e then return end
+    U.InviteEventPeople('EVENT:'..Z.me.key..':'..eventID,e,true,{},U.RefreshRaidNight)
 end
 function U.LayoutActivityDetails(r,infoHeight,peopleHeight)
     local own=r and r.own;local controls=r and not own and(r.kind=='EVENT'or r.kind=='LIVE'or r.kind=='QUEST')

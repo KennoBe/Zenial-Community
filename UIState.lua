@@ -10,7 +10,7 @@ local SUBVIEWS={
     profile={public=true,characters=true,display=true,network=true},
     rivalry={overview=true,rivals=true},
     guild={overview=true,members=true,appointments=true,activity=true,help=true},
-    planner={appointments=true,teams=true},
+    planner={appointments=true,teams=true,raidnight=true,attendance=true},
 }
 local DEFAULT_SUBVIEW={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview",planner="appointments"}
 local function text(v,max)return type(v)=="string"and#v<=max and not v:find("[%z\1-\31\127|]")and v or""end

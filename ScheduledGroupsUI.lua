@@ -171,6 +171,8 @@ function U.RefreshScheduledGroups()
     if not U.scheduledFrame then return end
     -- The Teams view of the planner has its own page content.
     if U.plannerView=='teams'and U.RefreshPlannerTeams then U.RefreshPlannerTeams();return end
+    if U.plannerView=='raidnight'and U.RefreshRaidNight then U.RefreshRaidNight();return end
+    if U.plannerView=='attendance'and U.RefreshAttendance then U.RefreshAttendance();return end
     local source=S.List(U.scheduledArchive:GetChecked());local filter=U.scheduledFilter:GetText();local data={};local visibleSelection=false
     for _,e in ipairs(source)do if e.status~='DRAFT'and(filter=='ALL_EVENTS'or filter=='MY_EVENTS'and e.ownerKey==Z.me.key or filter=='MY_APPLICATIONS'and applied(e)or filter=='GUILD_EVENTS'and e.scope=='GUILD')then
         data[#data+1]=e;if e.ownerKey==U.scheduledOwner and e.id==U.scheduledID then visibleSelection=true end

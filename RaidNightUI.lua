@@ -1,0 +1,299 @@
+-- Planner page, views "Raid night" and "Attendance": the raid night of an own event (who is there, who is missing, begin and end)
+-- and the attendance of the last weeks. Everything here is read from Attendance.lua and stays on this character.
+local Z,L,A,S,V,U=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups,ZenialCommunity.Attendance,ZenialCommunity.UI
+local K,T,ST=Z.Kit,Z.Theme,Z.ScheduleTime
+local H
+local ROLE_ORDER={TANK=1,HEALER=2,DAMAGER=3}
+local ROLES={'TANK','HEALER','DAMAGER'}
+local STATUS={PRESENT='Present',LATE='Late',LEFT='Left early',LATE_LEFT='Late, left early',ABSENT='Missing',EXCUSED='Excused',DECLINED='Declined'}
+local function tr(v)return Z.T(v)end
+local function role(value)return value and Z.Locale.Role(value)or nil end
+local function coloredName(name,classFile)
+    if U.ColoredName then return U.ColoredName(name,classFile)end
+    return K.Paint('text',name)
+end
+-- Local time, short.
+local function shortDate(at)
+    local c=ST.Local(at)or ST.UTC(at);if not c then return tr('Unknown')end
+    if Z.Locale.isGerman then return string.format('%02d.%02d.%04d %02d:%02d',c.day,c.month,c.year,c.hour,c.min)end
+    return string.format('%04d-%02d-%02d %02d:%02d',c.year,c.month,c.day,c.hour,c.min)
+end
+local function span(seconds)
+    seconds=math.max(0,seconds);local h,m=math.floor(seconds/3600),math.floor(seconds%3600/60)
+    if h>0 then return Z.T('%d h %02d min',h,m)end
+    return Z.T('%d min',math.max(1,m))
+end
+local function activityName(activity)return U.ActivityName and U.ActivityName(activity)or activity end
+
+-- ---------------------------------------------------------------------------------------------
+-- Raid night
+-- ---------------------------------------------------------------------------------------------
+-- The shown night: a saved one, or the plan of an own event that has not begun.
+local function model()
+    local id=U.raidNightID;if not id then return nil end
+    local night=V.Get(id);local e=S.GetOwned(id)
+    if night then return night,e,night.finish and'END'or'RUN'end
+    if e and e.ownerKey==Z.me.key then return V.Preview(e),e,'PRE'end
+end
+local function optionLabel(id)
+    local night=V.Get(id);local e=S.GetOwned(id)
+    if night then return activityName(night.activity)..' · '..shortDate(night.startsAt)end
+    if e then return activityName(e.activity)..' · '..shortDate(e.startsAt)end
+    return tostring(id)
+end
+-- Running night, then the events of the next day, then the saved nights (newest first).
+local function choices()
+    local ids,seen={},{}
+    local running=V.Running();if running then ids[1]=running.eventID;seen[running.eventID]=true end
+    for _,e in ipairs(V.Upcoming(A.Now()))do if not seen[e.id]then ids[#ids+1]=e.id;seen[e.id]=true end end
+    for _,n in ipairs(V.List())do if not seen[n.eventID]then ids[#ids+1]=n.eventID;seen[n.eventID]=true end end
+    return ids
+end
+local function planned(p)return p.plan=='CONFIRMED'or p.plan=='RESERVED'end
+local function sortPeople(list)
+    table.sort(list,function(a,b)
+        local ra,rb=ROLE_ORDER[a.p.role]or 9,ROLE_ORDER[b.p.role]or 9
+        if ra~=rb then return ra<rb end
+        local x,y=string.lower(a.p.name),string.lower(b.p.name)
+        if x~=y then return x<y end
+        return a.key<b.key
+    end)
+end
+-- Only what the heading of the group does not say already: before the raid the state of the plan, then late, left early, excused.
+local function statusText(night,p,mode)
+    local code,late=V.Rate(night,p);local parts={}
+    if mode=='PRE'then if planned(p)then parts[1]=S.StateLabel(p.plan)end
+    elseif mode=='RUN'then if p.first and late then parts[1]=tr('Late')end
+    elseif code and code~='PRESENT'and code~='ABSENT'and code~='DECLINED'then parts[1]=tr(STATUS[code])end
+    if p.set then parts[#parts+1]=tr('corrected')end
+    return parts
+end
+-- The people of the shown night in the five groups; each group is a heading and its rows.
+local function buildRows(night,mode)
+    local groups={MISSING={},HERE={},SUBS={},NOPLAN={},DECLINED={}}
+    for key,p in pairs(night.people)do
+        local group
+        local code=p.set and V.Rate(night,p) -- a corrected person stands where the correction puts him
+        if code then group=V.IsPresent(code)and'HERE'or code=='ABSENT'and'MISSING'or'DECLINED'
+        elseif p.lead or p.first and(planned(p)or p.plan=='DECLINED'or p.plan=='WITHDRAWN')then group='HERE'
+        elseif planned(p)then group='MISSING'
+        elseif p.plan=='WAITLIST'then group='SUBS'
+        elseif p.plan==nil then group='NOPLAN'
+        else group='DECLINED' end
+        local list=groups[group];list[#list+1]={key=key,p=p}
+    end
+    local order={{'MISSING',mode=='PRE'and'Planned'or'Missing'},{'HERE','Here'},{'SUBS','Substitutes and waitlist'},{'NOPLAN','Without sign-up'},{'DECLINED','Declined'}}
+    local items={}
+    for _,spec in ipairs(order)do
+        local list=groups[spec[1]]
+        if#list>0 then
+            sortPeople(list)
+            local head=tr(spec[2])..' · '..#list
+            items[#items+1]={text=head,flat=true,textInset=0,height=24,display=K.Paint('gold',head)}
+            for _,row in ipairs(list)do
+                local key,p=row.key,row.p
+                local parts={}
+                if p.role then parts[#parts+1]=role(p.role)end
+                if p.guest then parts[#parts+1]=tr('Guest')end
+                for _,part in ipairs(statusText(night,p,mode))do parts[#parts+1]=part end
+                if not p.first and(spec[1]=='MISSING'or spec[1]=='SUBS')and mode~='END'and Z.db.contacts[key]then parts[#parts+1]=tr(Z.IsOnline(key)and'Online'or'Offline')end
+                local line=table.concat(parts,' · ')
+                local text=p.name..(line~=''and' · '..line or'')
+                items[#items+1]={selected=key==U.raidNightPerson,text=text,height=26,
+                    display=coloredName(p.name,p.classFile)..(line~=''and K.Paint('dim',' · '..line)or''),
+                    click=function()U.raidNightPerson=key;U.RefreshRaidNight()end}
+            end
+        end
+    end
+    return items
+end
+-- "Tank 1/2 · Healer 2/2 · Damage 3/5": there / planned for each role.
+local function roleLine(night)
+    local here,plan={TANK=0,HEALER=0,DAMAGER=0},{TANK=0,HEALER=0,DAMAGER=0}
+    for _,p in pairs(night.people)do
+        local r=p.role
+        if r and plan[r]then
+            if planned(p)or p.lead then plan[r]=plan[r]+1 end
+            if p.first and not(p.plan=='DECLINED'or p.plan=='WITHDRAWN')then here[r]=here[r]+1 end
+        end
+    end
+    local out={};for _,r in ipairs(ROLES)do out[#out+1]=role(r)..' '..here[r]..'/'..plan[r]end
+    return tr('Here/planned')..': '..table.concat(out,' · ')
+end
+local function headerText(night,e,mode)
+    local lines={}
+    local now=A.Now();local state
+    if mode=='PRE'then state=now<night.startsAt and Z.T('Starts in %s',span(night.startsAt-now))or tr('Not begun')
+    elseif mode=='RUN'then state=Z.T('Running since %s',shortDate(night.begin))
+    else state=Z.T('Ended after %s',span(night.finish-night.begin))end
+    lines[1]=K.Paint('text',state)
+    lines[2]=K.Paint('textSoft',roleLine(night))
+    if mode~='PRE'then lines[3]=K.Paint('textSoft',Z.T('Bosses defeated: %d',#night.kills))end
+    return table.concat(lines,'\n')
+end
+local function bossTip(self)
+    local night=model();if not night or#night.kills==0 or not GameTooltip then return end
+    GameTooltip:SetOwner(self,'ANCHOR_BOTTOM')
+    for _,kill in ipairs(night.kills)do GameTooltip:AddLine(V.BossName(kill),1,0.9,0.7)end
+    GameTooltip:Show()
+end
+local function correctionOptions()return{'NONE','PRESENT','LATE','LEFT','ABSENT','EXCUSED'}end
+local function correctionLabel(value)
+    if value=='NONE'then return tr('Computed')end
+    return tr(STATUS[value]or'Unknown')
+end
+function U.RefreshRaidNight()
+    if not U.raidNightFrame then return end
+    local usable=V.store~=nil
+    local ids=usable and choices()or{}
+    -- Without a choice of the player the running night, then the next event, then the newest night is shown.
+    local valid=false;for _,id in ipairs(ids)do if id==U.raidNightID then valid=true end end
+    if not valid then U.raidNightChosen=false end
+    if not U.raidNightChosen then U.raidNightID=ids[1]end
+    local sig=table.concat(ids,'|')..'#'..(U.raidNightID or'')
+    if U.raidNightSig~=sig then U.raidNightSig=sig;U.raidNightSelector:SetOptions(ids,U.raidNightID)end
+    if U.raidNightSelector:GetText()~=(U.raidNightID or'')then U.raidNightSelector:SetText(U.raidNightID or'')end
+    local night,e,mode=model()
+    if U.raidNightPerson and(not night or not night.people[U.raidNightPerson])then U.raidNightPerson=nil end
+    local items={}
+    if night then
+        items=buildRows(night,mode)
+        U.raidNightHeader:SetText(headerText(night,e,mode))
+    else U.raidNightHeader:SetText('')end
+    U.SetEmptyHint(U.raidNightList,usable and(night and'Nobody planned yet.'or'No event in the next 24 hours.')or'Attendance data is unavailable. Data was preserved.')
+    H.rows(U.raidNightList,items,44)
+    -- Before and during: invite and begin or end; afterwards: correct and delete.
+    local open=mode=='PRE'or mode=='RUN'
+    U.raidNightInvite:SetShown(open);U.raidNightToggle:SetShown(open)
+    if open then
+        U.raidNightToggle:SetText(tr(mode=='RUN'and'End raid'or'Begin raid'))
+        U.raidNightToggle:SetEnabled(mode=='RUN'or V.CanBegin(night.eventID,true)==true)
+        U.raidNightInvite:SetEnabled(e~=nil and e.status=='OPEN')
+    end
+    H.showControl(U.raidNightCorrect,mode=='END')
+    U.raidNightDelete:SetShown(mode=='END');U.raidNightNew:SetShown(night==nil)
+    if mode=='END'then
+        local p=U.raidNightPerson and night.people[U.raidNightPerson]
+        U.raidNightCorrect:SetText(p and p.set or'NONE')
+        U.raidNightCorrect.button:SetEnabled(p~=nil)
+        U.raidNightDelete:SetEnabled(true)
+    end
+end
+local function toggle()
+    local night,e,mode=model();if not night then return end
+    local id=night.eventID
+    if mode=='RUN'then
+        U.PlannerConfirm(tr('End the raid night now?'),'End raid',function()
+            local ok,why=V.End(id);if not ok then U.Message(tr(why))end;U.RefreshRaidNight()
+        end)
+        return
+    end
+    local ok,why=V.Begin(id,'MANUAL')
+    if not ok then U.Message(tr(why))else U.raidNightChosen=true;U.raidNightID=id end
+    U.RefreshRaidNight()
+end
+function U.CreateRaidNight(page,helpers)
+    H=helpers;local label,button,list,selector=H.label,H.button,H.list,H.selector
+    local f=CreateFrame('Frame',nil,page);U.raidNightFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
+    U.raidNightChosen=false
+    U.raidNightSelector=selector(f,'Raid night',0,0,330,{},function(value)
+        U.raidNightID=value~=''and value or nil;U.raidNightChosen=true;U.raidNightPerson=nil;U.RefreshRaidNight()
+    end,optionLabel)
+    U.raidNightHeader=label(f,'',350,0,482,'GameFontHighlightSmall');U.raidNightHeader:SetHeight(64)
+    -- The bosses of the night show as a tooltip over the header.
+    local tip=CreateFrame('Frame',nil,f);U.raidNightTip=tip
+    tip:SetPoint('TOPLEFT',U.raidNightHeader,'TOPLEFT');tip:SetPoint('BOTTOMRIGHT',U.raidNightHeader,'BOTTOMRIGHT')
+    if tip.EnableMouse then tip:EnableMouse(true)end
+    tip:SetScript('OnEnter',bossTip);tip:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
+    U.raidNightList=list(f,0,-72,832,252)
+    U.raidNightCorrect=selector(f,'Correct status',0,-332,300,correctionOptions(),function(value)
+        local night=model();local key=U.raidNightPerson;if not night or not key then return end
+        V.SetStatus(night.eventID,key,value~='NONE'and value or nil);U.RefreshRaidNight()
+    end,correctionLabel)
+    U.raidNightInvite=button(f,tr('Invite all confirmed'),0,-349,270,function()
+        local night=model();if night and U.InviteRaidNight then U.InviteRaidNight(night.eventID)end
+    end,'primary')
+    U.raidNightToggle=button(f,tr('Begin raid'),282,-349,270,toggle)
+    U.raidNightDelete=button(f,tr('Delete raid night'),312,-349,270,function()
+        local night=model();if not night or not night.finish then return end
+        local id=night.eventID
+        U.PlannerConfirm(tr('Delete this raid night?'),'Delete',function()
+            V.Delete(id);U.raidNightPerson=nil;U.raidNightChosen=false;U.RefreshRaidNight()
+        end)
+    end,'danger')
+    U.raidNightNew=button(f,tr('New event'),700,-349,132,function()
+        U.scheduledScopeHint=nil;U.OpenActivityCreator();U.creatorWhen:SetText('PLANNED');U.ConfigureActivityCreator()
+    end)
+    f:Hide()
+end
+-- Every few seconds, only while the raid night is on screen.
+function U.TickRaidNight(clock)
+    if not U.raidNightFrame or not U.frame or not U.frame:IsShown()or U.page~=16 or U.plannerView~='raidnight'then return end
+    if clock<(U.raidNightNext or 0)then return end
+    U.raidNightNext=clock+5
+    U.RefreshRaidNight()
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Attendance
+-- ---------------------------------------------------------------------------------------------
+local function filterLabel(value)
+    if value=='ALL'then return tr('All')end
+    if value=='GUILD'then return tr('Guild')end
+    local team=Z.PlannerTeams and Z.PlannerTeams.Get(value)
+    if team then return team.name end
+    for _,t in ipairs(V.Teams())do if t.id==value then return t.name end end
+    return tr('Team')
+end
+function U.RefreshAttendance()
+    if not U.attendanceFrame then return end
+    local usable=V.store~=nil
+    local options={'ALL','GUILD'}
+    if usable then for _,t in ipairs(V.Teams())do options[#options+1]=t.id end end
+    local sig=table.concat(options,'|')
+    local current=U.attendanceFilter:GetText();if current==''then current='ALL'end
+    local valid=false;for _,o in ipairs(options)do if o==current then valid=true end end
+    if not valid then current='ALL' end
+    if U.attendanceSig~=sig then U.attendanceSig=sig;U.attendanceFilter:SetOptions(options,current)end
+    if U.attendanceFilter:GetText()~=current then U.attendanceFilter:SetText(current)end
+    local rows=usable and V.Overview(current,V.OVERVIEW_WEEKS)or{}
+    U.attendanceWho=U.attendanceWho and(function()for _,r in ipairs(rows)do if V.NameKey(r.key)==U.attendanceWho then return U.attendanceWho end end end)()or nil
+    local items={}
+    for _,r in ipairs(rows)do
+        local who=V.NameKey(r.key)
+        local percent=r.rate and r.rate..' %'or'–'
+        local parts={Z.T('%d of %d',r.present,r.nights),percent}
+        if r.late>0 then parts[#parts+1]=tr('Late')..': '..r.late end
+        if r.absent>0 then parts[#parts+1]=tr('Missing')..': '..r.absent end
+        if r.declined>0 then parts[#parts+1]=tr('Declined')..': '..r.declined end
+        local line=table.concat(parts,' · ')
+        items[#items+1]={selected=who==U.attendanceWho,text=r.name..'\n'..line,height=44,display=coloredName(r.name,r.classFile)..'\n'..K.Paint('dim',line),
+            click=function()U.attendanceWho=who;U.RefreshAttendance()end}
+    end
+    U.SetEmptyHint(U.attendanceList,usable and'No raid nights in the last weeks.'or'Attendance data is unavailable. Data was preserved.')
+    H.rows(U.attendanceList,items,44)
+    U.attendanceCount:SetText(Z.T('Last %d weeks',V.OVERVIEW_WEEKS))
+    local nights={}
+    local title=tr('Choose a person.')
+    if U.attendanceWho then
+        for _,r in ipairs(rows)do if V.NameKey(r.key)==U.attendanceWho then title=Z.T('%s · last nights',r.name)end end
+        for _,row in ipairs(V.PersonNights(U.attendanceWho,current,V.OVERVIEW_WEEKS,A.Now(),12))do
+            local text=shortDate(row.night.startsAt)..' · '..activityName(row.night.activity)..'\n'..tr(STATUS[row.code])
+            nights[#nights+1]={text=text,height=44,display=K.Lines(text)}
+        end
+    end
+    U.attendanceTitle:SetText(title)
+    U.SetEmptyHint(U.attendanceNights,U.attendanceWho and nil or'Choose a person.')
+    H.rows(U.attendanceNights,nights,44)
+end
+function U.CreateAttendance(page,helpers)
+    H=helpers;local label,list,selector=H.label,H.list,H.selector
+    local f=CreateFrame('Frame',nil,page);U.attendanceFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
+    U.attendanceFilter=selector(f,'Filter',0,0,300,{'ALL','GUILD'},function()U.attendanceWho=nil;U.RefreshAttendance()end,filterLabel)
+    U.attendanceFilter:SetText('ALL')
+    U.attendanceCount=label(f,'',320,-18,300,'GameFontNormal')
+    U.attendanceList=list(f,0,-52,540,340)
+    U.attendanceTitle=label(f,'',560,-52,272,'GameFontNormal');U.attendanceTitle:SetHeight(18)
+    U.attendanceNights=list(f,560,-76,272,316)
+    f:Hide()
+end

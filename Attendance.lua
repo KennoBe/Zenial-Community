@@ -1,0 +1,548 @@
+-- Raid night and attendance of the planner (step 4a). The client of the organizer holds the start, every boss kill and the end of
+-- an own event and rates who came. Kept only on this character (Z.db.attendance); nothing in here is ever sent, exported or shown to
+-- other players. A night lives on its own: it copies the plan of the event while it runs and stays when the event is cleaned up.
+local Z,L,A,S=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups
+local V={VERSION=1,WEEKS=26,MAX_NIGHTS=150,MAX_PEOPLE=80,MAX_KILLS=40,
+    EARLY=1800,MANUAL_EARLY=7200,LATE=600,LEFT=900,AWAY=1200,GRACE=3*3600,DUPLICATE=120,GAP=180,
+    IDLE=15,ACTIVE=60,ROSTER_GAP=5,OVERVIEW_WEEKS=8};Z.Attendance=V
+local DAY=86400
+local TIME_MAX=4102444799
+local PLANS={CONFIRMED=true,RESERVED=true,WAITLIST=true,DECLINED=true,WITHDRAWN=true}
+local SETS={PRESENT=true,LATE=true,LEFT=true,ABSENT=true,EXCUSED=true}
+local ROLES={TANK=true,HEALER=true,DAMAGER=true}
+local SCOPES={ALL=true,GUILD=true,TEAM=true}
+local PARTICIPANT_PLAN={CONFIRMED='CONFIRMED',WAITLIST='WAITLIST',REQUESTED='WAITLIST',DECLINED='DECLINED',WITHDRAWN='WITHDRAWN'}
+local function int(v,lo,hi)return L.Int(v,lo,hi)end
+local function classOK(v)return v==nil or type(v)=='string'and#v<=16 and v:match('^%u[%u_]*$')~=nil end
+local function count(t)local n=0;for _ in pairs(t or{})do n=n+1 end;return n end
+local function sortedKeys(t)local out={};for key in pairs(t)do if type(key)=='string'then out[#out+1]=key end end;table.sort(out);return out end
+local function inCombat()return A.Call(InCombatLockdown)==true end
+-- The name part of a player key ("realm@faction@name"): two spellings of a scope are one person.
+local function nameKey(key)return(key:match('^.*@(.*)$'))or key end
+V.NameKey=nameKey
+local function empty()return{version=V.VERSION,nights={}}end
+
+-- ---------------------------------------------------------------------------------------------
+-- Saved data: strict, entry by entry, never an error
+-- ---------------------------------------------------------------------------------------------
+local function cleanPerson(key,p)
+    if not L.ValidIdentityKey(key)or type(p)~='table'or not L.Text(p.name,113)then return nil end
+    if not classOK(p.classFile)or p.role~=nil and not ROLES[p.role]or p.plan~=nil and not PLANS[p.plan]or p.set~=nil and not SETS[p.set]then return nil end
+    local out={name=p.name,classFile=p.classFile,role=p.role,plan=p.plan,set=p.set}
+    if p.guest==true then out.guest=true elseif p.guest~=nil then return nil end
+    if p.lead==true then out.lead=true elseif p.lead~=nil then return nil end
+    if p.first~=nil then
+        if not int(p.first,1,TIME_MAX)or not int(p.last,p.first,TIME_MAX)then return nil end
+        out.first,out.last=p.first,p.last
+    elseif p.last~=nil then return nil end
+    local bosses=p.bosses or 0
+    if not int(bosses,0,V.MAX_KILLS)then return nil end
+    if bosses>0 then out.bosses=bosses end
+    return out
+end
+-- What goes first when a night would hold more than 80 people: the leader, then everybody seen or planned.
+local function keepOrder(key,p)
+    local rank=p.lead and 0 or p.first and 1 or(p.plan=='CONFIRMED'or p.plan=='RESERVED')and 2 or p.plan=='WAITLIST'and 3 or 4
+    return rank
+end
+local function cleanNight(id,n)
+    if type(n)~='table'or n.eventID~=id or not L.Text(id,32)or not L.Text(n.activity,64)then return nil end
+    if not int(n.startsAt,1,TIME_MAX)or not int(n.endsAt,n.startsAt,TIME_MAX)or not int(n.begin,1,TIME_MAX)then return nil end
+    if n.scope~=nil and not SCOPES[n.scope]or n.scopeGuild~=nil and not L.Text(n.scopeGuild,64)then return nil end
+    if n.teamID~=nil and not L.Text(n.teamID,32)or n.teamName~=nil and not L.Text(n.teamName,32)then return nil end
+    if n.finish~=nil and not int(n.finish,n.begin,TIME_MAX)then return nil end
+    if n.started~=nil and n.started~='AUTO'and n.started~='MANUAL'then return nil end
+    local ended=n.ended;if ended~=nil and ended~='AUTO'and ended~='MANUAL'then return nil end
+    if n.finish~=nil and ended==nil then ended='MANUAL'elseif n.finish==nil then ended=nil end
+    for _,field in ipairs({'inst','seen','out'})do if n[field]~=nil and not int(n[field],1,TIME_MAX)then return nil end end
+    local out={eventID=id,activity=n.activity,startsAt=n.startsAt,endsAt=n.endsAt,scope=n.scope,scopeGuild=n.scopeGuild,teamID=n.teamID,teamName=n.teamName,
+        begin=n.begin,finish=n.finish,started=n.started,ended=ended,inst=n.inst,seen=n.seen,out=n.out,kills={},people={}}
+    if type(n.kills)=='table'then
+        local list={}
+        for _,k in ipairs(n.kills)do
+            if type(k)=='table'and int(k.id,1,1000000)and int(k.t,1,TIME_MAX)and(k.n==nil or L.Text(k.n,40))then list[#list+1]={id=k.id,t=k.t,n=k.n}end
+        end
+        table.sort(list,function(a,b)if a.t~=b.t then return a.t<b.t end;return a.id<b.id end)
+        for i=1,math.min(#list,V.MAX_KILLS)do out.kills[i]=list[i]end
+    end
+    if type(n.people)=='table'then
+        local list={}
+        for _,key in ipairs(sortedKeys(n.people))do
+            local person=cleanPerson(key,n.people[key]);if person then list[#list+1]={key=key,p=person,rank=keepOrder(key,person)}end
+        end
+        table.sort(list,function(a,b)if a.rank~=b.rank then return a.rank<b.rank end;return a.key<b.key end)
+        for i=1,math.min(#list,V.MAX_PEOPLE)do out.people[list[i].key]=list[i].p end
+    end
+    return out
+end
+-- Weeks and number: the oldest nights fall away; a running night never does.
+local function prune(store,now)
+    local list={}
+    for id,n in pairs(store.nights)do list[#list+1]={id=id,n=n}end
+    if now and now>0 then
+        local cutoff=now-V.WEEKS*7*DAY
+        for _,row in ipairs(list)do if row.n.finish and row.n.begin<cutoff then store.nights[row.id]=nil end end
+    end
+    list={}
+    for id,n in pairs(store.nights)do list[#list+1]={id=id,n=n}end
+    if #list>V.MAX_NIGHTS then
+        table.sort(list,function(a,b)
+            local ra,rb=a.n.finish==nil,b.n.finish==nil
+            if ra~=rb then return ra end
+            if a.n.begin~=b.n.begin then return a.n.begin>b.n.begin end
+            return a.id<b.id
+        end)
+        for i=V.MAX_NIGHTS+1,#list do store.nights[list[i].id]=nil end
+    end
+end
+-- A newer schema is left alone (nil); data that is no table at all is replaced.
+function V.Normalize(raw,now)
+    if raw==nil then return empty()end
+    if type(raw)~='table'then return empty(),'invalid'end
+    if raw.version~=V.VERSION then return nil,'unsupported'end
+    local out=empty()
+    if type(raw.nights)~='table'then return out,'invalid'end
+    local bad=false
+    for _,id in ipairs(sortedKeys(raw.nights))do
+        local night=cleanNight(id,raw.nights[id]);if night then out.nights[id]=night else bad=true end
+    end
+    for key in pairs(raw.nights)do if type(key)~='string'then bad=true end end
+    prune(out,now)
+    return out,bad and'invalid'or nil
+end
+function V.Initialize()
+    V.store,V.loadError=nil,nil
+    if not Z.db then return end
+    V.store,V.loadError=V.Normalize(Z.db.attendance,A.Now());if V.store then Z.db.attendance=V.store end
+    V.running,V.pending,V.nextTick,V.nextRoster=nil,false,0,0
+end
+local function usable()return V.store~=nil and A.Now()>0 end
+local function changed()if Z.MarkDirty then Z.MarkDirty('scheduled')end end
+function V.Get(eventID)return V.store and eventID and V.store.nights[eventID]or nil end
+-- The running night (not finished). A saved count of more than one is an old error: the newest wins.
+function V.Running()
+    local store=V.store;if not store then return nil end
+    local cached=V.running and store.nights[V.running]
+    if cached and not cached.finish then return cached end
+    local best
+    for _,n in pairs(store.nights)do if not n.finish and(not best or n.begin>best.begin)then best=n end end
+    V.running=best and best.eventID or nil
+    return best
+end
+function V.List()
+    local out={}
+    for _,n in pairs(V.store and V.store.nights or{})do out[#out+1]=n end
+    table.sort(out,function(a,b)if a.begin~=b.begin then return a.begin>b.begin end;return a.eventID>b.eventID end)
+    return out
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- The plan of the event and the people of the group
+-- ---------------------------------------------------------------------------------------------
+local function nameFromKey(key)
+    return(nameKey(key):gsub('(%a)([%w]*)',function(a,b)return a:upper()..b end))
+end
+local function peerClass(key)
+    local peer=Z.db and Z.db.peers and Z.db.peers[key];local class=peer and type(peer.presence)=='table'and peer.presence.classFile
+    return classOK(class)and class or nil
+end
+-- key -> {plan,role,name,classFile,guest} for everybody the event holds (the organizer is not among them).
+local function planFor(e)
+    local plans,me={},Z.me and Z.me.key
+    for key,p in pairs(e.places or{})do
+        if key~=me and type(p)=='table'and PLANS[p.state]then
+            plans[key]={plan=p.state,role=ROLES[p.role]and p.role or nil,name=p.name,classFile=classOK(p.classFile)and p.classFile or nil,guest=p.from=='GUEST'or nil}
+        end
+    end
+    for key,p in pairs(e.participants or{})do
+        local plan=type(p)=='table'and PARTICIPANT_PLAN[p.state]
+        -- Signed off by a change of the event, not by himself: he has not cancelled.
+        if plan=='WITHDRAWN'and p.reason=='CHANGED'then plan='WAITLIST'end
+        if plan and key~=me then
+            local contact=Z.db and Z.db.contacts and Z.db.contacts[key]
+            local name=contact and L.Text(contact.target,113)and contact.target or nameFromKey(key)
+            local at=key;for other in pairs(plans)do if nameKey(other)==nameKey(key)then at=other end end
+            local old=plans[at];plans[at]=nil
+            plans[key]={plan=plan,role=ROLES[p.role]and p.role or nil,name=old and old.name or name,classFile=peerClass(key)or old and old.classFile,guest=old and old.guest}
+        end
+    end
+    return plans
+end
+V.PlanFor=planFor
+local function index(night)local ix={};for key in pairs(night.people)do ix[nameKey(key)]=key end;return ix end
+-- Room for one more person: an unplanned or cancelled person nobody saw makes way.
+local function makeRoom(night)
+    if count(night.people)<V.MAX_PEOPLE then return true end
+    local victim,rank
+    for key,p in pairs(night.people)do
+        local r=keepOrder(key,p)
+        if r>=4 and(not victim or r>rank or r==rank and key>victim)then victim,rank=key,r end
+    end
+    if victim then night.people[victim]=nil;return true end
+    return false
+end
+-- Takes the plan of the event over: late cancellations and confirmations count until the end.
+function V.Sync(night,e)
+    e=e or S and S.GetOwned(night.eventID);if not e then return false end
+    local plans=planFor(e);local ix=index(night);local planned={}
+    for _,key in ipairs(sortedKeys(plans))do
+        local info=plans[key];local at=ix[nameKey(key)]or key;local p=night.people[at]
+        if not p and makeRoom(night)then
+            p={name=info.name,classFile=info.classFile,role=info.role};night.people[at]=p;ix[nameKey(at)]=at
+        end
+        if p then
+            planned[at]=true
+            p.plan,p.guest=info.plan,info.guest
+            if info.role then p.role=info.role end
+            if not p.classFile and info.classFile then p.classFile=info.classFile end
+            if not p.first and L.Text(info.name,113)then p.name=info.name end
+        end
+    end
+    for key,p in pairs(night.people)do
+        if p.lead then
+            local role=e.organizerRole;if ROLES[role]then p.role=role end
+        elseif not planned[key]then
+            p.plan,p.guest=nil,nil
+            if not p.first then night.people[key]=nil end
+        end
+    end
+    return true
+end
+-- Not stored: the planned people of an event that has not begun, in the shape of a night.
+function V.Preview(e)
+    local night={eventID=e.id,activity=e.activity,startsAt=e.startsAt,endsAt=e.endsAt,scope=e.scope,scopeGuild=e.scopeGuild,teamID=e.teamID,kills={},people={},preview=true}
+    local team=e.teamID and Z.PlannerTeams and Z.PlannerTeams.Get(e.teamID);if team then night.teamName=team.name end
+    V.Sync(night,e)
+    return night
+end
+local function instanceKind()
+    if type(GetInstanceInfo)~='function'then return nil end
+    local _,kind=A.Call(GetInstanceInfo);return kind
+end
+local function inGroup()return(A.Call(GetNumGroupMembers)or 0)>=2 end
+local function inRaidInstance()
+    local kind=instanceKind()
+    return(kind=='party'or kind=='raid')and inGroup()
+end
+V.InInstance=inRaidInstance
+-- Everybody of the group (the player first), with the connection state.
+local function readGroup()
+    local out,units={},{}
+    local total=A.Call(GetNumGroupMembers)or 0
+    if total>=2 then
+        if A.Call(IsInRaid)==true then for i=1,total do units[#units+1]='raid'..i end
+        else units[1]='player';for i=1,total-1 do units[#units+1]='party'..i end end
+    else units[1]='player' end
+    for _,unit in ipairs(units)do
+        local key,full,realm=A.UnitIdentity(unit)
+        if key and L.Text(full,113)then
+            local faction=A.Call(UnitFactionGroup,unit)or Z.me and Z.me.faction
+            local scoped=L.ScopeKey(full,realm,faction)or key
+            local _,class=A.Call(UnitClass,unit);local role=A.Call(UnitGroupRolesAssigned,unit)
+            local me=unit=='player'or Z.me and scoped==Z.me.key or false
+            out[#out+1]={key=me and Z.me and Z.me.key or scoped,name=full,classFile=classOK(class)and class or nil,role=ROLES[role]and role or nil,
+                connected=me or A.Call(UnitIsConnected,unit)~=false,me=me}
+        end
+    end
+    return out
+end
+V.ReadGroup=readGroup
+local function touch(night,ix,member,now,kill,lead)
+    local at=ix[nameKey(member.key)]or member.key;local p=night.people[at]
+    if not p then
+        if not makeRoom(night)then return end
+        p={name=member.name,classFile=member.classFile,role=member.role,lead=lead or nil};night.people[at]=p;ix[nameKey(at)]=at
+    end
+    if not p.classFile and member.classFile then p.classFile=member.classFile end
+    if not p.role and member.role then p.role=member.role end
+    if not p.first then p.first=now end
+    if now>(p.last or 0)then p.last=now end
+    if p.last<p.first then p.last=p.first end
+    if kill then p.bosses=math.min(V.MAX_KILLS,(p.bosses or 0)+1)end
+end
+-- Reads the group and marks everybody who is in it and connected. The player himself always counts.
+local function readInto(night,now,kill)
+    local e=S and S.GetOwned(night.eventID);if e and not night.finish then V.Sync(night,e)end
+    local ix=index(night);local sawMe=false
+    for _,member in ipairs(readGroup())do
+        if member.connected then
+            if member.me then sawMe=true end
+            touch(night,ix,member,now,kill,member.me)
+        end
+    end
+    if not sawMe and Z.me and Z.me.key and L.Text(Z.me.target,113)then
+        local _,class=A.Call(UnitClass,'player')
+        touch(night,ix,{key=Z.me.key,name=Z.me.target,classFile=classOK(class)and class or nil},now,kill,true)
+    end
+    local lead=night.people[Z.me and Z.me.key]or nil
+    if lead then lead.lead=true;if e and ROLES[e.organizerRole]then lead.role=e.organizerRole end end
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Begin and end
+-- ---------------------------------------------------------------------------------------------
+function V.CanBegin(eventID,manual)
+    if not usable()then return false,'Attendance data is unavailable. Data was preserved.'end
+    local e=eventID and S and S.GetOwned(eventID)
+    if not e or e.ownerKey~=Z.me.key or e.status~='OPEN'then return false,'This activity is no longer available.'end
+    local running=V.Running()
+    if running then return false,'A raid night is already running.'end
+    local night=V.store.nights[eventID]
+    if night and not(night.finish and night.ended=='AUTO')then return false,'This raid night is already over.'end
+    local now=A.Now()
+    if now<e.startsAt-(manual and V.MANUAL_EARLY or V.EARLY)then return false,'It is too early for this event.'end
+    if now>e.endsAt then return false,'This appointment has passed.'end
+    return true
+end
+function V.Begin(eventID,how)
+    local ok,why=V.CanBegin(eventID,how=='MANUAL')
+    if not ok then return false,why end
+    local e,now=S.GetOwned(eventID),A.Now()
+    local night=V.store.nights[eventID]
+    if night then night.finish,night.ended,night.out=nil,nil,nil
+    else
+        local team=e.teamID and Z.PlannerTeams and Z.PlannerTeams.Get(e.teamID)
+        local scope,guild;if e.scope=='GUILD'or e.scope=='TEAM'or e.scope=='ALL'then scope=e.scope;guild=e.scope=='GUILD'and L.Text(e.scopeGuild,64)and e.scopeGuild or nil end
+        night={eventID=eventID,activity=e.activity,startsAt=e.startsAt,endsAt=e.endsAt,scope=scope,scopeGuild=guild,
+            teamID=L.Text(e.teamID,32)and e.teamID or nil,teamName=team and L.Text(team.name,32)and team.name or nil,
+            begin=now,started=how=='AUTO'and'AUTO'or'MANUAL',kills={},people={}}
+        V.store.nights[eventID]=night
+    end
+    night.seen=now;if inRaidInstance()then night.inst=now end
+    V.running=eventID
+    readInto(night,now)
+    prune(V.store,now)
+    V.nextTick=A.Clock()+V.ACTIVE
+    changed()
+    return true,night
+end
+local function finishNight(night,finish,how)
+    local now=A.Now()
+    finish=math.max(night.begin,math.min(finish or now,math.max(now,night.begin)))
+    night.finish,night.ended,night.out=finish,how,nil
+    if V.running==night.eventID then V.running=nil end
+    V.pending=false;V.nextTick=A.Clock()+V.IDLE
+    prune(V.store,now)
+    changed()
+    return true
+end
+-- By hand: one last look at the group, then the end is now, or the moment the leader left the instance, if he is outside already.
+function V.End(eventID)
+    local night=V.Get(eventID)
+    if not night or night.finish then return false,'This raid night is already over.'end
+    local now=A.Now();if now<=0 then return false,'This raid night is already over.'end
+    readInto(night,now)
+    local outside=night.out and not inRaidInstance()and night.inst or nil
+    return finishNight(night,outside or now,'MANUAL')
+end
+function V.Delete(eventID)
+    local night=V.Get(eventID);if not night then return false end
+    V.store.nights[eventID]=nil;if V.running==eventID then V.running=nil end
+    changed();return true
+end
+-- A correction of the organizer goes before the computed rating; nil takes it back.
+function V.SetStatus(eventID,key,value)
+    local night=V.Get(eventID);local p=night and night.people[key]
+    if not p or value~=nil and not SETS[value]then return false end
+    p.set=value;changed();return true
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Rating (computed, never stored)
+-- ---------------------------------------------------------------------------------------------
+-- Returns the rating (PRESENT, LATE, LEFT, LATE_LEFT, ABSENT, EXCUSED, DECLINED or nil for "not listed") and the two flags.
+function V.Rate(night,p)
+    local set=p.set
+    if set=='PRESENT'then return'PRESENT',false,false end
+    if set=='LATE'then return'LATE',true,false end
+    if set=='LEFT'then return'LEFT',false,true end
+    if set=='ABSENT'then return'ABSENT',false,false end
+    if set=='EXCUSED'then return'EXCUSED',false,false end
+    if not p.first then
+        if p.plan=='CONFIRMED'or p.plan=='RESERVED'then return'ABSENT',false,false end
+        if p.plan=='DECLINED'or p.plan=='WITHDRAWN'then return'DECLINED',false,false end
+        return nil,false,false
+    end
+    local late=p.first>math.max(night.startsAt,night.begin or night.startsAt)+V.LATE
+    local left=night.finish~=nil and p.last<night.finish-V.LEFT
+    local code=late and left and'LATE_LEFT'or late and'LATE'or left and'LEFT'or'PRESENT'
+    return code,late,left
+end
+local function isPresent(code)return code=='PRESENT'or code=='LATE'or code=='LEFT'or code=='LATE_LEFT'end
+V.IsPresent=isPresent
+local function matches(night,filter)
+    if filter==nil or filter=='ALL'then return true end
+    if filter=='GUILD'then return night.scope=='GUILD'end
+    return night.teamID==filter
+end
+-- Counts only if somebody besides the organizer was seen.
+local function counted(night)
+    for _,p in pairs(night.people)do if not p.lead and p.first then return true end end
+    return false
+end
+-- The people of the last weeks: how often planned or there, there, late, missing, cancelled. Sorted by attendance, then name.
+function V.Overview(filter,weeks,now)
+    now=now or A.Now();weeks=weeks or V.OVERVIEW_WEEKS
+    local since=now-weeks*7*DAY;local by,rows={},{}
+    for _,id in ipairs(sortedKeys(V.store and V.store.nights or{}))do
+        local night=V.store.nights[id]
+        if night.finish and night.begin>=since and matches(night,filter)and counted(night)then
+            for _,key in ipairs(sortedKeys(night.people))do
+                local p=night.people[key]
+                if not p.lead then
+                    local code,late=V.Rate(night,p)
+                    if code then
+                        local who=nameKey(key);local row=by[who]
+                        if not row then row={key=key,name=p.name,classFile=p.classFile,nights=0,present=0,late=0,absent=0,declined=0};by[who]=row;rows[#rows+1]=row end
+                        row.key=key;if not row.classFile then row.classFile=p.classFile end
+                        row.nights=row.nights+1
+                        if isPresent(code)then row.present=row.present+1;if late then row.late=row.late+1 end
+                        elseif code=='ABSENT'then row.absent=row.absent+1
+                        else row.declined=row.declined+1 end
+                    end
+                end
+            end
+        end
+    end
+    for _,row in ipairs(rows)do
+        local base=row.present+row.absent
+        row.rate=base>0 and math.floor(row.present*100/base+0.5)or nil
+    end
+    table.sort(rows,function(a,b)
+        if(a.rate or-1)~=(b.rate or-1)then return(a.rate or-1)>(b.rate or-1)end
+        local x,y=string.lower(a.name),string.lower(b.name)
+        if x~=y then return x<y end
+        return a.key<b.key
+    end)
+    return rows
+end
+-- The last nights of one person in the same window (newest first): night, rating, flags.
+function V.PersonNights(key,filter,weeks,now,limit)
+    now=now or A.Now();weeks=weeks or V.OVERVIEW_WEEKS
+    local since=now-weeks*7*DAY;local who=nameKey(key or'');local out={}
+    for _,night in ipairs(V.List())do
+        if night.finish and night.begin>=since and matches(night,filter)and counted(night)then
+            for at,p in pairs(night.people)do
+                if nameKey(at)==who and not p.lead then
+                    local code,late,left=V.Rate(night,p);if code then out[#out+1]={night=night,code=code,late=late,left=left}end
+                end
+            end
+        end
+    end
+    while#out>(limit or 12)do out[#out]=nil end
+    return out
+end
+-- Teams of the saved nights (id, name), for the filter.
+function V.Teams()
+    local seen,out={},{}
+    for _,night in pairs(V.store and V.store.nights or{})do
+        if night.teamID and not seen[night.teamID]then seen[night.teamID]=true;out[#out+1]={id=night.teamID,name=night.teamName or night.teamID}end
+    end
+    table.sort(out,function(a,b)local x,y=string.lower(a.name),string.lower(b.name);if x~=y then return x<y end;return a.id<b.id end)
+    return out
+end
+-- Own open events that can be run tonight: the ones of the next 24 hours (or running) without a night, plus the running night.
+function V.Upcoming(now)
+    now=now or A.Now();local out={}
+    for id,e in pairs(S and S.store and S.store.owned or{})do
+        if e.status=='OPEN'and e.ownerKey==Z.me.key and e.endsAt>=now and e.startsAt<=now+DAY then
+            local night=V.store and V.store.nights[id]
+            if not night or not night.finish then out[#out+1]=e end
+        end
+    end
+    table.sort(out,function(a,b)
+        local ra,rb=V.Get(a.id)~=nil,V.Get(b.id)~=nil
+        if ra~=rb then return ra end
+        if a.startsAt~=b.startsAt then return a.startsAt<b.startsAt end
+        return a.id<b.id
+    end)
+    return out
+end
+function V.BossName(kill)
+    local data=Z.RealmTickerBosses;local boss=data and data.encounters and data.encounters[kill.id]
+    if boss then return Z.Locale.isGerman and boss.de or boss.en end
+    return kill.n or Z.T('Boss %d',kill.id)
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Events and tick
+-- ---------------------------------------------------------------------------------------------
+-- Boss kills: ENCOUNTER_END (success only) and BOSS_KILL; the second report of one kill is the same kill.
+function V.OnEncounter(event,...)
+    local night=V.Running();if not night or event~='ENCOUNTER_END'and event~='BOSS_KILL'then return false end
+    if type(issecretvalue)=='function'and not A.Safe(...)then return false end
+    local id,name,_,_,success=...
+    if event=='ENCOUNTER_END'and success~=1 then return false end
+    if not int(id,1,1000000)then return false end
+    local now=A.Now();if now<=0 then return false end
+    for _,k in ipairs(night.kills)do if k.id==id and math.abs(now-k.t)<V.DUPLICATE then return false end end
+    if#night.kills>=V.MAX_KILLS then return false end
+    night.kills[#night.kills+1]={id=id,t=now,n=type(name)=='string'and L.Text(name,40)and name or nil}
+    readInto(night,now,true)
+    return true
+end
+-- GROUP_ROSTER_UPDATE: a look at the group, at most every few seconds and never in combat.
+function V.OnRoster()
+    if not V.store then return false end
+    local night=V.Running();if not night then return false end
+    local clock=A.Clock()
+    if clock<(V.nextRoster or 0)or inCombat()then V.pending=true;return false end
+    V.nextRoster=clock+V.ROSTER_GAP;V.pending=false
+    local now=A.Now();if now<=0 then return false end
+    readInto(night,now);return true
+end
+-- A running night: the end rules, then a look at the group. Observation gaps (reload, crash) are not time spent outside.
+local function step(night,now)
+    local lastSeen=night.seen
+    local gapped=lastSeen~=nil and now-lastSeen>V.GAP
+    local window=night.endsAt+V.GRACE
+    if gapped and now>=window then return finishNight(night,night.inst or lastSeen or night.begin,'AUTO')end
+    if inRaidInstance()then night.inst=now;night.out=nil
+    elseif night.inst then
+        if not night.out or gapped then night.out=now end
+    end
+    night.seen=now
+    if now>=window then return finishNight(night,night.inst or lastSeen or night.begin,'AUTO')end
+    if night.out and now-night.out>=V.AWAY then return finishNight(night,night.inst,'AUTO')end
+    if inCombat()then V.pending=true else V.nextRoster=A.Clock()+V.ROSTER_GAP;readInto(night,now)end
+end
+-- From 30 minutes before the start: the leader is in a group in an instance with somebody planned. Most planned people in the
+-- group wins, then the nearest start.
+local function autoStart(now)
+    local candidates={}
+    for id,e in pairs(S and S.store and S.store.owned or{})do
+        if e.status=='OPEN'and e.ownerKey==Z.me.key and now>=e.startsAt-V.EARLY and now<=e.endsAt then
+            local night=V.store.nights[id]
+            if not night or night.finish and night.ended=='AUTO'then candidates[#candidates+1]=e end
+        end
+    end
+    if#candidates==0 or not inRaidInstance()then return false end
+    table.sort(candidates,function(a,b)return a.id<b.id end)
+    local here={};for _,member in ipairs(readGroup())do if not member.me and member.connected then here[nameKey(member.key)]=true end end
+    local best,bestCount
+    for _,e in ipairs(candidates)do
+        local n=0
+        for key,info in pairs(planFor(e))do
+            if(info.plan=='CONFIRMED'or info.plan=='RESERVED'or info.plan=='WAITLIST')and here[nameKey(key)]then n=n+1 end
+        end
+        if n>=1 and(not best or n>bestCount or n==bestCount and math.abs(e.startsAt-now)<math.abs(best.startsAt-now))then best,bestCount=e,n end
+    end
+    if best then return(V.Begin(best.id,'AUTO'))end
+    return false
+end
+-- Called every quarter second; outside a running night it costs one clock comparison, and a check every 15 seconds.
+function V.Tick()
+    if not V.store then return end
+    local clock=A.Clock()
+    if V.pending and clock>=(V.nextRoster or 0)and not inCombat()then
+        V.pending=false;V.nextRoster=clock+V.ROSTER_GAP
+        local night=V.Running();local now=A.Now();if night and now>0 then readInto(night,now)end
+    end
+    if clock<(V.nextTick or 0)then return end
+    local now=A.Now()
+    if now<=0 then V.nextTick=clock+V.IDLE;return end
+    local night=V.Running()
+    if not night then V.nextTick=clock+V.IDLE;autoStart(now);return end
+    V.nextTick=clock+V.ACTIVE
+    step(night,now)
+end
