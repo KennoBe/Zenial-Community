@@ -94,6 +94,7 @@ local ROUTES = {
     ['guild/members'] = r('guild', 'members', 15, 'guild', 'members'),
     ['guild/appointments'] = r('guild', 'appointments', 15, 'guild', 'appointments'),
     ['guild/activity'] = r('guild', 'activity', 15, 'guild', 'activity'),
+    ['guild/help'] = r('guild', 'help', 15, 'guild', 'help'),
 }
 local KNOWN_SECTIONS = {}
 for key in pairs(ROUTES) do

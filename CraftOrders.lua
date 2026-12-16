@@ -292,13 +292,20 @@ local function receiveCreate(sender,wire,account)
     if account then order.account,order.crafterTarget,order.crafter,order.requesterTarget=true,f[13],ownCharacter(f[13]),Z.db.contacts[key].target end
     setOrder(order);updateLock(order,true);sendStatus(order,opSeq,"OK");if Z.Notifications then Z.Notifications.Craft(order)end;if Z.MarkDirty then Z.MarkDirty("order")end;return true
 end
+-- The order of a guild member became COMPLETED at this character as the crafter: help for the weekly goal (once, the state
+-- cannot become COMPLETED again).
+local function countHelp(order)
+    local S,P=Z.Social,Z.GuildProgress
+    if not(S and P and P.OnHelp)or order.direction~="incoming"or order.account and order.crafter~=Z.me.key then return end
+    if S.InGuildList(order.peer)then pcall(P.OnHelp)end
+end
 local function receiveOperation(sender,wire)
     local f=Z.Network3.Unpack(wire);if not f or#f~=4 then return false end;local key=Z.ResolvePeerKey(sender);local order=key and O.Get(f[1],key,"incoming");if not order or order.direction~="incoming"or order.peer~=key then return false end;updateLock(order)
     local opSeq,expected=tonumber(f[2]),tonumber(f[3]);if not L.Int(opSeq,1,2147483646)or not L.Int(expected,0,2147483646)then return false end
     local old=opsOf(order)[order.key]or(order.lastOpSeq and{receivedSeq=order.lastOpSeq,result=order.lastOpResult});if old and old.receivedSeq and old.receivedSeq>=opSeq then sendStatus(order,opSeq,old.result);return true end
     if expected~=order.revision then opsOf(order)[order.key]={receivedSeq=opSeq,result="STALE"};order.lastOpSeq,order.lastOpResult=opSeq,"STALE";sendStatus(order,opSeq,"STALE");return true end
     local allowed,nextState=validTransition(order.state,f[4],"requester");if not allowed then opsOf(order)[order.key]={receivedSeq=opSeq,result="INVALID"};order.lastOpSeq,order.lastOpResult=opSeq,"INVALID";sendStatus(order,opSeq,"INVALID");return true end
-    order.state=nextState;order.revision=order.revision+1;order.operationSeq=opSeq;order.updatedAt=A.Now();opsOf(order)[order.key]={receivedSeq=opSeq,result="OK"};order.lastOpSeq,order.lastOpResult=opSeq,"OK";sendStatus(order,opSeq,"OK");rememberTerminal(order);if Z.Notifications then Z.Notifications.Craft(order)end;if Z.MarkDirty then Z.MarkDirty("order")end;return true
+    local was=order.state;order.state=nextState;order.revision=order.revision+1;order.operationSeq=opSeq;order.updatedAt=A.Now();opsOf(order)[order.key]={receivedSeq=opSeq,result="OK"};order.lastOpSeq,order.lastOpResult=opSeq,"OK";sendStatus(order,opSeq,"OK");rememberTerminal(order);if nextState=="COMPLETED"and was~="COMPLETED"then countHelp(order)end;if Z.Notifications then Z.Notifications.Craft(order)end;if Z.MarkDirty then Z.MarkDirty("order")end;return true
 end
 local function receiveStatus(sender,wire)
     local f=Z.Network3.Unpack(wire);if not f or#f~=6 then return false end;local key=Z.ResolvePeerKey(sender);local order=key and O.Get(f[1],key,"outgoing");if not order or order.direction~="outgoing"then return false end

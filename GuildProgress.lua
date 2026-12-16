@@ -30,7 +30,7 @@ P.TIERS={T={20,60,150},B={20,60,150},R={10,40,100},U={10,30,75},P={10,30,75},H={
 -- One character counts for at most half of gold, so a goal stays one of the guild.
 P.COUNT_MAX={};for index,kind in ipairs(KINDS)do P.COUNT_MAX[index]=math.ceil(P.TIERS[kind][3]/2)end
 P.TIER_XP={10,20,40} -- for every character that took part in the goal
-P.FIXED={"T","B"};P.ROTATION={"U","P","R"}
+P.FIXED={"T","B"};P.ROTATION={"U","P","R","H"}
 local WEEK=604800
 local BONUS=0;for _,v in ipairs(P.TIER_XP)do BONUS=BONUS+3*v end
 
