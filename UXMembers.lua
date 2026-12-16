@@ -713,7 +713,13 @@ local function refreshMemberDetail()
     if guild ~= '' then
         -- A rank belongs to the own roster or to the guild named in the direct profile, never to a newer guild name.
         local rank = (guild == s.guild or Z.Social.IsGuildMember(m.key)) and Z.Social.GuildRank(m.key)
-        lines[#lines + 1] = fact(tr('Guild') .. ':', rank and (guild .. ' (' .. rank .. ')') or guild)
+        local guildText = rank and (guild .. ' (' .. rank .. ')') or guild
+        -- The level of the guild comes with the direct profile (P2) and only belongs to the guild named in it.
+        local level = guild == s.guild and Z.ProfileExtras and Z.ProfileExtras.GuildLevelOf(m.key) or nil
+        if level then
+            guildText = guildText .. ' · ' .. Z.T('Guild level %d', level)
+        end
+        lines[#lines + 1] = fact(tr('Guild') .. ':', guildText)
     end
     for _, line in ipairs(professionLines(m, s, fact, actions)) do
         lines[#lines + 1] = line

@@ -9,6 +9,7 @@ local PAGE,TOP,SWITCH,GAP=15,38,130,12
 local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
 local VIEWS={'overview','members','appointments','activity'}
 local METRIC_ROW,ACTIVITY_ROW=40,48
+local MESSAGE_MIN,CARDS_MIN=58,100
 local function tr(s,...)return Z.T(s,...)end
 local function place(f,x,y,w,h)
     f:ClearAllPoints();f:SetPoint('TOPLEFT',x,y);if w then f:SetWidth(w)end;if h then f:SetHeight(h)end
@@ -366,6 +367,7 @@ local function buildOverview(page)
         local tile=K.StatTile(ov,{icon=spec.icon,label=tr(spec.label),value='0',height=64})
         tile:SetAction(function()U.SetGuildView(spec.go)end);U.guildTiles[spec.key]=tile
     end
+    if U.BuildGuildProgress then U.BuildGuildProgress(ov,H)end
     U.guildMessageCard=K.Card(ov,'surface')
     U.guildMessageCard.header=K.SectionHeader(U.guildMessageCard,tr('Guild message'));U.guildMessageCard.header:SetPoint('TOPLEFT',12,-10)
     U.guildMessage=K.Text(U.guildMessageCard,'','body','textSoft');U.guildMessage:SetPoint('TOPLEFT',14,-34);U.guildMessage:SetJustifyH('LEFT');U.guildMessage:SetJustifyV('TOP')
@@ -398,9 +400,16 @@ function U.LayoutGuildOverview()
     local tileWidth=math.floor((W-2*8)/3)
     for index,spec in ipairs(TILES)do place(U.guildTiles[spec.key],(index-1)*(tileWidth+8),-50,tileWidth,64)end
     local top=124
-    local messageHeight=math.max(60,math.min(110,math.floor((Hh-top-GAP)*0.38)))
+    -- Level card (its height follows the state), then the guild message and the two cards; the last two give way
+    -- when the window is small, the page never needs more than MIN_OVERVIEW.
+    local progressHeight=U.GuildProgressHeight and U.GuildProgressHeight()or 0
+    if progressHeight>0 and U.guildProgressCard then
+        place(U.guildProgressCard,0,-top,W,progressHeight);U.LayoutGuildProgress(W);top=top+progressHeight+GAP
+    end
+    local room=Hh-top-GAP
+    local messageHeight=math.max(MESSAGE_MIN,math.min(110,math.floor(room*0.3)))
     place(U.guildMessageCard,0,-top,W,messageHeight);U.guildMessageCard.header:SetWidth(W-24);U.guildMessage:SetWidth(W-28);U.guildMessage:SetHeight(messageHeight-40)
-    local cardTop=top+messageHeight+GAP;local cardHeight=math.max(90,Hh-cardTop)
+    local cardTop=top+messageHeight+GAP;local cardHeight=math.max(CARDS_MIN,Hh-cardTop)
     local cardWidth=math.floor((W-GAP)/2)
     place(U.guildNextCard,0,-cardTop,cardWidth,cardHeight);U.guildNextCard.header:SetWidth(cardWidth-24)
     place(U.guildNext,6,-34,cardWidth-12,64)
@@ -408,6 +417,7 @@ function U.LayoutGuildOverview()
 end
 local function fillOverview(info,dates)
     U.guildName:SetText(info.guild)
+    if U.FillGuildProgress then U.FillGuildProgress()end
     if info.loaded then
         local zenial,count=zenialByIdentity(info.revision),0
         for _,entry in ipairs(info.members)do if entry.id and zenial[entry.id]then count=count+1 end end
@@ -645,7 +655,7 @@ end
 function U.RefreshGuildPage()
     local page=U.guildPage;if not page then return end
     local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
-    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm)},'|')
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm)},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
     if U.guildMenu and U.guildView~='members'and U.guildMenu.popup:IsShown()then U.guildMenu.popup:Hide();U.Shared.openPopup=nil end

@@ -124,6 +124,8 @@ function L.ClassName(value,token)
 end
 -- Profile extras (build, raid lockouts, languages): a separate P1 record that follows the S3 profile, like the guild rank.
 -- Clients without it ignore the unknown kind; an S3 profile itself is unchanged.
+-- Guild level of the own guild (GuildProgress.lua): a separate P2 record, so P1 stays as older clients expect it.
+L.MAX_GUILD_LEVEL=25
 L.EXTRA_LANGUAGES={"de","en","fr","es","it","pt","ru","pl"}
 L.MAX_EXTRA_RAIDS=12
 local EXTRA_LANGUAGE_SET={};for _,code in ipairs(L.EXTRA_LANGUAGES)do EXTRA_LANGUAGE_SET[code]=true end
@@ -199,6 +201,10 @@ local function loadMemberPeer(p)
         end
     end
     peer.profileExtras=peer.profileExtras or(peer.data and L.CleanExtras(p.profileExtras))or nil
+    local gl=p.guildLevel
+    if peer.data and type(gl)=="table"and L.Text(gl.generation,32,true)and L.Int(gl.rev,1,2147483646)and L.Int(gl.level,1,L.MAX_GUILD_LEVEL)then
+        peer.guildLevel={generation=gl.generation,rev=gl.rev,level=gl.level}
+    end
     local gr=p.guildRank
     if peer.data and type(gr)=="table"and L.Text(gr.generation,32,true)and L.Int(gr.rev,1,2147483646)and L.Text(gr.rank,32)then
         peer.guildRank={generation=gr.generation,rev=gr.rev,rank=gr.rank}
@@ -400,6 +406,7 @@ function L.Encode(s)
         put(s.generation or "",s.rev,s.build and 1 or 0);if s.build then put(s.build[1],s.build[2],s.build[3]) end
         put(#(s.raids or{}));for _,r in ipairs(s.raids or{}) do put(r.map,r.difficulty,r.killed,r.total,r.expires) end
         put(#(s.langs or{}));for _,code in ipairs(s.langs or{}) do put(code) end
+    elseif s.kind=="P2" then put(s.generation or "",s.rev,s.guildLevel)
     elseif s.kind=="H1R" then put(s.enabled and 1 or 0,s.scope or "all",s.mapID or 0)
     elseif s.kind=="H1A" or s.kind=="H1D" or s.kind=="H1X" or s.kind=="H2D" then put(s.id)
     elseif s.kind=="H1J" then put(s.id,s.state)
@@ -456,6 +463,9 @@ function L.Decode(wire,now,historical)
         n=num(0,8);if not n then return nil end;local raw={};for i=1,n do raw[i]=str(8,true);if raw[i]==nil then return nil end end
         -- Codes this version does not know are dropped, not an error.
         s.langs=L.CleanLanguages(raw)
+    elseif s.kind=="P2" then
+        s.generation,s.rev,s.guildLevel=str(32,true),num(1,2147483646),num(1,L.MAX_GUILD_LEVEL)
+        if not (s.generation and s.rev and s.guildLevel) then return nil end
     elseif s.kind=="H1R" then local enabled=num(0,1);s.scope=str(4);s.mapID=num(0,1000000);if enabled==nil or (s.scope~="all" and s.scope~="zone") or not s.mapID then return nil end;s.enabled=enabled==1
     elseif s.kind=="H1A" or s.kind=="H1D" or s.kind=="H1X" or s.kind=="H2D" then s.id=str(32)
     elseif s.kind=="H1J" then s.id=str(32);s.state=str(9);if s.state~="coming" and s.state~="withdrawn" then return nil end
@@ -559,6 +569,7 @@ function L.Accept(d,key,s,now,wire)
     -- A rank belongs to one profile generation and only exists while the guild is shared.
     if peer.guildRank and(s.guild==""or peer.guildRank.generation~=(s.generation or""))then peer.guildRank=nil end
     if peer.profileExtras and peer.profileExtras.generation~=(s.generation or"")then peer.profileExtras=nil end
+    if peer.guildLevel and(s.guild==""or peer.guildLevel.generation~=(s.generation or""))then peer.guildLevel=nil end
     d.peers[key]=peer;return true
 end
 function L.ApplicationCounts(d,kind,id)
@@ -615,6 +626,11 @@ function L.Engine(d,me,io)
                 self:Queue(key,{kind="P1",generation=s.generation,rev=s.rev,raids={},langs={}},false,28,"P1:"..key);peer.extrasSent=nil
             end
         end
+        -- The guild level is its own record behind the profile (same gate as the guild name); nothing to say, nothing sent.
+        if id and not legacy and s.kind=="S3" and io.guildLevel then
+            local msg=io.guildLevel(s)
+            if msg then self:Queue(key,msg,false,27,"P2:"..key)end
+        end
         return id,err
     end
     local function partCount(key) return e.partCounts[key] or 0 end
@@ -666,6 +682,9 @@ function L.Engine(d,me,io)
         elseif s.kind=="P1" then
             local cur=peer.profileExtras
             if not(cur and cur.generation==s.generation and cur.rev>s.rev)then peer.profileExtras=L.CleanExtras(s);ui()end
+        elseif s.kind=="P2" then
+            local cur=peer.guildLevel
+            if not(cur and cur.generation==s.generation and cur.rev>s.rev)then peer.guildLevel={generation=s.generation,rev=s.rev,level=s.guildLevel};ui()end
         elseif s.kind=="Q3" then peer.profileRequested=true;self:QueueSnapshot(key,false)
         elseif s.kind=="Q" then peer.profileRequested=true;self:QueueSnapshot(key,true)
         elseif s.kind=="S3" or s.kind=="S" then if s.faction==me.faction then

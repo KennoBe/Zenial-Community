@@ -159,6 +159,7 @@ CompanionUI.lua
 GuildActivity.lua
 GuildProgress.lua
 GuildCalendarUI.lua
+GuildProgressUI.lua
 GuildUI.lua
 RecapPortrait.lua
 DeckUI.lua

@@ -12,7 +12,7 @@ local function inCombat()return A.Call(InCombatLockdown)==true end
 
 -- ===== Saved record =====
 -- Exactly the fields loadMemberPeer (Core.lua) reads; the decoded profile is rebuilt from the wire string.
-local PEER_FIELDS={"cap4","memberSeenAt","lastContact","reportedAt","received","wire","session","publicGuild","guildRank","profileExtras","location"}
+local PEER_FIELDS={"cap4","memberSeenAt","lastContact","reportedAt","received","wire","session","publicGuild","guildRank","profileExtras","guildLevel","location"}
 local function slimPeer(peer)
     if type(peer)~="table"then return peer end
     local out={}
