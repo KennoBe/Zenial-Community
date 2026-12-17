@@ -878,7 +878,7 @@ local function rows(view, items, height)
                 end
                 b.subtitle:ClearAllPoints()
                 b.subtitle:SetPoint('TOPLEFT', textLeft, item.iconTop and -23 or -19)
-                b.subtitle:SetWidth(view.width - textLeft - 8)
+                b.subtitle:SetWidth(view.width - textLeft - 8 - (item.action and (item.action.width or 70) + 8 or 0))
                 b.subtitle:SetHeight(14)
                 b.subtitle:SetWordWrap(false)
                 b.subtitle:SetText(item.subtitleDisplay or item.subtitle)
@@ -912,7 +912,22 @@ local function rows(view, items, height)
             end
             -- Reserve room for both badges, including when a row is recycled.
             local badges = (item.favorite and 1 or 0) + (item.sameGuild and 1 or 0)
-            b.text:SetWidth(view.width - textLeft - 8 - badges * 20)
+            b.text:SetWidth(view.width - textLeft - 8 - badges * 20 - (item.action and (item.action.width or 70) + 8 or 0))
+            -- Optional small button at the right end of the row: item.action = { text, width, click }.
+            if item.action then
+                if not b.zenialAction then
+                    b.zenialAction = T and T.Button(b, '', 70, 22, nil, 'secondary') or CreateFrame('Button', nil, b, 'UIPanelButtonTemplate')
+                end
+                local action = b.zenialAction
+                action:SetSize(item.action.width or 70, 22)
+                action:ClearAllPoints()
+                action:SetPoint('RIGHT', -8, 0)
+                action:SetText(item.action.text or '')
+                action:SetScript('OnClick', item.action.click or function() end)
+                action:Show()
+            elseif b.zenialAction then
+                b.zenialAction:Hide()
+            end
 
             if T then
                 -- Selection is an explicit item.selected flag set by the list producer, never inferred from colours.

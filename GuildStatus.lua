@@ -592,6 +592,8 @@ function GS.OnAddon(prefix,text,channel,sender)
 end
 
 -- Officer messages (own) -----------------------------------------------------------------------------------------------------------------
+-- Whether the own character holds the officer right (guild master or the rank flag); unknown = false.
+function GS.IsOfficer()return isOfficer(ownID())end
 -- Posts a message as an officer. Returns the id, or nil and a reason: "forbidden" (no officer right), "invalid" (text), "unavailable".
 function GS.PostNews(text)
     local t=cleanText(type(text)=="string"and text:match("^%s*(.-)%s*$")or nil)

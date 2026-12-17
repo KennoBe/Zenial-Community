@@ -10,6 +10,8 @@ local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
 local VIEWS={'overview','members','appointments','activity','help'}
 local METRIC_ROW,ACTIVITY_ROW=40,48
 local MESSAGE_MIN,CARDS_MIN=58,100
+local NEWS_HEAD,NEWS_ROW,NEWS_PAD,NEWS_ROWS,NEWS_SEND,NEWS_TITLE=32,22,4,3,80,150
+local NEWS_MIN=NEWS_HEAD+NEWS_ROW+NEWS_PAD
 local function tr(s,...)return Z.T(s,...)end
 local function place(f,x,y,w,h)
     f:ClearAllPoints();f:SetPoint('TOPLEFT',x,y);if w then f:SetWidth(w)end;if h then f:SetHeight(h)end
@@ -198,6 +200,26 @@ local function zenialByIdentity(revision)
     local own=Z.Social.KeyIdentity(Z.me.key);if own then map[own]=Z.me.key end
     zenialCache={key=key,db=Z.db,map=map};return map
 end
+-- States of the members reported through GuildStatus (version of ZENIAL), read once per revision.
+local statusCache
+local function statusInfo()
+    local GS=Z.GuildStatus;if not GS then return nil end
+    local rev=GS.Revision()
+    if statusCache and statusCache.rev==rev and statusCache.GS==GS then return statusCache end
+    local info={rev=rev,GS=GS,byId={},newest=GS.NewestRelease()}
+    for _,e in ipairs(GS.All())do info.byId[e.id]=e end
+    statusCache=info;return info
+end
+-- nil: no status; 'plain': a status without a version; 'current' / 'old' with the version.
+local function zenialState(id,status)
+    local e=id and status and status.byId[id];if not e then return nil end
+    local v=e.version;if not v then return'plain'end
+    if status.newest and status.GS.CompareVersion(v,status.newest)==-1 then return'old',v end
+    return'current',v
+end
+local function hasZenial(entry,zenial,status)
+    return entry.id~=nil and(zenial[entry.id]~=nil or zenialState(entry.id,status)~=nil)
+end
 local function roleOf(contact)
     local roles
     if contact==Z.me.key then roles=Z.db.roles
@@ -235,8 +257,9 @@ local function memberTooltip(entry,parts)
     return table.concat(lines,'\n'),lines
 end
 local onMemberClick
-local function memberItem(entry,zenial,now)
+local function memberItem(entry,zenial,now,status)
     local contact=entry.id and zenial[entry.id]
+    local state,version=zenialState(entry.id,status)
     local hex=entry.online and entry.classFile and T.ClassColorHex(entry.classFile)
     local display=hex and('|cff'..hex..entry.name..'|r')or K.Paint(entry.online and'text'or'dim',entry.name)
     local parts={}
@@ -249,17 +272,28 @@ local function memberItem(entry,zenial,now)
     end
     if not entry.level and not entry.classFile then parts[#parts+1]=tr('Details unknown')end
     if entry.rank then parts[#parts+1]=entry.rank end
-    if contact then
-        local role=roleOf(contact)
-        parts[#parts+1]=role and('ZENIAL · '..role)or'ZENIAL'
-    end
+    local zenialAt
+    if contact or state then
+        local role=contact and roleOf(contact)
+        local label='ZENIAL'..(version and' '..version or'')
+        if state=='old'then label=label..' · '..tr('outdated')end
+        parts[#parts+1]=role and(label..' · '..role)or label;zenialAt=#parts
+    else parts[#parts+1]=tr('No ZENIAL seen')end
     local tooltip,lines=memberTooltip(entry,parts)
     local row={}
     for index,part in ipairs(parts)do row[index]=part end
+    if state=='old'then row[zenialAt]=K.Paint('warning',parts[zenialAt])end
     if entry.zone then row[#row+1]=entry.zone end
     if entry.note then row[#row+1]='"'..shortNote(entry.note)..'"'end
     local info={entry=entry,contact=contact,own=isOwn(entry,contact),lines=lines}
-    return{text=entry.name,display=display,subtitle=table.concat(row,' · '),height=MEMBER_ROW,tooltip=tooltip,
+    local plain={};for index,part in ipairs(parts)do plain[index]=part end
+    if entry.zone then plain[#plain+1]=entry.zone end
+    if entry.note then plain[#plain+1]='"'..shortNote(entry.note)..'"'end
+    local GI=Z.GuildInvite
+    local action=GI and GI.CanInvite(entry,contact)and{text=tr('Invite'),width=70,click=function()
+        if GI.Invite(entry)then U.guildSig=nil;U.RefreshGuildPage()else U.Message(tr('Whisper is unavailable.'))end
+    end}or nil
+    return{text=entry.name,display=display,subtitle=table.concat(plain,' · '),subtitleDisplay=table.concat(row,' · '),action=action,height=MEMBER_ROW,tooltip=tooltip,
         icon=entry.classFile and T.ClassIcon(entry.classFile)or T.IconSpec('characters'),iconColor=not entry.classFile and'muted'or nil,iconSize=26,
         accent=entry.online and{T.PaletteColor('success')}or nil,member=info,
         click=function(self,button)onMemberClick(self,button,info)end}
@@ -269,10 +303,10 @@ end
 -- Only changes what the list shows; the roster itself and its cache stay as read.
 local LEVEL_OPTIONS={'ALL_LEVELS','LEVEL_MAX','LEVEL_1_19','LEVEL_20_39','LEVEL_40_59'}
 local LEVEL_RANGES={LEVEL_1_19={1,19},LEVEL_20_39={20,39},LEVEL_40_59={40,59}}
-local filter={query='',class='ALL_CLASSES',level='ALL_LEVELS',online=false,zenial=false}
+local filter={query='',class='ALL_CLASSES',level='ALL_LEVELS',online=false,zenial=false,noZenial=false,old=false}
 U.guildFilter=filter
 local function filterActive()
-    return filter.query~=''or filter.class~='ALL_CLASSES'or filter.level~='ALL_LEVELS'or filter.online or filter.zenial
+    return filter.query~=''or filter.class~='ALL_CLASSES'or filter.level~='ALL_LEVELS'or filter.online or filter.zenial or filter.noZenial or filter.old
 end
 local function maxLevel()
     local value=Z.Adapter.Call(GetMaxPlayerLevel)
@@ -284,11 +318,13 @@ local function levelMatches(level)
     if filter.level=='LEVEL_MAX'then return level>=maxLevel()end
     local range=LEVEL_RANGES[filter.level];return range==nil or level>=range[1]and level<=range[2]
 end
-local function memberMatches(entry,zenial)
+local function memberMatches(entry,zenial,status)
     if filter.online and not entry.online then return false end
     if filter.class~='ALL_CLASSES'and entry.classFile~=filter.class then return false end
     if not levelMatches(entry.level)then return false end
-    if filter.zenial and not(entry.id and zenial[entry.id])then return false end
+    if filter.zenial and not hasZenial(entry,zenial,status)then return false end
+    if filter.noZenial and hasZenial(entry,zenial,status)then return false end
+    if filter.old and zenialState(entry.id,status)~='old'then return false end
     if filter.query~=''then
         local query=filter.query
         local hit=false
@@ -302,9 +338,17 @@ end
 function U.SetGuildFilter(key,value)
     if filter[key]==nil then return end
     if key=='query'then value=tostring(value or''):gsub('^%s+',''):gsub('%s+$',''):lower()
-    elseif key=='online'or key=='zenial'then value=value==true end
+    elseif key=='online'or key=='zenial'or key=='noZenial'or key=='old'then value=value==true end
     if filter[key]==value then return end
     filter[key]=value;U.guildSig=nil
+    -- "Without ZENIAL" excludes the two others (nothing could match).
+    if value==true then
+        local off={zenial={'noZenial'},old={'noZenial'},noZenial={'zenial','old'}}
+        local boxes={zenial=U.guildZenialOnly,old=U.guildOldOnly,noZenial=U.guildNoZenial}
+        for _,other in ipairs(off[key]or{})do
+            if filter[other]then filter[other]=false;if boxes[other]then boxes[other]:SetChecked(false)end end
+        end
+    end
     if U.guildPage and U.guildPage:IsShown()then U.RefreshGuildPage()end
 end
 
@@ -380,6 +424,87 @@ local TILES={
     {key='answers',label='Open answers',icon='bell',go='appointments'},
 }
 local ANSWER_ROWS=3
+-- Officer messages (GuildStatus.lua) ---------------------------------------------------------------------------------
+-- The state is read once per revision and minute. Officers see the field and the cross; without messages and without the
+-- right the card stays away.
+local newsCache
+local function newsState()
+    local GS=Z.GuildStatus
+    if not(GS and Z.db and Z.Social)then return{list={},officer=false,shown=false}end
+    local key=table.concat({GS.Revision(),math.floor(Z.Adapter.Now()/60),Z.Social.GuildMembers().revision},'|')
+    if newsCache and newsCache.key==key and newsCache.GS==GS then return newsCache end
+    local list=GS.News();local officer=GS.IsOfficer()==true
+    newsCache={key=key,GS=GS,list=list,officer=officer,shown=officer or#list>0}
+    return newsCache
+end
+local function shortDate(at)
+    local ok,text=pcall(date,Z.Adapter.Call(GetLocale)=='deDE'and'%d.%m.'or'%m/%d',at)
+    return ok and text or''
+end
+local function newsError(why)
+    return tr(why=='forbidden'and'Only officers can write messages.'or why=='invalid'and'Enter up to 200 characters.'or'Messages are unavailable right now.')
+end
+local function sendNews()
+    local GS=Z.GuildStatus;if not GS then return end
+    local edit=U.guildNewsCard.edit
+    local id,why=GS.PostNews(edit:GetText())
+    if id then edit:SetText('');edit:ClearFocus();U.guildSig=nil;U.RefreshGuildPage()
+    elseif U.Message then U.Message(newsError(why))end
+end
+local function deleteNews(id)
+    local GS=Z.GuildStatus;if not(GS and id)then return end
+    local ok,why=GS.DeleteNews(id)
+    if not ok and U.Message then U.Message(newsError(why))end
+    U.guildSig=nil;U.RefreshGuildPage()
+end
+local function buildNews(ov,H)
+    local card=K.Card(ov,'surface');U.guildNewsCard=card
+    card.header=K.SectionHeader(card,tr('Officer messages'));card.header:SetPoint('TOPLEFT',12,-10)
+    card.edit=H.edit(card,'',0,0,200,200);card.edit.caption:Hide()
+    card.edit:SetScript('OnEnterPressed',function()sendNews()end)
+    card.send=H.button(card,'Send',0,0,NEWS_SEND,function()sendNews()end,'primary')
+    card.empty=oneLine(K.Text(card,tr('No messages.'),'body','dim'));card.empty:SetHeight(14);card.empty:SetJustifyH('LEFT')
+    card.rows={}
+    for index=1,NEWS_ROWS do
+        local row=CreateFrame('Button',nil,card);row:SetHeight(NEWS_ROW)
+        row.text=oneLine(K.Text(row,'','body','textSoft'));row.text:SetPoint('LEFT',6,0);row.text:SetPoint('RIGHT',-6,0);row.text:SetHeight(14);row.text:SetJustifyH('LEFT')
+        row.delete=K.IconButton(row,'close',18,function()deleteNews(row.newsId)end,tr('Delete message'))
+        row.delete:SetPoint('RIGHT',-2,0)
+        row:SetScript('OnEnter',function(self)
+            if self.full and GameTooltip and GameTooltip.SetOwner then GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:AddLine(self.full,1,.9,.7,true);GameTooltip:Show()end
+        end)
+        row:SetScript('OnLeave',function()if GameTooltip and GameTooltip.Hide then GameTooltip:Hide()end end)
+        card.rows[index]=row
+    end
+    if card.SetClipsChildren then card:SetClipsChildren(true)end
+    return card
+end
+-- Places the card (next to or under the guild message, as the height allows), the field, the rows and their texts.
+local function layoutNews(x,y,w,h)
+    local card=U.guildNewsCard;local news=newsState()
+    place(card,x,y,w,h);card.header:SetWidth(NEWS_TITLE)
+    local capacity=math.max(1,math.min(NEWS_ROWS,math.floor((h-NEWS_HEAD-NEWS_PAD)/NEWS_ROW)))
+    local officer=news.officer
+    card.edit:SetShown(officer);card.send:SetShown(officer)
+    if officer then
+        local fx=12+NEWS_TITLE+8
+        place(card.edit,fx,-4,math.max(60,w-12-NEWS_SEND-8-fx))
+        place(card.send,w-12-NEWS_SEND,-3,NEWS_SEND)
+    end
+    for index,row in ipairs(card.rows)do
+        local n=index<=capacity and news.list[index]or nil
+        row:SetShown(n~=nil)
+        if n then
+            place(row,8,-(NEWS_HEAD+(index-1)*NEWS_ROW),w-16,NEWS_ROW)
+            row.text:ClearAllPoints();row.text:SetPoint('LEFT',6,0);row.text:SetPoint('RIGHT',officer and-26 or-6,0)
+            row.newsId=n.id;row.delete:SetShown(officer)
+            row.text:SetText(K.Paint('dim',shortDate(n.at))..'  '..K.Paint('text',n.authorName)..'  '..n.text)
+            row.full=shortDate(n.at)..' · '..n.authorName..'\n'..n.text
+        end
+    end
+    card.empty:SetShown(#news.list==0);place(card.empty,14,-(NEWS_HEAD+4),w-28)
+    return capacity
+end
 local function buildOverview(page)
     local ov=CreateFrame('Frame',nil,page);U.guildOverview=ov
     U.guildName=oneLine(K.Text(ov,'','title'));U.guildName:SetHeight(22)
@@ -394,6 +519,7 @@ local function buildOverview(page)
     U.guildMessageCard.header=K.SectionHeader(U.guildMessageCard,tr('Guild message'));U.guildMessageCard.header:SetPoint('TOPLEFT',12,-10)
     U.guildMessage=K.Text(U.guildMessageCard,'','body','textSoft');U.guildMessage:SetPoint('TOPLEFT',14,-34);U.guildMessage:SetJustifyH('LEFT');U.guildMessage:SetJustifyV('TOP')
     if U.guildMessage.SetWordWrap then U.guildMessage:SetWordWrap(true)end
+    buildNews(ov,H)
     U.guildNextCard=K.Card(ov,'surface')
     U.guildNextCard.header=K.SectionHeader(U.guildNextCard,tr('Next appointment'));U.guildNextCard.header:SetPoint('TOPLEFT',12,-10)
     local nextRow=CreateFrame('Button',nil,U.guildNextCard);U.guildNext=nextRow
@@ -430,8 +556,26 @@ function U.LayoutGuildOverview()
     end
     local room=Hh-top-GAP
     local messageHeight=math.max(MESSAGE_MIN,math.min(110,math.floor(room*0.3)))
-    place(U.guildMessageCard,0,-top,W,messageHeight);U.guildMessageCard.header:SetWidth(W-24);U.guildMessage:SetWidth(W-28);U.guildMessage:SetHeight(messageHeight-40)
-    local cardTop=top+messageHeight+GAP;local cardHeight=math.max(CARDS_MIN,Hh-cardTop)
+    -- Officer messages: under the guild message when the cards below keep their minimum, else next to it in the same row.
+    local news=newsState();local want=news.shown and NEWS_HEAD+math.max(1,math.min(#news.list,NEWS_ROWS))*NEWS_ROW+NEWS_PAD or 0
+    local stacked,newsHeight=false,0
+    if want>0 then
+        local spare=Hh-top-MESSAGE_MIN-2*GAP-CARDS_MIN
+        if spare>=NEWS_MIN then
+            stacked,newsHeight=true,math.min(want,spare)
+            messageHeight=math.max(MESSAGE_MIN,math.min(messageHeight,Hh-top-2*GAP-newsHeight-CARDS_MIN))
+        else messageHeight=math.max(messageHeight,NEWS_MIN)end
+    end
+    local messageWidth=W;local cardTop=top+messageHeight+GAP
+    U.guildNewsCard:SetShown(want>0)
+    if want>0 and not stacked then
+        messageWidth=math.floor((W-GAP)*0.45)
+        layoutNews(messageWidth+GAP,-top,W-messageWidth-GAP,messageHeight)
+    elseif stacked then
+        layoutNews(0,-cardTop,W,newsHeight);cardTop=cardTop+newsHeight+GAP
+    end
+    place(U.guildMessageCard,0,-top,messageWidth,messageHeight);U.guildMessageCard.header:SetWidth(messageWidth-24);U.guildMessage:SetWidth(messageWidth-28);U.guildMessage:SetHeight(messageHeight-40)
+    local cardHeight=math.max(CARDS_MIN,Hh-cardTop)
     local cardWidth=math.floor((W-GAP)/2)
     place(U.guildNextCard,0,-cardTop,cardWidth,cardHeight);U.guildNextCard.header:SetWidth(cardWidth-24)
     place(U.guildNext,6,-34,cardWidth-12,64)
@@ -474,8 +618,9 @@ end
 local function fillMembers(info)
     local list=U.guildMemberList
     local items,zenial,now={},zenialByIdentity(info.revision),Z.Adapter.Now()
+    local status=statusInfo()
     for _,entry in ipairs(info.members)do
-        if memberMatches(entry,zenial)then items[#items+1]=memberItem(entry,zenial,now)end
+        if memberMatches(entry,zenial,status)then items[#items+1]=memberItem(entry,zenial,now,status)end
     end
     local filtered=filterActive()
     U.SetEmptyHint(list,not info.loaded and'The guild list is loading.'or filtered and#items==0 and'No members match.'or nil,'members')
@@ -665,6 +810,10 @@ local function fillActivity()
     U.SetEmptyHint(U.guildActivityList,chronicle and'No entries yet.'or'No activity yet.','bell')
     H.rows(U.guildActivityList,items,ACTIVITY_ROW)
 end
+-- GuildStatus reports a change (at most once a second): the page of the overview and the member list follow.
+function U.OnGuildStatusChanged()
+    if U.page==15 and U.guildPage and U.guildPage:IsVisible()and(U.guildView=='overview'or U.guildView=='members')and U.RefreshGuildPage then U.RefreshGuildPage()end
+end
 function U.OnGuildActivityChanged()
     if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.guildView=='activity'and U.RefreshGuildPage then U.guildSig=nil;U.RefreshGuildPage()end
 end
@@ -672,7 +821,7 @@ end
 -- Page ---------------------------------------------------------------------------------------------------------------
 -- Filter row above the member list: search, class, level and the two switches. Wide pages keep all in one row, narrower
 -- ones put the switches on a second row. Returns the top of the list.
-local FILTER_TOP,CLASS_W,LEVEL_W,CHECK_W,FIELD_GAP,WIDE=20,120,130,112,8,780
+local FILTER_TOP,CLASS_W,LEVEL_W,CHECK_W,FIELD_GAP,WIDE=20,120,130,112,8,900
 local function placeSelector(s,x,y,w)
     s:SetWidth(w);place(s.caption,x,y,w);place(s.button,x,y-17,w)
 end
@@ -681,18 +830,19 @@ local function placeCheck(c,x,y)
 end
 function U.LayoutGuildFilter(mw)
     local wide=mw>=WIDE
-    local fixed=CLASS_W+LEVEL_W+FIELD_GAP*2+(wide and 2*CHECK_W+FIELD_GAP*2 or 0)
+    local fixed=CLASS_W+LEVEL_W+FIELD_GAP*2+(wide and 4*CHECK_W+FIELD_GAP*4 or 0)
     local searchW=mw-fixed
     place(U.guildSearch.caption,0,-FILTER_TOP,searchW);place(U.guildSearch,0,-(FILTER_TOP+17),searchW)
     local x=searchW+FIELD_GAP
     placeSelector(U.guildClass,x,-FILTER_TOP,CLASS_W);x=x+CLASS_W+FIELD_GAP
     placeSelector(U.guildLevel,x,-FILTER_TOP,LEVEL_W);x=x+LEVEL_W+FIELD_GAP
     local rowY=-(FILTER_TOP+17)
+    local boxes={U.guildOnlineOnly,U.guildZenialOnly,U.guildNoZenial,U.guildOldOnly}
     if wide then
-        placeCheck(U.guildOnlineOnly,x,rowY);placeCheck(U.guildZenialOnly,x+CHECK_W+FIELD_GAP,rowY)
+        for index,box in ipairs(boxes)do placeCheck(box,x+(index-1)*(CHECK_W+FIELD_GAP),rowY)end
         return FILTER_TOP+17+24+8
     end
-    placeCheck(U.guildOnlineOnly,0,rowY-24-6);placeCheck(U.guildZenialOnly,CHECK_W+FIELD_GAP,rowY-24-6)
+    for index,box in ipairs(boxes)do placeCheck(box,(index-1)*(CHECK_W+FIELD_GAP),rowY-24-6)end
     return FILTER_TOP+17+24+6+24+6
 end
 function U.LayoutGuild()
@@ -738,7 +888,7 @@ end
 function U.RefreshGuildPage()
     local page=U.guildPage;if not page then return end
     local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
-    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm),Z.GuildHelp and Z.GuildHelp.rev or 0,tostring(U.guildHelpMode)},'|')
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm),Z.GuildHelp and Z.GuildHelp.rev or 0,tostring(U.guildHelpMode),Z.GuildStatus and Z.GuildStatus.Revision()or 0,Z.GuildInvite and Z.GuildInvite.rev or 0},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
     if U.guildMenu and U.guildView~='members'and U.guildMenu.popup:IsShown()then U.guildMenu.popup:Hide();U.Shared.openPopup=nil end
@@ -796,6 +946,8 @@ function U.CreateGuildPage(helpers)
     U.guildLevel:SetText('ALL_LEVELS')
     U.guildOnlineOnly=H.checkbox(U.guildMembers,tr('Only online'),0,-20,CHECK_W,function(self)U.SetGuildFilter('online',self:GetChecked()==true)end)
     U.guildZenialOnly=H.checkbox(U.guildMembers,tr('Only ZENIAL'),0,-20,CHECK_W,function(self)U.SetGuildFilter('zenial',self:GetChecked()==true)end)
+    U.guildNoZenial=H.checkbox(U.guildMembers,tr('Without ZENIAL'),0,-20,CHECK_W,function(self)U.SetGuildFilter('noZenial',self:GetChecked()==true)end)
+    U.guildOldOnly=H.checkbox(U.guildMembers,tr('Outdated'),0,-20,CHECK_W,function(self)U.SetGuildFilter('old',self:GetChecked()==true)end)
     U.guildMemberList=H.list(U.guildMembers,0,-22,600,300)
     -- Menu of a member (right click): the addon's usual selector list, opened by the click and anchored to the row.
     U.guildMenu=H.selector(U.guildMembers,'',0,0,170,{},menuChoice,function(value)return tr(MENU_LABELS[value]or value)end)

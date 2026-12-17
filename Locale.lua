@@ -2327,3 +2327,16 @@ DE["Attendance data is unavailable. Data was preserved."]="Anwesenheitsdaten sin
 DE["A raid night is already running."]="Es läuft schon ein Raidabend."
 DE["This raid night is already over."]="Dieser Raidabend ist schon beendet."
 DE["It is too early for this event."]="Für diesen Termin ist es noch zu früh."
+
+-- Guild: officer messages and ZENIAL status of the members
+DE["Officer messages"]="Offiziersnachrichten"
+DE["No messages."]="Keine Nachrichten."
+DE["Delete message"]="Nachricht löschen"
+DE["Only officers can write messages."]="Nur Offiziere können Nachrichten schreiben."
+DE["Enter up to 200 characters."]="Bis zu 200 Zeichen eingeben."
+DE["Messages are unavailable right now."]="Nachrichten sind gerade nicht verfügbar."
+DE["outdated"]="veraltet"
+DE["No ZENIAL seen"]="Kein ZENIAL gesehen"
+DE["Without ZENIAL"]="Ohne ZENIAL"
+DE["Outdated"]="Veraltet"
+DE["Hi! Our guild uses the ZENIAL Community addon for raids and planning. You can get it here: %s"]="Hallo! Unsere Gilde nutzt das Addon ZENIAL Community für Raids und Planung. Hier gibt es das: %s"
