@@ -13,7 +13,7 @@ local V = { crafterRows = {}, columns = 2 }
 U.CraftRecipe = V
 
 local WIDE, GAP = 960, 12 -- width from which materials and crafters stand side by side; gap between them
-local HEAD_TOP, HEAD_HEIGHT = 32, 64 -- as level 2
+local HEAD_TOP, HEAD_HEIGHT = 32, 92 -- head card: name, status, learn line, hint
 local MATERIAL_ROW, CRAFTER_ROW = 48, 54
 local CONTROLS_TOP, LIST_TOP, FOOT = 24, 76, 20 -- inside the material pane: controls row, list, one-line foot
 local STACK_MIN, STACK_MAX = 220, 300
@@ -43,7 +43,7 @@ end
 -- Data of the shown recipe
 -- ---------------------------------------------------------------------------------------------
 local function directoryRow(professionID, recipeID)
-    for _, row in ipairs(dir().Recipes(professionID, {})) do
+    for _, row in ipairs(dir().Recipes(professionID, { catalog = true })) do
         if row.id == recipeID then
             return row
         end
@@ -169,6 +169,17 @@ local function showSlotTooltip(slot)
     end
 end
 
+-- Tooltip of the recipe item that teaches the recipe.
+local function showLearnTooltip(frame)
+    local item = frame.recipeItem
+    if not item or item <= 0 or not GameTooltip or not GameTooltip.SetOwner or not GameTooltip.SetItemByID then
+        return
+    end
+    GameTooltip:SetOwner(frame, 'ANCHOR_RIGHT')
+    pcall(GameTooltip.SetItemByID, GameTooltip, item)
+    GameTooltip:Show()
+end
+
 -- Tooltip of a crafter: how old the list is and through whom it was reported.
 local function showCrafterTooltip(row)
     local c = row.crafter
@@ -284,6 +295,21 @@ function V.Create(parent, browser)
     V.name:SetPoint('TOPLEFT', 64, -13)
     V.status = K.Text(V.head, '', 'caption', 'textSoft')
     V.status:SetPoint('TOPLEFT', 64, -36)
+    V.learn = K.Text(V.head, '', 'caption', 'text')
+    V.learn:SetPoint('TOPLEFT', 64, -56)
+    V.learnHint = K.Text(V.head, '', 'caption', 'muted')
+    V.learnHint:SetPoint('TOPLEFT', 64, -73)
+    -- Hover area of the learn line: the tooltip of the recipe item.
+    V.learnHit = CreateFrame('Frame', nil, V.head)
+    V.learnHit:SetPoint('TOPLEFT', V.learn, 'TOPLEFT', 0, 0)
+    V.learnHit:SetSize(10, 16)
+    V.learnHit:EnableMouse(true)
+    V.learnHit:SetScript('OnEnter', showLearnTooltip)
+    V.learnHit:SetScript('OnLeave', function()
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end)
     -- Left: materials and the own characters.
     V.materialPane = CreateFrame('Frame', nil, parent)
     V.materialHeader = K.SectionHeader(V.materialPane, tr('Materials'))
@@ -354,7 +380,7 @@ function V:RefreshMaterials()
     local validCount = L.Int(crafts, 1, 100000)
     local saved = P.Get(st.planID)
     local result, reason
-    if not L.ValidRecipe(recipe) then
+    if st.nobody or not L.ValidRecipe(recipe) then
         reason = 'Recipe data is unavailable.'
     elseif not validCount then
         reason = 'Craft count must be 1 to 100000.'
@@ -395,7 +421,7 @@ function V:RefreshMaterials()
             or type(inventory.at) == 'number' and tr('Bags read at %s.', stamp(inventory.at))
             or tr('Bags read just now.')
     )
-    local usable = L.ValidRecipe(recipe) and validCount and true or false
+    local usable = not st.nobody and L.ValidRecipe(recipe) and validCount and true or false
     self.save:SetEnabled(usable)
     self.offers:SetEnabled(usable)
 end
@@ -430,6 +456,33 @@ function V:RenderCrafters()
     T.UpdateScroll(list)
 end
 
+-- "Learn: Trainer" or "Learn: [recipe item] from skill N" from the catalogue data; the item data comes from the client
+-- (requested once, the page redraws when it arrives).
+function V:RefreshLearn(professionID, recipeID)
+    local info = Z.CraftGrouping and Z.CraftGrouping.Info(professionID, recipeID)
+    self.learn:SetShown(info ~= nil)
+    self.learnHint:SetShown(info ~= nil)
+    self.learnHit:SetShown(info ~= nil)
+    if not info then
+        return
+    end
+    local item = info.recipeItem or 0
+    local text
+    if item > 0 then
+        local data = Z.CraftGrouping.ItemData(item)
+        local name = data and (data.link or data.name) or tr('Recipe')
+        text = (info.recipeRank or 0) > 0 and tr('Learn: %s from skill %d', name, info.recipeRank) or tr('Learn: %s', name)
+    else
+        text = tr('Learn: Trainer')
+    end
+    self.learn:SetText(text)
+    self.learnHint:SetText(tr('Locations in ZENIAL Companion under Recipes'))
+    self.learnHit.recipeItem = item
+    self.learnHit:SetWidth(math.max(10, math.min(self.learn:GetStringWidth() or 10, (self.head:GetWidth() or 300) - 76)))
+    oneLine(self.learn, (self.head:GetWidth() or 300) - 76, 14)
+    oneLine(self.learnHint, (self.head:GetWidth() or 300) - 76, 14)
+end
+
 function V:RefreshCrafters(professionID, recipeID)
     local items, own = {}, {}
     local known, reachable = 0, 0
@@ -451,7 +504,7 @@ function V:RefreshCrafters(professionID, recipeID)
         return string.lower(a.name) < string.lower(b.name)
     end)
     -- Recipe knowledge, reachability and stock are three states: this line names the first two, the material rows the third.
-    self.status:SetText(tr('Known by %d · %d reachable · %d offline', known, reachable, known - reachable))
+    self.status:SetText(known == 0 and tr('Nobody known') or tr('Known by %d · %d reachable · %d offline', known, reachable, known - reachable))
     self.crafterItems = items
     self.crafterHeader:SetCount(#items)
     self.crafterEmpty:SetShown(#items == 0)
@@ -530,6 +583,7 @@ function V:Refresh(width, height)
     local row = directoryRow(st.professionID, st.recipeID)
     local recipe, resolved = recipeOf(st.professionID, st.recipeID, row)
     st.recipe, st.resolved = recipe, resolved
+    st.nobody = row ~= nil and row.nobody == true
     self:Layout(width, height)
     self.name:SetText(recipe.name)
     local profession = dir().Professions()
@@ -545,6 +599,7 @@ function V:Refresh(width, height)
     self.slot:SetItem({ itemID = recipe.itemID > 0 and recipe.itemID or nil, icon = icon })
     self:RefreshMaterials()
     self:RefreshCrafters(st.professionID, st.recipeID)
+    self:RefreshLearn(st.professionID, st.recipeID)
 end
 
 function V:Show(professionID, recipeID)

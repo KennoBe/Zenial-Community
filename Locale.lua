@@ -2415,3 +2415,11 @@ DE["Without flask"]="Ohne Fläschchen"
 DE["Without food"]="Ohne Essen"
 DE["Low durability"]="Haltbarkeit niedrig"
 DE["Without Drakefire Amulet"]="Ohne Drachenfeueramulett"
+
+-- Crafting: all recipes of a profession
+DE["Nobody known"]="Niemand bekannt"
+DE["Learn: Trainer"]="Lernen: Lehrer"
+DE["Learn: %s"]="Lernen: %s"
+DE["Learn: %s from skill %d"]="Lernen: %s ab Fertigkeit %d"
+DE["Locations in ZENIAL Companion under Recipes"]="Fundorte im ZENIAL Companion unter Rezepte"
+DE["Recipe"]="Rezept"

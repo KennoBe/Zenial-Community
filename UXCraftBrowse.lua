@@ -216,6 +216,9 @@ local function recipeItem(entry, professions, withProfession, guildOnly)
     end
     local who = crafters == 1 and tr('1 crafter') or tr('%d crafters', crafters)
     local info = who .. ' · ' .. (reachable > 0 and tr('%d reachable', reachable) or tr('offline'))
+    if entry.nobody then
+        info = tr('Nobody known')
+    end
     if withProfession then
         info = (p and p.name or '') .. ' · ' .. info
     end
@@ -869,7 +872,7 @@ local function renderLevel2(width, height)
             if state.mode == 'missing' then
                 return missingItems(id, state.query2)
             end
-            local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter })
+            local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter, catalog = true })
             addGroups(out, rows, tostring(id), '', professions, false, state.mode == 'guild', 0)
             return out
         end)

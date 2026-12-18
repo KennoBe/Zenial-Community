@@ -306,22 +306,57 @@ local function recipeRows(st,pd)
     end)
     pd.rows=rows;return rows
 end
+-- Recipes of the catalogue (CraftRecipeData) that no known crafter has: no holders, no own character. Built on first use per
+-- snapshot. The names come from the client at once (item cache, else spell name); a missing name never raises the revision.
+local function catalogRows(st,pd)
+    if pd.catalogRows then return pd.catalogRows end
+    local rows={}
+    local text=Z.CraftRecipeData and Z.CraftRecipeData[pd.id]
+    if type(text)=="string"then
+        for spell,item in text:gmatch("(%d+),%d+,%d+,%d+,%d+,(%d+),%d+,%d+")do
+            local id=tonumber(spell)
+            if not pd.recipes[id]then
+                local itemID=tonumber(item)
+                local name,resolved=D.RecipeName(id,itemID,nil)
+                local r={id=id,itemID=itemID,name=name,lname=lower(name),catalog=true,holders={},ownChars={}}
+                r.row={id=id,professionID=pd.id,itemID=itemID,name=name,resolved=resolved,materials="",crafters=0,online=0,own={},guild=0,guildOnline=0,nobody=true}
+                rows[#rows+1]=r
+            end
+        end
+    end
+    pd.catalogRows=rows;return rows
+end
+local function byName(a,b)
+    if a.lname~=b.lname then return a.lname<b.lname end
+    return a.id<b.id
+end
+-- Known recipes and the catalogue ones together, sorted by name.
+local function allRows(st,pd)
+    if pd.allRows then return pd.allRows end
+    local rows={}
+    for _,r in ipairs(recipeRows(st,pd))do rows[#rows+1]=r end
+    for _,r in ipairs(catalogRows(st,pd))do rows[#rows+1]=r end
+    table.sort(rows,byName)
+    pd.allRows=rows;return rows
+end
 local function hasCrafter(r,key)
     for _,h in ipairs(r.holders)do if h.key==key then return true end end
     for _,o in ipairs(r.ownChars)do if o.key==key then return true end end
     return false
 end
--- filter: {query=string, mode="all"|"online"|"mine"|"guild", crafter=memberKey|nil}
+-- filter: {query=string, mode="all"|"online"|"mine"|"guild", crafter=memberKey|nil, catalog=true|nil}
+-- catalog: mode "all" also lists the recipes of the catalogue that nobody known has (row.nobody); without it only recipes someone knows.
 function D.Recipes(professionID,filter)
     local st=state();local pd=st.professions[professionID]
     if not pd then return{}end
     filter=type(filter)=="table"and filter or{}
     local mode=(filter.mode=="online"or filter.mode=="mine"or filter.mode=="guild")and filter.mode or"all"
     local query=lower(filter.query);local crafter=type(filter.crafter)=="string"and filter.crafter or nil
-    local id=mode.."|"..(crafter or"").."|"..query
+    local withCatalog=mode=="all"and not crafter and filter.catalog==true
+    local id=mode.."|"..(crafter or"").."|"..(withCatalog and"c|"or"")..query
     local hit=pd.filters[id];if hit then return hit end
     local out={}
-    for _,r in ipairs(recipeRows(st,pd))do
+    for _,r in ipairs(withCatalog and allRows(st,pd)or recipeRows(st,pd))do
         local row=r.row
         if(mode=="all"or mode=="online"and row.online>0 or mode=="mine"and#row.own>0 or mode=="guild"and row.guild>0)and(not crafter or hasCrafter(r,crafter))
             and(query==""or r.lname:find(query,1,true))then out[#out+1]=row end
@@ -357,7 +392,7 @@ function D.Missing(professionID)
     local rows={}
     local G=Z.CraftGrouping;local text=Z.CraftRecipeData and Z.CraftRecipeData[professionID]
     if members>0 and type(text)=="string"then
-        for spell in text:gmatch("(%d+),%d+,%d+,%d+,%d+")do
+        for spell in text:gmatch("(%d+),%d+,%d+,%d+,%d+,%d+,%d+,%d+")do
             local id=tonumber(spell);local r=pd.recipes[id];local known=false
             for _,h in ipairs(r and r.holders or{})do if h.guild==true then known=true;break end end
             if not known and r and mine(r)then known=true end

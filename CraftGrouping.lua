@@ -8,15 +8,17 @@ Z.CraftGrouping=G
 
 -- ===== Skill data =====
 local parsed={}
--- {min,yellow,grey,slot} of a crafting spell, or nil. Parsed per profession on first use.
+-- {min,yellow,grey,slot,itemID,recipeItem,recipeRank} of a crafting spell, or nil. Parsed per profession on first use.
+-- itemID: the item it creates (0 = enchantment); recipeItem/recipeRank: the recipe item that teaches it and its skill (0 = trainer).
 function G.Info(professionID,spellID)
     local list=parsed[professionID]
     if not list then
         list={}
         local text=Z.CraftRecipeData and Z.CraftRecipeData[professionID]
         if type(text)=="string"then
-            for spell,min,yellow,grey,slot in text:gmatch("(%d+),(%d+),(%d+),(%d+),(%d+)")do
-                list[tonumber(spell)]={min=tonumber(min),yellow=tonumber(yellow),grey=tonumber(grey),slot=tonumber(slot)}
+            for spell,min,yellow,grey,slot,item,recipe,rank in text:gmatch("(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),(%d+)")do
+                list[tonumber(spell)]={min=tonumber(min),yellow=tonumber(yellow),grey=tonumber(grey),slot=tonumber(slot),
+                    itemID=tonumber(item),recipeItem=tonumber(recipe),recipeRank=tonumber(rank)}
             end
         end
         parsed[professionID]=list
@@ -40,15 +42,15 @@ local function itemFn(name)
     local c=C_Item
     return c and type(c[name])=="function"and c[name]or _G[name]
 end
--- {quality,minLevel} once the client has the item; nil until then (the item is requested once).
+-- {quality,minLevel,name,link} once the client has the item; nil until then (the item is requested once).
 function G.ItemData(itemID)
     if type(itemID)~="number"or itemID<=0 then return nil end
     local hit=items[itemID];if hit then return hit end
     local fn=itemFn("GetItemInfo")
     if type(fn)=="function"then
-        local ok,name,_,quality,_,minLevel=pcall(fn,itemID)
+        local ok,name,link,quality,_,minLevel=pcall(fn,itemID)
         if ok and type(name)=="string"then
-            hit={quality=tonumber(quality)or 1,minLevel=tonumber(minLevel)or 0};items[itemID]=hit;pending[itemID]=nil;return hit
+            hit={quality=tonumber(quality)or 1,minLevel=tonumber(minLevel)or 0,name=name,link=type(link)=="string"and link or nil};items[itemID]=hit;pending[itemID]=nil;return hit
         end
     end
     if not pending[itemID]then
