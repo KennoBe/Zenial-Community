@@ -106,6 +106,19 @@ local function items(view)
             list[#list+1]=item(title,join({tr('Click to create a group'),row.fit and tr('Fits your level')or nil}),'star',function()openGroupFinder(activity)end,lootTooltip(row))
         end
     end
+    -- Profession cooldowns of the guild (GuildCooldowns.lua): who can craft now, who soon. Without data the section is gone.
+    local CD=Z.GuildCooldowns;local cooldowns=CD and CD.Rows()or{}
+    if#cooldowns>0 then
+        list[#list+1]=head('Cooldowns',nil)
+        for _,row in ipairs(cooldowns)do
+            local ask=row.target and function()
+                if not CD.Ask(row)then U.Message(tr('Whisper is unavailable.'))end
+            end or nil
+            local entry=item(CD.Label(row),CD.Text(row),'characters',ask)
+            if ask then entry.action={text=tr('Ask'),width=80,click=ask}end
+            list[#list+1]=entry
+        end
+    end
     return list
 end
 

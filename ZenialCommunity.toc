@@ -169,6 +169,8 @@ GuildChronicle.lua
 GuildHelp.lua
 GuildStatus.lua
 GuildInvite.lua
+GuildCooldowns.lua
+GuildCraftTooltip.lua
 GuildWelcome.lua
 GuildCalendarUI.lua
 GuildProgressUI.lua

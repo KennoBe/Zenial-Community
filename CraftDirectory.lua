@@ -331,6 +331,37 @@ function D.Recipes(professionID,filter)
     pd.filters[id]=out;return out
 end
 
+-- Crafting spells of the catalogue (CraftRecipeData) of a profession that no member of the own guild knows according to the guild
+-- recipes, with the number of guild members whose lists the answer rests on: {rows={{id,name,min}},members=n}. Own characters do
+-- not count. The names come from the client (display only); a spell without a name gets a numbered placeholder.
+function D.Missing(professionID)
+    local st=state();local pd=st.professions[professionID]
+    if not pd then return{rows={},members=0}end
+    if pd.missing then return pd.missing end
+    local members=0
+    for _,m in ipairs(pd.members)do if m.guild==true and m.hasList then members=members+1 end end
+    local rows={}
+    local G=Z.CraftGrouping;local text=Z.CraftRecipeData and Z.CraftRecipeData[professionID]
+    if members>0 and type(text)=="string"then
+        for spell in text:gmatch("(%d+),%d+,%d+,%d+,%d+")do
+            local id=tonumber(spell);local r=pd.recipes[id];local known=false
+            for _,h in ipairs(r and r.holders or{})do if h.guild==true then known=true;break end end
+            if not known then
+                local name=A.SpellName(id);if not name then markUnresolved(st)end
+                local info=G and G.Info(professionID,id)
+                rows[#rows+1]={id=id,name=name or Z.T("Recipe %d",id),min=info and info.min or 0}
+            end
+        end
+        table.sort(rows,function(a,b)
+            if a.min~=b.min then return a.min<b.min end
+            local x,y=lower(a.name),lower(b.name);if x~=y then return x<y end
+            return a.id<b.id
+        end)
+    end
+    pd.missing={rows=rows,members=members}
+    return pd.missing
+end
+
 function D.Crafters(professionID,recipeID)
     local st=state();local pd=st.professions[professionID];local r=pd and pd.recipes[recipeID]
     if not r then return{}end

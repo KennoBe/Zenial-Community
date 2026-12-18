@@ -238,6 +238,39 @@ local function recipeItem(entry, professions, withProfession, guildOnly)
     }
 end
 
+-- Filter "Nobody in guild": the crafting spells of the profession that no guild member knows, under a line that says how many
+-- members the list rests on. Without any member with shared recipes there is no list (the page shows a hint instead).
+local function missingItems(professionID, query)
+    local missing = dir().Missing(professionID)
+    local out = {}
+    if missing.members == 0 then
+        return out
+    end
+    local q = string.lower(query or '')
+    local rows = {}
+    for _, row in ipairs(missing.rows) do
+        if q == '' or string.lower(row.name):find(q, 1, true) then
+            rows[#rows + 1] = row
+        end
+    end
+    if #rows == 0 then
+        return out
+    end
+    out[1] = {
+        header = true,
+        text = missing.members == 1 and tr('From the recipes of 1 member') or tr('From the recipes of %d members', missing.members),
+        height = HEADER_HEIGHT,
+    }
+    local p = professionMap()[professionID]
+    for _, row in ipairs(rows) do
+        out[#out + 1] = {
+            text = row.name,
+            icon = p and p.icon and { file = p.icon } or nil,
+        }
+    end
+    return out
+end
+
 -- Collapsed groups are remembered per profession (scope) for the session.
 local function isCollapsed(scope, key)
     local set = B.collapsed[scope]
@@ -414,25 +447,27 @@ function B.Create(parent)
         { key = 'online', label = tr('Reachable') },
         { key = 'mine', label = tr('I can craft') },
         { key = 'guild', label = tr('Guild') },
+        { key = 'missing', label = tr('Nobody in guild') },
     }, function(key)
         B.SetMode(key)
     end)
     B.filter:SetSegmentWidth(110)
     -- Without a guild the segment cannot be chosen; the reason shows on hover.
-    local guildSegment = B.filter.segments[4]
-    if guildSegment and guildSegment.HookScript then
-        guildSegment:HookScript('OnEnter', function(self)
-            if not dir().HasGuild() and GameTooltip and GameTooltip.SetOwner then
-                GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM')
-                GameTooltip:SetText(tr('You are not in a guild.'))
-                GameTooltip:Show()
-            end
-        end)
-        guildSegment:HookScript('OnLeave', function()
-            if GameTooltip and GameTooltip.Hide then
-                GameTooltip:Hide()
-            end
-        end)
+    for _, guildSegment in ipairs({ B.filter.segments[4], B.filter.segments[5] }) do
+        if guildSegment.HookScript then
+            guildSegment:HookScript('OnEnter', function(self)
+                if not dir().HasGuild() and GameTooltip and GameTooltip.SetOwner then
+                    GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM')
+                    GameTooltip:SetText(tr('You are not in a guild.'))
+                    GameTooltip:Show()
+                end
+            end)
+            guildSegment:HookScript('OnLeave', function()
+                if GameTooltip and GameTooltip.Hide then
+                    GameTooltip:Hide()
+                end
+            end)
+        end
     end
     B.sortLabel = K.Text(B.recipePane, tr('Sort:'), 'caption', 'textSoft')
     B.sort = K.Segmented(B.recipePane, {
@@ -796,14 +831,15 @@ local function renderLevel2(width, height)
         end
         -- The guild filter follows the current guild cache; outside a guild it falls back to "all".
         local hasGuild = D.HasGuild()
-        if state.mode == 'guild' and not hasGuild then
+        if (state.mode == 'guild' or state.mode == 'missing') and not hasGuild then
             state.mode = 'all'
         end
-        local guildSegment = B.filter.segments[4]
-        if guildSegment and guildSegment.SetEnabled then
-            guildSegment:SetEnabled(hasGuild)
+        for _, guildSegment in ipairs({ B.filter.segments[4], B.filter.segments[5] }) do
+            if guildSegment.SetEnabled then
+                guildSegment:SetEnabled(hasGuild)
+            end
         end
-        local searchWidth = math.max(120, math.min(300, width - 452))
+        local searchWidth = math.max(120, math.min(300, width - 562))
         B.search2:SetWidth(searchWidth)
         B.filter:ClearAllPoints()
         B.filter:SetPoint('TOPLEFT', searchWidth + 12, 0)
@@ -830,13 +866,23 @@ local function renderLevel2(width, height)
         local key = table.concat({ revision, id, state.mode, state.query2 or '', state.crafter or '', groupStamp() }, '|')
         local items = showList(B.recipeList, width, math.max(60, paneHeight - listTop), key, function()
             local out = {}
+            if state.mode == 'missing' then
+                return missingItems(id, state.query2)
+            end
             local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter })
             addGroups(out, rows, tostring(id), '', professions, false, state.mode == 'guild', 0)
             return out
         end)
         if #items == 0 then
             shownEmpty = true
-            if p and p.recipes == 0 then
+            if state.mode == 'missing' then
+                local missing = D.Missing(id)
+                if missing.members == 0 then
+                    emptyTitle, emptyHint = tr('No recipes known'), tr('Lists arrive when members are online.')
+                else
+                    emptyTitle, emptyHint = tr('No recipe found'), tr((state.query2 or '') ~= '' and 'Try another name.' or 'Every recipe is known in the guild.')
+                end
+            elseif p and p.recipes == 0 then
                 emptyTitle, emptyHint = tr('No recipes known'), tr('Lists arrive when members are online.')
             else
                 emptyTitle, emptyHint = tr('No recipe found'), tr(state.mode == 'online' and 'No crafter is reachable for these recipes.'
@@ -929,7 +975,7 @@ function B.SetSort(sort)
 end
 
 function B.SetMode(mode)
-    B.state.mode = (mode == 'online' or mode == 'mine' or mode == 'guild') and mode or 'all'
+    B.state.mode = (mode == 'online' or mode == 'mine' or mode == 'guild' or mode == 'missing') and mode or 'all'
     B.Refresh()
 end
 

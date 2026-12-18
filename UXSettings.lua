@@ -282,6 +282,13 @@ function U.CreateSettings(helpers)
         end
     end)
     U.guildWelcomeOption:SetChecked(not Z.ui or Z.ui.guildWelcome ~= false)
+    -- Line "Craftable in the guild" in item tooltips (GuildCraftTooltip.lua).
+    U.guildCraftTipOption = checkbox(U.settingsToolsFrame, tr('Guild crafters in the tooltip'), 540, -214, 300, function(self)
+        if Z.ui then
+            Z.ui.guildCraftTip = self:GetChecked() == true
+        end
+    end)
+    U.guildCraftTipOption:SetChecked(not Z.ui or Z.ui.guildCraftTip ~= false)
     label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
     label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 16, -326, 800, 'GameFontHighlightSmall')
 
