@@ -332,20 +332,35 @@ function D.Recipes(professionID,filter)
 end
 
 -- Crafting spells of the catalogue (CraftRecipeData) of a profession that no member of the own guild knows according to the guild
--- recipes, with the number of guild members whose lists the answer rests on: {rows={{id,name,min}},members=n}. Own characters do
--- not count. The names come from the client (display only); a spell without a name gets a numbered placeholder.
+-- recipes, with the number of guild members whose lists the answer rests on: {rows={{id,name,min}},members=n}. The recipes of the
+-- character that is logged in count as known in the guild (and he counts as a member) when he is in the guild; the other own
+-- characters do not count. The names come from the client (display only); a spell without a name gets a numbered placeholder.
 function D.Missing(professionID)
     local st=state();local pd=st.professions[professionID]
     if not pd then return{rows={},members=0}end
     if pd.missing then return pd.missing end
     local members=0
-    for _,m in ipairs(pd.members)do if m.guild==true and m.hasList then members=members+1 end end
+    local me=Z.accountCharacterKey;local inGuild=me~=nil and Z.Social~=nil and Z.Social.InGuild()==true
+    local meListed=false
+    for _,m in ipairs(pd.members)do
+        if m.guild==true and m.hasList then members=members+1 end
+        if m.key==me then meListed=true end
+    end
+    local function mine(r)
+        if not inGuild then return false end
+        for _,o in ipairs(r.ownChars)do if o.key==me then return true end end
+        return false
+    end
+    if inGuild and not meListed then
+        for _,r in pairs(pd.recipes)do if mine(r)then members=members+1;break end end
+    end
     local rows={}
     local G=Z.CraftGrouping;local text=Z.CraftRecipeData and Z.CraftRecipeData[professionID]
     if members>0 and type(text)=="string"then
         for spell in text:gmatch("(%d+),%d+,%d+,%d+,%d+")do
             local id=tonumber(spell);local r=pd.recipes[id];local known=false
             for _,h in ipairs(r and r.holders or{})do if h.guild==true then known=true;break end end
+            if not known and r and mine(r)then known=true end
             if not known then
                 local name=A.SpellName(id);if not name then markUnresolved(st)end
                 local info=G and G.Info(professionID,id)

@@ -9,7 +9,7 @@
 --    A member without report is "unknown".
 local _,NS=...
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
-local RR={PREFIX="ZENIALRR1",VERSION=1,SCAN_GAP=5,BATCH=20,RESCAN=60,DEMAND=15,ROSTER_GAP=1,SEND_GAP=10,DURABILITY_GAP=30,RETRY_GAP=30,
+local RR={PREFIX="ZENIALRR1",VERSION=1,SCAN_GAP=5,BATCH=20,RESCAN=60,DEMAND=15,ROSTER_GAP=30,SEND_GAP=10,DURABILITY_GAP=30,RETRY_GAP=30,
     SENDER_GAP=5,OWN_GAP=10,LOW=30,AMULET=16309,CHAT_GAP=3,CHAT_CHARS=250,CHAT_LINES=3,SEGMENT_CHARS=120,MAX_UNITS=40}
 Z.RaidReady=RR
 RR.players={}      -- identity -> {flask,elixir,food,scanAt,durability,amulet,reportAt}
@@ -19,6 +19,7 @@ local roster={raid=false,list={},ids={},byUnit={},at=-1000}
 local demandUntil=-1
 local nextScan,nextSend,sendPending,lastRaid=0,0,nil,false
 local lastSender={}
+local rosterDirty=true
 local sets
 local function inCombat()return A.Call(InCombatLockdown)==true or A.Call(UnitAffectingCombat,"player")==true end
 
@@ -51,7 +52,7 @@ local function classOf(unit)
 end
 local function ownID()local key=A.UnitIdentity("player");return key end
 local function rebuild(clock)
-    roster={raid=false,list={},ids={},byUnit={},at=clock}
+    roster={raid=false,list={},ids={},byUnit={},at=clock,unreadable=0}
     if A.Call(IsInRaid)~=true then return end
     local total=A.Call(GetNumGroupMembers)or 0
     if type(total)~="number"or total<1 then return end
@@ -59,20 +60,26 @@ local function rebuild(clock)
     for i=1,math.min(total,RR.MAX_UNITS)do
         local unit="raid"..i
         local key,full=A.UnitIdentity(unit)
+        if not key then roster.unreadable=roster.unreadable+1 end
         if key and L.Text(full,113)and not roster.ids[key]then
             local entry={id=key,name=full,unit=unit,classFile=classOf(unit)}
             roster.list[#roster.list+1]=entry;roster.ids[key]=entry;roster.byUnit[unit]=entry
         end
     end
 end
--- At most once a second (or after GROUP_ROSTER_UPDATE).
+-- Rebuilt after GROUP_ROSTER_UPDATE (marked) or after 30 seconds at the latest; never in combat (the last roster stays).
 local function refreshRoster(force)
+    if inCombat()then return roster end
     local clock=A.Clock()
-    if not force and clock-roster.at<RR.ROSTER_GAP then return roster end
+    if not force and not rosterDirty and clock-roster.at<RR.ROSTER_GAP then return roster end
+    rosterDirty=false
     rebuild(clock)
-    -- Records of people who are not in the group any more fall away; new ones are read at the next batch.
-    for id in pairs(RR.players)do if not roster.ids[id]then RR.players[id]=nil end end
-    for id in pairs(lastSender)do if not roster.ids[id]then lastSender[id]=nil end end
+    -- Records of people who are not in the group any more fall away; new ones are read at the next batch. A roster with a name
+    -- that could not be read (secret) deletes nothing.
+    if roster.unreadable==0 then
+        for id in pairs(RR.players)do if not roster.ids[id]then RR.players[id]=nil end end
+        for id in pairs(lastSender)do if not roster.ids[id]then lastSender[id]=nil end end
+    end
     if roster.raid and not lastRaid then RR.raidSince=A.Now();sendPending="join" end
     if not roster.raid then RR.raidSince=nil end
     lastRaid=roster.raid
@@ -109,6 +116,8 @@ local function auraSpell(unit,i)
 end
 local function scanUnit(entry,clock)
     local rec=RR.players[entry.id];if not rec then rec={};RR.players[entry.id]=rec end
+    -- Somebody offline or out of sight cannot be read: the old state stays, without one it is unknown (never a lack).
+    if A.Call(UnitIsConnected,entry.unit)==false or A.Call(UnitIsVisible,entry.unit)==false then rec.scanAt=clock;return end
     local found={flask=false,elixir=false,food=false};local unreadable=false
     for i=1,RR.MAX_UNITS do
         local id=auraSpell(entry.unit,i)
@@ -359,7 +368,7 @@ function RR.OnUnitAura(unit)
 end
 function RR.Reset()
     RR.players={};RR.dirty={};RR.own=nil;RR.readyAt=nil;RR.raidSince=nil;RR.lastSentAt=nil;RR.lastChat=nil
-    roster={raid=false,list={},ids={},byUnit={},at=-1000};lastSender={};sendPending=nil;nextScan,nextSend,lastRaid=0,0,false;demandUntil=-1
+    roster={raid=false,list={},ids={},byUnit={},at=-1000};lastSender={};rosterDirty=true;sendPending=nil;nextScan,nextSend,lastRaid=0,0,false;demandUntil=-1
 end
 
 if type(CreateFrame)=="function"then
@@ -373,7 +382,7 @@ if type(CreateFrame)=="function"then
         elseif event=="UNIT_AURA"then pcall(RR.OnUnitAura,...)
         elseif event=="READY_CHECK"then pcall(RR.OnReadyCheck)
         elseif event=="UPDATE_INVENTORY_DURABILITY"then pcall(RR.OnDurability)
-        elseif event=="GROUP_ROSTER_UPDATE"then roster.at=-1000 end
+        elseif event=="GROUP_ROSTER_UPDATE"then rosterDirty=true end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)

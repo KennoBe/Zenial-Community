@@ -250,6 +250,9 @@ local function inRaidInstance()
     return(kind=='party'or kind=='raid')and inGroup()
 end
 V.InInstance=inRaidInstance
+-- After the end or the deletion of a night no new night without appointment starts until the leader has left the instance or the
+-- group (nothing to lock when he is out already).
+local function lockAdhoc()V.adhocLock=(inGroup()and instanceKind()=='raid')or nil end
 -- Everybody of the group (the player first), with the connection state.
 local function readGroup()
     local out,units={},{}
@@ -351,6 +354,7 @@ finishNight=function(night,finish,how)
     night.finish,night.ended,night.out=finish,how,nil
     V.Touch(night.eventID)
     if V.running==night.eventID then V.running=nil end
+    lockAdhoc()
     V.pending=false;V.nextTick=A.Clock()+V.IDLE
     prune(V.store,now)
     changed()
@@ -368,6 +372,7 @@ end
 function V.Delete(eventID)
     local night=V.Get(eventID);if not night then return false end
     V.store.nights[eventID]=nil;if V.running==eventID then V.running=nil end
+    lockAdhoc()
     V.Touch(eventID)
     changed();return true
 end
@@ -563,6 +568,26 @@ local function itemQuality(id)
     return L.Int(quality,0,20)and quality or nil
 end
 V.ItemQuality=itemQuality
+-- Quality from the colour code at the start of an item link, compared with the quality colours of the game; nil if it matches none.
+-- Used only while the client does not know the item (no parsing of text).
+local function hex2(v)return string.format('%02x',math.floor(math.min(1,math.max(0,v))*255+0.5))end
+local function qualityFromLink(link)
+    local code=type(link)=='string'and link:match('^|c%x%x(%x%x%x%x%x%x)')
+    if not code then return nil end
+    code=code:lower()
+    for q=0,8 do
+        local r,g,b=A.Call(C_Item and C_Item.GetItemQualityColor,q)
+        if not(type(r)=='number'and type(g)=='number'and type(b)=='number')then
+            local e=type(ITEM_QUALITY_COLORS)=='table'and ITEM_QUALITY_COLORS[q]
+            if type(e)=='table'then
+                if type(e.hex)=='string'and e.hex:lower():match('^|cff(%x%x%x%x%x%x)$')==code then return q end
+                r,g,b=e.r,e.g,e.b
+            end
+        end
+        if type(r)=='number'and type(g)=='number'and type(b)=='number'and hex2(r)..hex2(g)..hex2(b)==code then return q end
+    end
+    return nil
+end
 function V.ItemName(id)
     local name=A.Call(C_Item and C_Item.GetItemNameByID,id)
     if not(A.Safe(name)and type(name)=='string'and name~='')then name=A.Call(C_Item and C_Item.GetItemInfo or GetItemInfo,id)end
@@ -581,7 +606,7 @@ function V.OnLoot(message)
             local who
             if spec.self then who=Z.me and Z.me.key and nameKey(Z.me.key)else who=L.Identity(strings[spec.who])end
             if not L.Text(who,113)then return false end
-            local quality=itemQuality(id);if quality and quality<3 then return false end
+            local quality=itemQuality(id)or qualityFromLink(link);if quality and quality<3 then return false end
             local qty=spec.qty and numeric[spec.qty]or 1
             if not int(qty,1,1000)then return false end
             local now=A.Now();if now<=0 then return false end
@@ -722,6 +747,11 @@ local function adhocActivity()
 end
 function V.CheckAdhoc(now)
     if not V.store or V.Running()or inCombat()then return false end
+    -- After an end or a deletion nothing starts again until the leader has left the instance or the group.
+    if V.adhocLock then
+        if instanceKind()~='raid'or not inGroup()then V.adhocLock=nil end
+        return false
+    end
     -- The cheap questions first: alone or in a small group the game is not asked anything else.
     local total=A.Call(GetNumGroupMembers)or 0
     if total<V.ADHOC_MIN or instanceKind()~='raid'then return false end
