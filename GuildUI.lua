@@ -297,7 +297,7 @@ local function memberItem(entry,zenial,now,status)
     if entry.zone then plain[#plain+1]=entry.zone end
     if entry.note then plain[#plain+1]='"'..shortNote(entry.note)..'"'end
     local GI=Z.GuildInvite
-    local action=GI and GI.CanInvite(entry,contact)and{text=tr('Invite'),width=70,click=function()
+    local action=GI and GI.CanInvite(entry,contact)and{text=tr('Suggest addon'),width=120,click=function()
         if GI.Invite(entry)then U.guildSig=nil;U.RefreshGuildPage()else U.Message(tr('Whisper is unavailable.'))end
     end}or nil
     return{text=entry.name,display=display,subtitle=table.concat(plain,' · '),subtitleDisplay=table.concat(row,' · '),action=action,height=MEMBER_ROW,tooltip=tooltip,
