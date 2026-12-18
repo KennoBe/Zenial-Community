@@ -71,6 +71,8 @@ ScheduledRelay.lua
 ScheduledPlaces.lua
 GuildSchedule.lua
 AttendanceShare.lua
+BuffData.lua
+RaidReady.lua
 ActivityParty.lua
 ActivityBoard.lua
 GroupFinderCatalog.lua

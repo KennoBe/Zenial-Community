@@ -2,7 +2,9 @@
 -- and the attendance of the last weeks. The raid night is read from Attendance.lua and stays on this character; the attendance also
 -- shows what AttendanceShare.lua received (nights of other organizers: for officers, and the own rating of every member).
 -- Besides the people, a night lists its loot (group "Loot") and exports it as text; a guild raid without an appointment (scope ADHOC)
--- is a night of its own with "No appointment".
+-- is a night of its own with "No appointment". While the leader stands in a raid group the night also shows the readiness of the
+-- group (RaidReady.lua: flask, food, durability, Drakefire Amulet for Onyxia) and one button "next step" that leads through
+-- invite, ready check and a note to the raid chat. Nothing is sent without a click.
 local Z,L,A,S,V,U=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups,ZenialCommunity.Attendance,ZenialCommunity.UI
 local K,T,ST=Z.Kit,Z.Theme,Z.ScheduleTime
 local H
@@ -95,6 +97,48 @@ local function lootRows(night)
     end
     return items
 end
+-- ---------------------------------------------------------------------------------------------
+-- Readiness (only while the leader is in a raid group)
+-- ---------------------------------------------------------------------------------------------
+local ONYXIA="Onyxia's Lair"
+local READY_CHECK_AGE=600
+local INVITE_PAUSE=300
+-- Exact: the catalogue activity of the night (an unplanned night takes it from the instance ID 249).
+local function needsAmulet(night)return night.activity==ONYXIA end
+local function readyShown(mode)
+    local R=Z.RaidReady
+    return(mode=='PRE'or mode=='RUN')and R~=nil and R.InRaid()==true
+end
+local function readyLine(summary,withAmulet)
+    local parts={}
+    if summary.checked>0 then
+        parts[#parts+1]=tr('Flasks')..' '..summary.flask..'/'..summary.flaskChecked
+        parts[#parts+1]=tr('Food')..' '..summary.food..'/'..summary.foodChecked
+    else parts[#parts+1]=tr('Not checked yet')end
+    if summary.unknown>0 then parts[#parts+1]=tr('Unknown')..' '..summary.unknown end
+    return table.concat(parts,' · ')
+end
+-- Group "Readiness": heading with the count, then a row for everybody who lacks something.
+local function readyRows(night,mode)
+    if not readyShown(mode)then return{}end
+    local R=Z.RaidReady;local withAmulet=needsAmulet(night)
+    local s=R.Summary(withAmulet)
+    local head=tr('Readiness')..' · '..(s.lackingCount>0 and s.lackingCount or s.checked>0 and tr('All ready')or tr('Not checked yet'))
+    local items={{text=head,flat=true,textInset=0,height=24,display=K.Paint('gold',head)}}
+    for _,row in ipairs(s.lacking)do
+        local parts={}
+        if row.noFlask then parts[#parts+1]=tr('No flask')end
+        if row.noFood then parts[#parts+1]=tr('No food')end
+        if row.lowDurability then parts[#parts+1]=Z.T('Durability %d%%',row.lowDurability)end
+        if row.noAmulet then parts[#parts+1]=tr('No Drakefire Amulet')end
+        local line=table.concat(parts,' · ')
+        local text=row.name..' · '..line
+        local shown=coloredName(row.name,row.classFile)..K.Paint('dim',' · '..line)
+        if row.unknown then text=text..' · '..tr('Durability unknown');shown=shown..K.Paint('dim',' · '..tr('Durability unknown'))end
+        items[#items+1]={text=text,height=26,display=shown}
+    end
+    return items
+end
 -- The people of the shown night in the five groups; each group is a heading and its rows.
 local function buildRows(night,mode)
     local groups={MISSING={},HERE={},SUBS={},NOPLAN={},DECLINED={}}
@@ -133,6 +177,7 @@ local function buildRows(night,mode)
         end
     end
     for _,item in ipairs(lootRows(night))do items[#items+1]=item end
+    for _,item in ipairs(readyRows(night,mode))do items[#items+1]=item end
     return items
 end
 -- "Tank 1/2 · Healer 2/2 · Damage 3/5": there / planned for each role.
@@ -158,6 +203,7 @@ local function headerText(night,e,mode)
     lines[1]=K.Paint('text',state)
     lines[2]=K.Paint('textSoft',roleLine(night))
     if mode~='PRE'then lines[3]=K.Paint('textSoft',Z.T('Bosses defeated: %d',#night.kills))end
+    if readyShown(mode)then lines[#lines+1]=K.Paint('textSoft',tr('Readiness')..': '..readyLine(Z.RaidReady.Summary(needsAmulet(night)),needsAmulet(night)))end
     return table.concat(lines,'\n')
 end
 local function bossTip(self)
@@ -170,6 +216,48 @@ local function correctionOptions()return{'NONE','PRESENT','LATE','LEFT','ABSENT'
 local function correctionLabel(value)
     if value=='NONE'then return tr('Computed')end
     return tr(STATUS[value]or'Unknown')
+end
+-- Confirmed people of the plan who are not in the group yet (the leader himself does not count).
+local function missingConfirmed(night)
+    local here={};for key in pairs(A.GroupMembers())do here[V.NameKey(key)]=true end
+    local n=0
+    for key,p in pairs(night.people)do
+        if planned(p)and not p.lead and key~=Z.me.key and not here[V.NameKey(key)]then n=n+1 end
+    end
+    return n
+end
+local function readyChecked()
+    local R=Z.RaidReady;local at=R.ReadyAt();if not at then return false end
+    local now=A.Now();return at>=(R.RaidSince()or 0)and now-at<=READY_CHECK_AGE
+end
+-- The next thing the leader can do: 'INVITE', 'CHECK', 'CHAT' (with the summary) or 'READY'; nil when there is nothing to offer.
+function U.RaidNightStep(night,e,mode)
+    if not night or mode~='PRE'and mode~='RUN'then return nil end
+    if e and e.ownerKey~=Z.me.key then return nil end
+    U.raidNightInvitedAt=U.raidNightInvitedAt or{}
+    local invited=U.raidNightInvitedAt[night.eventID]
+    if e and e.status=='OPEN'and missingConfirmed(night)>0 and not(invited and A.Clock()-invited<INVITE_PAUSE)then return'INVITE'end
+    local R=Z.RaidReady
+    if not R or not R.InRaid()then return nil end
+    if R.CanReadyCheck()and not readyChecked()then return'CHECK'end
+    local s=R.Summary(needsAmulet(night))
+    if s.lackingCount>0 then return'CHAT',s end
+    return'READY'
+end
+local STEP_LABEL={INVITE='Invite confirmed',CHECK='Ready check',CHAT='Missing items to raid chat',READY='All ready'}
+local function nextStep()
+    local night,e,mode=model();if not night then return end
+    local step,s=U.RaidNightStep(night,e,mode)
+    local R=Z.RaidReady
+    if step=='INVITE'then
+        U.raidNightInvitedAt[night.eventID]=A.Clock()
+        if U.InviteRaidNight then U.InviteRaidNight(night.eventID)end
+    elseif step=='CHECK'then
+        if type(DoReadyCheck)=='function'and pcall(DoReadyCheck)then R.OnReadyCheck()else U.Message(tr('The ready check could not be started.'))end
+    elseif step=='CHAT'then
+        if R.SendChat(R.ChatLines(s))>0 then U.Message(tr('Sent to the raid chat.'))end
+    end
+    U.RefreshRaidNight()
 end
 function U.RefreshRaidNight()
     if not U.raidNightFrame then return end
@@ -186,6 +274,7 @@ function U.RefreshRaidNight()
     if U.raidNightPerson and(not night or not night.people[U.raidNightPerson])then U.raidNightPerson=nil end
     local items={}
     if night then
+        if readyShown(mode)then Z.RaidReady.Demand()end
         items=buildRows(night,mode)
         U.raidNightHeader:SetText(headerText(night,e,mode))
     else U.raidNightHeader:SetText('')end
@@ -199,6 +288,9 @@ function U.RefreshRaidNight()
         U.raidNightToggle:SetEnabled(mode=='RUN'or V.CanBegin(night.eventID,true)==true)
         U.raidNightInvite:SetEnabled(e~=nil and e.status=='OPEN')
     end
+    local step=night and U.RaidNightStep(night,e,mode)or nil
+    U.raidNightStepButton:SetShown(step~=nil)
+    if step then U.raidNightStepButton:SetText(tr(STEP_LABEL[step]));U.raidNightStepButton:SetEnabled(step~='READY')end
     U.raidNightExport:SetShown(night~=nil and mode~='PRE')
     H.showControl(U.raidNightCorrect,mode=='END')
     U.raidNightDelete:SetShown(mode=='END');U.raidNightNew:SetShown(night==nil)
@@ -256,6 +348,7 @@ function U.CreateRaidNight(page,helpers)
         local night=model();if not night or not U.ShowTextExport then return end
         U.ShowTextExport(tr('Raid night export'),V.ExportText(night,function(code)return tr(STATUS[code]or'Unknown')end))
     end)
+    U.raidNightStepButton=button(f,tr('Ready check'),0,-383,270,nextStep)
     U.raidNightNew=button(f,tr('New event'),700,-349,132,function()
         U.scheduledScopeHint=nil;U.OpenActivityCreator();U.creatorWhen:SetText('PLANNED');U.ConfigureActivityCreator()
     end)
