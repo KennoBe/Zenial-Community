@@ -821,6 +821,8 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.PublicLFG then publicCall(Z.PublicLFG.OnBlocked)end
         if Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnBlocked)end
     elseif event=="CHAT_MSG_LOOT"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnLoot((...))end
+        -- The loot log of a running raid night (Attendance.lua).
+        if Z.Attendance then pcall(Z.Attendance.OnLoot,(...))end
     elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnEncounter(event,...)end
         -- Dungeon runs and dungeon bosses of the monthly recap (Recap.lua).
         if Z.Recap then Z.Recap.OnEncounter(event,...)end

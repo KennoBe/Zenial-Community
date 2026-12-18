@@ -61,7 +61,7 @@ function U.ShowDiscord()
 end
 
 function U.RefreshDiagnostics()
-    local report=U.diagnosticMode=="world"and Z.Diagnostics.WorldProbe()or Z.Diagnostics.Export()
+    local report=U.diagnosticMode=="text"and(U.diagnosticText or"")or U.diagnosticMode=="world"and Z.Diagnostics.WorldProbe()or Z.Diagnostics.Export()
     U.diagnosticEdit:SetText(report)
     U.diagnosticScroll:SetVerticalScroll(0)
     U.diagnosticEdit:HighlightText()
@@ -93,7 +93,7 @@ function U.ShowDiagnostics(mode)
         f:SetScript("OnDragStart",function(self)self:StartMoving()end);f:SetScript("OnDragStop",function(self)self:StopMovingOrSizing()end)
         f:SetScript("OnHide",function()U.diagnosticEdit:ClearFocus()end)
         if T then T.Shell(f)end
-        local heading=label(f,Z.T("Diagnostic report"),24,-20,650,"GameFontNormalLarge")
+        local heading=label(f,Z.T("Diagnostic report"),24,-20,650,"GameFontNormalLarge");U.diagnosticHeading=heading
         if Z.Kit and Z.Kit.DialogHeader then Z.Kit.DialogHeader(f,heading)end
         label(f,Z.T("Click the text field, then press Ctrl+A and Ctrl+C."),24,-53,800)
         local close=U.CloseButton(f,-5,-5,function()f:Hide()end)
@@ -149,7 +149,16 @@ function U.ShowDiagnostics(mode)
         f:HookScript("OnHide",function()panel:Hide()end)
         if UISpecialFrames then UISpecialFrames[#UISpecialFrames+1]="ZenialCommunityDiagnostics"end
     end
+    -- The window also shows a text to copy (U.ShowTextExport): its own title, and no backups.
+    U.diagnosticHeading:SetText(mode=="text"and(U.diagnosticTitle or"")or Z.T("Diagnostic report"))
+    U.diagnosticBackups:SetShown(mode~="text")
+    if mode=="text"and U.backupPanel then U.backupPanel:Hide()end
     U.diagnosticWindow:Show();U.RefreshDiagnostics()
+end
+-- A text the player copies: the window of the diagnostic report with another title.
+function U.ShowTextExport(title,text)
+    U.diagnosticText,U.diagnosticTitle=text,title
+    U.ShowDiagnostics("text")
 end
 
 function U.CreateMinimapButton()

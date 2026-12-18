@@ -1,6 +1,8 @@
 -- Planner page, views "Raid night" and "Attendance": the raid night of an own event (who is there, who is missing, begin and end)
 -- and the attendance of the last weeks. The raid night is read from Attendance.lua and stays on this character; the attendance also
 -- shows what AttendanceShare.lua received (nights of other organizers: for officers, and the own rating of every member).
+-- Besides the people, a night lists its loot (group "Loot") and exports it as text; a guild raid without an appointment (scope ADHOC)
+-- is a night of its own with "No appointment".
 local Z,L,A,S,V,U=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups,ZenialCommunity.Attendance,ZenialCommunity.UI
 local K,T,ST=Z.Kit,Z.Theme,Z.ScheduleTime
 local H
@@ -38,7 +40,7 @@ local function model()
 end
 local function optionLabel(id)
     local night=V.Get(id);local e=S.GetOwned(id)
-    if night then return activityName(night.activity)..' · '..shortDate(night.startsAt)end
+    if night then return activityName(night.activity)..' · '..shortDate(night.startsAt)..(V.IsAdhoc(night)and' · '..tr('No appointment')or'')end
     if e then return activityName(e.activity)..' · '..shortDate(e.startsAt)end
     return tostring(id)
 end
@@ -69,6 +71,30 @@ local function statusText(night,p,mode)
     if p.set then parts[#parts+1]=tr('corrected')end
     return parts
 end
+-- Name of an item in the colour of its quality (plain while the quality is unknown).
+local function itemText(id,quality)
+    local name=V.ItemName(id)or Z.T('Item %d',id)
+    local c=quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    if c and type(c.hex)=='string'then return c.hex..name..'|r',name end
+    return name,name
+end
+-- The sixth group: the loot of the night (blue and epic), oldest first. The tooltip of a row is the one of the item.
+local function lootRows(night)
+    local list=V.LootList(night);if#list==0 then return{}end
+    local head=tr('Loot')..' · '..#list
+    local items={{text=head,flat=true,textInset=0,height=24,display=K.Paint('gold',head)}}
+    for _,e in ipairs(list)do
+        local shown,name=itemText(e.item,e.quality)
+        local who,class=V.PersonName(night,e.who),nil
+        for key,p in pairs(night.people)do if V.NameKey(key)==e.who then class=p.classFile end end
+        local boss=V.LootBossName(night,e.boss)
+        local qty=e.n>1 and' x'..e.n or''
+        local tail=boss and' · '..boss or''
+        items[#items+1]={text=name..qty..' · '..who..tail,height=26,itemID=e.item,
+            display=shown..qty..K.Paint('dim',' · ')..coloredName(who,class)..(tail~=''and K.Paint('dim',tail)or'')}
+    end
+    return items
+end
 -- The people of the shown night in the five groups; each group is a heading and its rows.
 local function buildRows(night,mode)
     local groups={MISSING={},HERE={},SUBS={},NOPLAN={},DECLINED={}}
@@ -76,7 +102,7 @@ local function buildRows(night,mode)
         local group
         local code=p.set and V.Rate(night,p) -- a corrected person stands where the correction puts him
         if code then group=V.IsPresent(code)and'HERE'or code=='ABSENT'and'MISSING'or'DECLINED'
-        elseif p.lead or p.first and(planned(p)or p.plan=='DECLINED'or p.plan=='WITHDRAWN')then group='HERE'
+        elseif p.lead or p.first and(V.IsAdhoc(night)or planned(p)or p.plan=='DECLINED'or p.plan=='WITHDRAWN')then group='HERE'
         elseif planned(p)then group='MISSING'
         elseif p.plan=='WAITLIST'then group='SUBS'
         elseif p.plan==nil then group='NOPLAN'
@@ -106,6 +132,7 @@ local function buildRows(night,mode)
             end
         end
     end
+    for _,item in ipairs(lootRows(night))do items[#items+1]=item end
     return items
 end
 -- "Tank 1/2 · Healer 2/2 · Damage 3/5": there / planned for each role.
@@ -127,6 +154,7 @@ local function headerText(night,e,mode)
     if mode=='PRE'then state=now<night.startsAt and Z.T('Starts in %s',span(night.startsAt-now))or tr('Not begun')
     elseif mode=='RUN'then state=Z.T('Running since %s',shortDate(night.begin))
     else state=Z.T('Ended after %s',span(night.finish-night.begin))end
+    if V.IsAdhoc(night)then state=tr('No appointment')..' · '..state end
     lines[1]=K.Paint('text',state)
     lines[2]=K.Paint('textSoft',roleLine(night))
     if mode~='PRE'then lines[3]=K.Paint('textSoft',Z.T('Bosses defeated: %d',#night.kills))end
@@ -171,6 +199,7 @@ function U.RefreshRaidNight()
         U.raidNightToggle:SetEnabled(mode=='RUN'or V.CanBegin(night.eventID,true)==true)
         U.raidNightInvite:SetEnabled(e~=nil and e.status=='OPEN')
     end
+    U.raidNightExport:SetShown(night~=nil and mode~='PRE')
     H.showControl(U.raidNightCorrect,mode=='END')
     U.raidNightDelete:SetShown(mode=='END');U.raidNightNew:SetShown(night==nil)
     if mode=='END'then
@@ -222,6 +251,11 @@ function U.CreateRaidNight(page,helpers)
             V.Delete(id);U.raidNightPerson=nil;U.raidNightChosen=false;U.RefreshRaidNight()
         end)
     end,'danger')
+    -- Copyable text of the loot and the attendance (the window of the diagnostic report).
+    U.raidNightExport=button(f,tr('Export'),594,-349,150,function()
+        local night=model();if not night or not U.ShowTextExport then return end
+        U.ShowTextExport(tr('Raid night export'),V.ExportText(night,function(code)return tr(STATUS[code]or'Unknown')end))
+    end)
     U.raidNightNew=button(f,tr('New event'),700,-349,132,function()
         U.scheduledScopeHint=nil;U.OpenActivityCreator();U.creatorWhen:SetText('PLANNED');U.ConfigureActivityCreator()
     end)

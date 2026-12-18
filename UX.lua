@@ -839,6 +839,15 @@ local function rows(view, items, height)
                 end
                 if GameTooltip and b.HookScript then
                     b:HookScript('OnEnter', function(self)
+                        -- A row with an item ID shows the tooltip of that item.
+                        local itemID = self.zenialItem and self.zenialItem.itemID
+                        if itemID and GameTooltip.SetHyperlink then
+                            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+                            if pcall(GameTooltip.SetHyperlink, GameTooltip, 'item:' .. itemID) then
+                                GameTooltip:Show()
+                                return
+                            end
+                        end
                         local text = U.RowTooltipText(self)
                         if text then
                             GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')

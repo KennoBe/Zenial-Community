@@ -2385,3 +2385,11 @@ DE["Blood of the Black Dragon Champion"]="Blut des schwarzen Drachenchampions"
 DE["Attunement to the Core"]="Einstimmung auf den Kern"
 DE["Blackhand's Command"]="Schwarzhands Befehl"
 DE["Naxxramas access"]="Zugang zu Naxxramas"
+
+-- Planner: loot log, export and guild raid without an appointment
+DE["Loot"]="Beute"
+DE["Item %d"]="Gegenstand %d"
+DE["No appointment"]="Ohne Termin"
+DE["Raid night export"]="Export des Raidabends"
+DE["Date time;Boss;Player;Item ID;Name"]="Datum Zeit;Boss;Spieler;Item-ID;Name"
+DE["Name;Rating"]="Name;Bewertung"

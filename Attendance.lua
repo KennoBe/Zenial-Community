@@ -1,12 +1,13 @@
 -- Raid night and attendance of the planner (step 4a). The client of the organizer holds the start, every boss kill and the end of
 -- an own event and rates who came. Kept on this character (Z.db.attendance), never exported. Nothing in here sends anything: the
 -- finished nights of guild events (scope GUILD) are shared by AttendanceShare.lua (officers, and each member's own rating); nights
--- of the scopes ALL and TEAM never leave this character. Overview and PersonNights also take in the nights officers received.
+-- of the scopes ALL, TEAM and ADHOC (a guild raid without an appointment) never leave this character. Overview and PersonNights
+-- also take in the nights officers received. Each night also keeps the blue and epic loot of the raid (never shared).
 -- A night lives on its own: it copies the plan of the event while it runs and stays when the event is cleaned up.
 local Z,L,A,S=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter,ZenialCommunity.ScheduledGroups
 local V={VERSION=1,WEEKS=26,MAX_NIGHTS=150,MAX_PEOPLE=80,MAX_KILLS=40,
     EARLY=1800,MANUAL_EARLY=7200,LATE=600,LEFT=900,AWAY=1200,GRACE=3*3600,DUPLICATE=120,GAP=180,
-    IDLE=15,ACTIVE=60,ROSTER_GAP=5,OVERVIEW_WEEKS=8,revision=0};Z.Attendance=V
+    IDLE=15,ACTIVE=60,ROSTER_GAP=5,OVERVIEW_WEEKS=8,MAX_LOOT=200,LOOT_BOSS=300,ADHOC_AWAY=900,ADHOC_MIN=5,revision=0};Z.Attendance=V
 local DAY=86400
 local TIME_MAX=4102444799
 -- Every change of what a finished night says counts up; stamps tells which night it was (the sharing recomputes only that one).
@@ -15,7 +16,7 @@ function V.Touch(id)V.revision=V.revision+1;V.stamps[id]=V.revision end
 local PLANS={CONFIRMED=true,RESERVED=true,WAITLIST=true,DECLINED=true,WITHDRAWN=true}
 local SETS={PRESENT=true,LATE=true,LEFT=true,ABSENT=true,EXCUSED=true}
 local ROLES={TANK=true,HEALER=true,DAMAGER=true}
-local SCOPES={ALL=true,GUILD=true,TEAM=true}
+local SCOPES={ALL=true,GUILD=true,TEAM=true,ADHOC=true}
 local PARTICIPANT_PLAN={CONFIRMED='CONFIRMED',WAITLIST='WAITLIST',REQUESTED='WAITLIST',DECLINED='DECLINED',WITHDRAWN='WITHDRAWN'}
 local function int(v,lo,hi)return L.Int(v,lo,hi)end
 local function classOK(v)return v==nil or type(v)=='string'and#v<=16 and v:match('^%u[%u_]*$')~=nil end
@@ -50,6 +51,13 @@ local function keepOrder(key,p)
     local rank=p.lead and 0 or p.first and 1 or(p.plan=='CONFIRMED'or p.plan=='RESERVED')and 2 or p.plan=='WAITLIST'and 3 or 4
     return rank
 end
+local function cleanLoot(e)
+    if type(e)~='table'or not int(e.item,1,10000000)or not L.Text(e.who,113)or not int(e.t,1,TIME_MAX)then return nil end
+    if e.boss~=nil and not int(e.boss,1,1000000)then return nil end
+    local qty=e.n==nil and 1 or e.n
+    if not int(qty,1,1000)then return nil end
+    return{item=e.item,who=e.who,t=e.t,boss=e.boss,n=qty}
+end
 local function cleanNight(id,n)
     if type(n)~='table'or n.eventID~=id or not L.Text(id,32)or not L.Text(n.activity,64)then return nil end
     if not int(n.startsAt,1,TIME_MAX)or not int(n.endsAt,n.startsAt,TIME_MAX)or not int(n.begin,1,TIME_MAX)then return nil end
@@ -61,7 +69,7 @@ local function cleanNight(id,n)
     if n.finish~=nil and ended==nil then ended='MANUAL'elseif n.finish==nil then ended=nil end
     for _,field in ipairs({'inst','seen','out'})do if n[field]~=nil and not int(n[field],1,TIME_MAX)then return nil end end
     local out={eventID=id,activity=n.activity,startsAt=n.startsAt,endsAt=n.endsAt,scope=n.scope,scopeGuild=n.scopeGuild,teamID=n.teamID,teamName=n.teamName,
-        begin=n.begin,finish=n.finish,started=n.started,ended=ended,inst=n.inst,seen=n.seen,out=n.out,kills={},people={}}
+        begin=n.begin,finish=n.finish,started=n.started,ended=ended,inst=n.inst,seen=n.seen,out=n.out,kills={},people={},loot={}}
     if type(n.kills)=='table'then
         local list={}
         for _,k in ipairs(n.kills)do
@@ -69,6 +77,16 @@ local function cleanNight(id,n)
         end
         table.sort(list,function(a,b)if a.t~=b.t then return a.t<b.t end;return a.id<b.id end)
         for i=1,math.min(#list,V.MAX_KILLS)do out.kills[i]=list[i]end
+    end
+    if type(n.loot)=='table'then
+        local list={}
+        for _,e in ipairs(n.loot)do local entry=cleanLoot(e);if entry then list[#list+1]=entry end end
+        table.sort(list,function(a,b)
+            if a.t~=b.t then return a.t<b.t end
+            if a.item~=b.item then return a.item<b.item end
+            return a.who<b.who
+        end)
+        for i=1,math.min(#list,V.MAX_LOOT)do out.loot[i]=list[i]end
     end
     if type(n.people)=='table'then
         local list={}
@@ -288,12 +306,15 @@ end
 -- ---------------------------------------------------------------------------------------------
 -- Begin and end
 -- ---------------------------------------------------------------------------------------------
+local finishNight
+function V.IsAdhoc(night)return night~=nil and night.scope=='ADHOC'end
 function V.CanBegin(eventID,manual)
     if not usable()then return false,'Attendance data is unavailable. Data was preserved.'end
     local e=eventID and S and S.GetOwned(eventID)
     if not e or e.ownerKey~=Z.me.key or e.status~='OPEN'then return false,'This activity is no longer available.'end
+    -- A guild raid without an appointment gives way to the planned night.
     local running=V.Running()
-    if running then return false,'A raid night is already running.'end
+    if running and not V.IsAdhoc(running)then return false,'A raid night is already running.'end
     local night=V.store.nights[eventID]
     if night and not(night.finish and night.ended=='AUTO')then return false,'This raid night is already over.'end
     local now=A.Now()
@@ -305,6 +326,7 @@ function V.Begin(eventID,how)
     local ok,why=V.CanBegin(eventID,how=='MANUAL')
     if not ok then return false,why end
     local e,now=S.GetOwned(eventID),A.Now()
+    local adhoc=V.Running();if adhoc and V.IsAdhoc(adhoc)then finishNight(adhoc,nil,'AUTO')end
     local night=V.store.nights[eventID]
     if night then night.finish,night.ended,night.out=nil,nil,nil;V.Touch(eventID)
     else
@@ -312,7 +334,7 @@ function V.Begin(eventID,how)
         local scope,guild;if e.scope=='GUILD'or e.scope=='TEAM'or e.scope=='ALL'then scope=e.scope;guild=e.scope=='GUILD'and L.Text(e.scopeGuild,64)and e.scopeGuild or nil end
         night={eventID=eventID,activity=e.activity,startsAt=e.startsAt,endsAt=e.endsAt,scope=scope,scopeGuild=guild,
             teamID=L.Text(e.teamID,32)and e.teamID or nil,teamName=team and L.Text(team.name,32)and team.name or nil,
-            begin=now,started=how=='AUTO'and'AUTO'or'MANUAL',kills={},people={}}
+            begin=now,started=how=='AUTO'and'AUTO'or'MANUAL',kills={},people={},loot={}}
         V.store.nights[eventID]=night
     end
     night.seen=now;if inRaidInstance()then night.inst=now end
@@ -323,7 +345,7 @@ function V.Begin(eventID,how)
     changed()
     return true,night
 end
-local function finishNight(night,finish,how)
+finishNight=function(night,finish,how)
     local now=A.Now()
     finish=math.max(night.begin,math.min(finish or now,math.max(now,night.begin)))
     night.finish,night.ended,night.out=finish,how,nil
@@ -525,6 +547,95 @@ function V.BossName(kill)
 end
 
 -- ---------------------------------------------------------------------------------------------
+-- Loot log (blue and epic loot of everybody, read with the format strings of the game) and its export
+-- ---------------------------------------------------------------------------------------------
+-- The longer ("multiple") strings first: the short one would swallow "x2" into the link.
+local LOOT_FORMATS={
+    {'LOOT_ITEM_SELF_MULTIPLE',self=true,link=1,qty=2},{'LOOT_ITEM_PUSHED_SELF_MULTIPLE',self=true,link=1,qty=2},
+    {'LOOT_ITEM_MULTIPLE',who=1,link=2,qty=3},{'LOOT_ITEM_PUSHED_MULTIPLE',who=1,link=2,qty=3},
+    {'LOOT_ITEM_SELF',self=true,link=1},{'LOOT_ITEM_PUSHED_SELF',self=true,link=1},
+    {'LOOT_ITEM',who=1,link=2},{'LOOT_ITEM_PUSHED',who=1,link=2},
+}
+-- nil while the client does not know the item (yet).
+local function itemQuality(id)
+    local quality=A.Call(C_Item and C_Item.GetItemQualityByID,id)
+    if not L.Int(quality,0,20)then local _,_,q=A.Call(C_Item and C_Item.GetItemInfo or GetItemInfo,id);quality=q end
+    return L.Int(quality,0,20)and quality or nil
+end
+V.ItemQuality=itemQuality
+function V.ItemName(id)
+    local name=A.Call(C_Item and C_Item.GetItemNameByID,id)
+    if not(A.Safe(name)and type(name)=='string'and name~='')then name=A.Call(C_Item and C_Item.GetItemInfo or GetItemInfo,id)end
+    return A.Safe(name)and type(name)=='string'and name~=''and name or nil
+end
+-- CHAT_MSG_LOOT while a night runs. Known quality below blue is dropped; an unknown one is kept and filtered when shown.
+function V.OnLoot(message)
+    local night=V.Running();if not night or not A.Safe(message)or type(message)~='string'then return false end
+    night.loot=night.loot or{}
+    if#night.loot>=V.MAX_LOOT then return false end
+    for _,spec in ipairs(LOOT_FORMATS)do
+        local numeric,strings=A.MatchFormat(_G[spec[1]],message)
+        if numeric then
+            local link=strings[spec.link];local id=type(link)=='string'and tonumber(link:match('|Hitem:(%d+)'))
+            if not int(id,1,10000000)then return false end
+            local who
+            if spec.self then who=Z.me and Z.me.key and nameKey(Z.me.key)else who=L.Identity(strings[spec.who])end
+            if not L.Text(who,113)then return false end
+            local quality=itemQuality(id);if quality and quality<3 then return false end
+            local qty=spec.qty and numeric[spec.qty]or 1
+            if not int(qty,1,1000)then return false end
+            local now=A.Now();if now<=0 then return false end
+            local boss
+            for i=#night.kills,1,-1 do
+                local k=night.kills[i]
+                if k.t<=now and now-k.t<=V.LOOT_BOSS then boss=k.id;break end
+            end
+            night.loot[#night.loot+1]={item=id,who=who,t=now,boss=boss,n=qty}
+            changed();return true
+        end
+    end
+    return false
+end
+-- The loot to show: oldest first, without the items now known to be below blue.
+function V.LootList(night)
+    local out={}
+    for _,e in ipairs(night.loot or{})do
+        local quality=itemQuality(e.item)
+        if quality==nil or quality>=3 then out[#out+1]={item=e.item,who=e.who,t=e.t,boss=e.boss,n=e.n or 1,quality=quality}end
+    end
+    return out
+end
+function V.PersonName(night,who)
+    for key,p in pairs(night.people)do if nameKey(key)==who then return p.name end end
+    return nameFromKey(who)
+end
+function V.LootBossName(night,id)
+    if not id then return nil end
+    for _,k in ipairs(night.kills)do if k.id==id then return V.BossName(k)end end
+    return V.BossName({id=id})
+end
+local function stamp(t)
+    local ST=Z.ScheduleTime;local c=ST and(ST.Local(t)or ST.UTC(t))
+    if not c then return tostring(t)end
+    return string.format('%04d-%02d-%02d %02d:%02d',c.year,c.month,c.day,c.hour,c.min)
+end
+local function cell(v)return(tostring(v or''):gsub('[;%c]',' '))end
+-- Text to copy: one line per loot piece, then the rating of everybody. rateLabel turns a rating code into text (default: the code).
+function V.ExportText(night,rateLabel)
+    local lines={Z.T('Date time;Boss;Player;Item ID;Name')}
+    for _,e in ipairs(V.LootList(night))do
+        local row=table.concat({stamp(e.t),cell(V.LootBossName(night,e.boss)),cell(V.PersonName(night,e.who)),e.item,cell(V.ItemName(e.item))},';')
+        for _=1,math.min(e.n,40)do lines[#lines+1]=row end
+    end
+    lines[#lines+1]='';lines[#lines+1]=Z.T('Name;Rating')
+    local list={}
+    for _,p in pairs(night.people)do local code=V.Rate(night,p);if code then list[#list+1]={name=p.name,code=code}end end
+    table.sort(list,function(a,b)local x,y=string.lower(a.name),string.lower(b.name);if x~=y then return x<y end;return a.name<b.name end)
+    for _,r in ipairs(list)do lines[#lines+1]=cell(r.name)..';'..cell(rateLabel and rateLabel(r.code)or r.code)end
+    return table.concat(lines,'\n')
+end
+
+-- ---------------------------------------------------------------------------------------------
 -- Events and tick
 -- ---------------------------------------------------------------------------------------------
 -- Boss kills: ENCOUNTER_END (success only) and BOSS_KILL; the second report of one kill is the same kill.
@@ -590,6 +701,59 @@ local function autoStart(now)
     if best then return(V.Begin(best.id,'AUTO'))end
     return false
 end
+
+-- A guild raid without an appointment: the leader of a raid group inside a raid instance, no night running, at least five people
+-- and two thirds of the group in the complete guild list. Starts only; the rules of the group at the start are not checked again.
+-- Only the cached guild list is read (nothing is asked of the game), and nothing is decided in combat.
+local function guildIdentities()
+    local S2=Z.Social;local info=S2 and S2.GuildMembers and S2.GuildMembers()
+    if not(info and info.loaded and info.complete==true)then return nil end
+    local ids,n={},0
+    for _,m in ipairs(info.members or{})do if m.id then ids[m.id]=true;n=n+1 end end
+    if n==0 then return nil end
+    return ids,info.guild
+end
+local function adhocActivity()
+    local name,_,_,_,_,_,_,id=A.Call(GetInstanceInfo)
+    local M=Z.PublicLFGMap;local catalogue=M and M.ActivityForInstance and M.ActivityForInstance(id)
+    if L.Text(catalogue,64)then return catalogue end
+    if A.Safe(name)and L.Text(name,64)then return name end
+    return'Raid'
+end
+function V.CheckAdhoc(now)
+    if not V.store or V.Running()or inCombat()then return false end
+    -- The cheap questions first: alone or in a small group the game is not asked anything else.
+    local total=A.Call(GetNumGroupMembers)or 0
+    if total<V.ADHOC_MIN or instanceKind()~='raid'then return false end
+    if A.Call(UnitIsGroupLeader,'player')~=true then return false end
+    local ids,guild=guildIdentities();if not ids then return false end
+    local mine=0
+    for _,member in ipairs(readGroup())do local id=L.Identity(member.name);if id and ids[id]then mine=mine+1 end end
+    if mine*3<total*2 then return false end
+    local id='ADHOC-'..now;local n=1
+    while V.store.nights[id]do n=n+1;id='ADHOC-'..now..'-'..n end
+    local night={eventID=id,activity=adhocActivity(),startsAt=now,endsAt=now,scope='ADHOC',scopeGuild=L.Text(guild,64)and guild or nil,
+        begin=now,started='AUTO',seen=now,inst=now,kills={},people={},loot={}}
+    V.store.nights[id]=night;V.running=id
+    readInto(night,now)
+    prune(V.store,now)
+    V.nextTick=A.Clock()+V.ACTIVE
+    changed()
+    return true
+end
+-- The end of such a night: the group is gone, or the leader stayed outside of the instance for 15 minutes.
+local function stepAdhoc(night,now)
+    local lastSeen=night.seen
+    local gapped=lastSeen~=nil and now-lastSeen>V.GAP
+    if not inGroup()then return finishNight(night,gapped and lastSeen or now,'AUTO')end
+    if inRaidInstance()then night.inst=now;night.out=nil
+    elseif night.inst then
+        if not night.out or gapped then night.out=now end
+    end
+    night.seen=now
+    if night.out and now-night.out>=V.ADHOC_AWAY then return finishNight(night,night.inst,'AUTO')end
+    if inCombat()then V.pending=true else V.nextRoster=A.Clock()+V.ROSTER_GAP;readInto(night,now)end
+end
 -- Called every quarter second; outside a running night it costs one clock comparison, and a check every 15 seconds.
 function V.Tick()
     if not V.store then return end
@@ -602,7 +766,12 @@ function V.Tick()
     local now=A.Now()
     if now<=0 then V.nextTick=clock+V.IDLE;return end
     local night=V.Running()
-    if not night then V.nextTick=clock+V.IDLE;autoStart(now);return end
+    if not night then V.nextTick=clock+V.IDLE;if not autoStart(now)then V.CheckAdhoc(now)end;return end
     V.nextTick=clock+V.ACTIVE
+    if V.IsAdhoc(night)then
+        -- A planned night that is due takes over.
+        if autoStart(now)then return end
+        stepAdhoc(night,now);return
+    end
     step(night,now)
 end
