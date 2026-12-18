@@ -2432,3 +2432,7 @@ DE["Access complete"]="Zugang fertig"
 DE["With addon"]="Mit Addon"
 DE["Without addon"]="Ohne Addon"
 DE["Addon outdated"]="Addon veraltet"
+
+-- Raid access: where the quest is picked up 6.18.0-alpha.3
+DE["Item: %s"]="Gegenstand: %s"
+DE["Mark on map"]="Auf der Karte markieren"

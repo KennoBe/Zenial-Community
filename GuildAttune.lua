@@ -373,6 +373,72 @@ function R.QuestRequest(step)
     return{questID=id,title=R.StepName(nil,1,step),zone=q.zone or"",min=60,max=60,note=""}
 end
 
+-- Where a step is picked up (table GuildAttuneStarts.lua). {text,title,map,x,y} or nil without an entry. The area name comes from
+-- the game (map ID), the name of the quest giver is a fact of the table in both languages, chosen by the game language.
+local COMMA={deDE=true,frFR=true,esES=true,esMX=true,itIT=true,ptBR=true,ruRU=true}
+local function coord(v)
+    local text=string.format("%.1f",v)
+    local I=Z.Locale
+    if I and COMMA[I.locale]then text=text:gsub("%.",",")end
+    return text
+end
+local function percent(v)return type(v)=="number"and v==v and v>=0 and v<=100 end
+local function areaName(map)
+    if type(map)~="number"or not C_Map or type(C_Map.GetMapInfo)~="function"then return nil end
+    local ok,info=pcall(C_Map.GetMapInfo,map)
+    if ok and type(info)=="table"and A.Safe(info.name)and type(info.name)=="string"and info.name~=""and#info.name<=64 then return info.name end
+    return nil
+end
+function R.Start(step)
+    local starts=Z.GuildAttuneStarts
+    local e=starts and step and step.quests and starts[step.quests[1]]
+    if type(e)~="table"then return nil end
+    local I=Z.Locale;local german=I and I.isGerman
+    local who
+    if type(e.item)=="table"then
+        local name=german and e.item.de or e.item.en
+        if type(name)=="string"then who=Z.T("Item: %s",name)end
+    else who=german and e.de or e.en end
+    if type(who)~="string"or who==""then return nil end
+    local out={title=who}
+    local area=areaName(e.map)
+    local where=area
+    if area then
+        out.map=e.map
+        if percent(e.x)and percent(e.y)then out.x,out.y=e.x,e.y;where=area.." "..coord(e.x).." / "..coord(e.y)end
+    elseif type(e.inst)=="string"and I and I.Activity then where=I.Activity(e.inst)end
+    out.text=where and where~=""and who.." · "..where or who
+    return out
+end
+-- The map button is offered when the game has a world map to open (or can set a waypoint).
+function R.CanMark(start)
+    if type(start)~="table"or not start.map then return false end
+    return type(OpenWorldMap)=="function"or(start.x~=nil and C_Map and type(C_Map.SetUserWaypoint)=="function"and type(UiMapPoint)=="table")
+end
+-- Marks the quest giver on the map (own waypoint, followed on screen when the game can do it; TomTom when loaded) and opens the
+-- world map on the area. Every call is guarded; without the functions nothing happens. Returns true if a waypoint was set.
+function R.Mark(start)
+    if not R.CanMark(start)then return false end
+    local marked=false
+    if start.x~=nil and C_Map and type(C_Map.SetUserWaypoint)=="function"and type(UiMapPoint)=="table"and type(UiMapPoint.CreateFromCoordinates)=="function"then
+        local ok,point=pcall(UiMapPoint.CreateFromCoordinates,start.map,start.x/100,start.y/100)
+        local can=true
+        if type(C_Map.CanSetUserWaypointOnMap)=="function"then
+            local okCan,v=pcall(C_Map.CanSetUserWaypointOnMap,start.map);can=not okCan or v~=false
+        end
+        if ok and point and can and pcall(C_Map.SetUserWaypoint,point)then
+            marked=true
+            if C_SuperTrack and type(C_SuperTrack.SetSuperTrackedUserWaypoint)=="function"then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint,true)end
+        end
+    end
+    if start.x~=nil and type(TomTom)=="table"and type(TomTom.AddWaypoint)=="function"then
+        pcall(TomTom.AddWaypoint,TomTom,start.map,start.x/100,start.y/100,{title=start.title})
+    end
+    if type(OpenWorldMap)=="function"then pcall(OpenWorldMap,start.map)
+    elseif marked and type(OpenMapToUserWaypoint)=="function"then pcall(OpenMapToUserWaypoint)end
+    return marked
+end
+
 if type(CreateFrame)=="function"then
     local frame=CreateFrame("Frame");R.frame=frame
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","QUEST_TURNED_IN","UPDATE_FACTION"})do pcall(frame.RegisterEvent,frame,event)end

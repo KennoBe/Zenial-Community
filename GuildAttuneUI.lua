@@ -46,10 +46,14 @@ local function who(names,template,countTemplate)
     local text=table.concat(list,', ')
     return template and tr(template,text)or text
 end
-local function countRow(list,key,title,names,action,template,countTemplate)
+-- start = where the quest is picked up (GuildAttune.Start): "Quest giver · area x / y" follows the names in the second line.
+local function countRow(list,key,title,names,action,template,countTemplate,start)
     local n=#names
-    local entry={text=title,subtitle=who(names,template,countTemplate or'%d members'),height=ROW,icon=T.IconSpec('members'),iconColor='muted',iconSize=22,
-        click=n>0 and function()toggle(key)end or nil,action=action}
+    local line=who(names,template,countTemplate or'%d members')
+    if start then line=line..'  ·  '..start.text end
+    local A=Z.GuildAttune
+    local entry={text=title,subtitle=line,height=ROW,icon=T.IconSpec('members'),iconColor='muted',iconSize=22,
+        click=n>0 and function()toggle(key)end or nil,action=action,startMark=start and A and A.CanMark(start)and start or nil}
     list[#list+1]=entry
     nameRows(list,key,names)
 end
@@ -69,7 +73,7 @@ local function items(view)
         local raid=item.raid
         list[#list+1]=head(Z.Locale.Activity(raid.activity),item.reported)
         for _,st in ipairs(item.steps)do
-            countRow(list,raid.key..':'..st.index,A.StepName(raid,st.index,st.step),st.names,groupAction(st.step),'Next quest for: %s','Next quest for %d members')
+            countRow(list,raid.key..':'..st.index,A.StepName(raid,st.index,st.step),st.names,groupAction(st.step),'Next quest for: %s','Next quest for %d members',A.Start(st.step))
         end
         countRow(list,raid.key..':done',tr('Access complete'),item.finished)
     end
@@ -87,6 +91,34 @@ local function items(view)
         end
     end
     return list
+end
+
+-- Small map button at the right end of a row with a quest giver: marks him on the map and opens the map. The list draws its rows
+-- itself (UX.lua), so the buttons are put on the rows after each drawing.
+local MARK_W=22
+function U.GuildAttuneMarks(view)
+    for _,b in ipairs(view.rows or{})do
+        local item=b.zenialItem
+        local start=b.IsShown and b:IsShown()and item and item.startMark or nil
+        if start then
+            if not b.zenialMark then
+                local m=T.Button(b,'',MARK_W,MARK_W,nil,'secondary');b.zenialMark=m
+                local icon=m:CreateTexture(nil,'OVERLAY');icon:SetSize(14,14);icon:SetPoint('CENTER');T.SetIcon(icon,'pin','textSoft')
+                m:SetScript('OnClick',function(self)local A=Z.GuildAttune;if A and self.zenialStart then pcall(A.Mark,self.zenialStart)end end)
+                m:SetScript('OnEnter',function(self)
+                    if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:SetText(tr('Mark on map'));GameTooltip:Show()end
+                end)
+                m:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
+            end
+            local m=b.zenialMark;m.zenialStart=start
+            local right=8+(item.action and(item.action.width or 70)+6 or 0)
+            m:ClearAllPoints();m:SetPoint('RIGHT',-right,0);m:Show()
+            for _,fs in ipairs({b.text,b.subtitle})do
+                local w=fs and fs.GetWidth and fs:GetWidth()
+                if type(w)=='number'and w>MARK_W+8 then fs:SetWidth(w-MARK_W-8)end
+            end
+        elseif b.zenialMark then b.zenialMark:Hide()end
+    end
 end
 
 -- A request for the quest of a step: the editor with the values of the quest, never sent by itself.
@@ -131,6 +163,12 @@ function U.FillGuildAttune()
     local A=Z.GuildAttune;local view=A and A.View()or{raids={},reps={},silent={}}
     local rows=view.has and items(view)or{}
     U.SetEmptyHint(U.guildAttuneList,'No raid access reported yet.','bell')
-    U.guildAttuneHelpers.rows(U.guildAttuneList,rows,ROW)
+    local view=U.guildAttuneList
+    U.guildAttuneHelpers.rows(view,rows,ROW)
+    local draw=view.zenialRender
+    if draw then
+        view.zenialRender=function()draw();U.GuildAttuneMarks(view)end
+        view.zenialRender()
+    end
 end
 return U
