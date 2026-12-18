@@ -14,6 +14,7 @@ local PAD,ROW,GOALS=12,24,3
 local HEAD_Y,BAR_Y,WEEK_Y,ROWS_Y,EXTRA_Y=10,34,52,74,150
 local BASE_HEIGHT,EXTRA_HEIGHT=ROWS_Y+GOALS*ROW+8,EXTRA_Y+26+8
 local NAME_W,COUNT_W,DOT,DOT_GAP,BAR_GAP=170,64,10,4,10
+local INFO=18
 local GOAL_NAMES={T='Shared bosses',B='Dungeon bosses',R='Raid bosses',U='Level-ups',P='Battlegrounds',H='Help'}
 local SEPARATORS={de='.',en=','}
 U.GuildGoalNames=GOAL_NAMES
@@ -70,18 +71,17 @@ function U.BuildGuildProgress(ov,H)
         U.guildSig=nil;U.RefreshGuildPage()
     end,'danger')
     card.no=T.Button(card,tr('Cancel'),90,22,function()U.guildProgressConfirm=false;U.guildSig=nil;U.RefreshGuildPage()end,'secondary')
-    card:EnableMouse(true)
-    card:SetScript('OnEnter',function(self)
+    card.info=K.IconButton(card,'info',18,nil,nil)
+    card.info:SetScript('OnEnter',function(self)
         local view=Z.GuildProgress and Z.GuildProgress.View()
         if not(view and GameTooltip and GameTooltip.SetOwner)then return end
-        GameTooltip:SetOwner(self,'ANCHOR_TOP')
-        GameTooltip:AddLine(tr('Everyone who takes part counts: five guild members at one boss count five times.'),1,.9,.7,true)
-        GameTooltip:AddLine(tr('Playing together with guild members gives double XP.'),1,.9,.7,true)
-        GameTooltip:AddLine(tr('Counted from %d members with ZENIAL.',view.week.people),1,.9,.7,true)
-        GameTooltip:AddLine(tr('The level comes from ZENIAL, not from the game.'),1,.9,.7,true)
+        GameTooltip:SetOwner(self,'ANCHOR_BOTTOM')
+        GameTooltip:SetText(tr('Guild XP'))
+        GameTooltip:AddLine(tr('Every member counts on their own.'),1,.9,.7,true)
+        GameTooltip:AddLine(tr('Double in a group with guild members.'),1,.9,.7,true)
+        GameTooltip:AddLine(tr("ZENIAL's own level, counted from %d members.",view.week.people),1,.9,.7,true)
         GameTooltip:Show()
     end)
-    card:SetScript('OnLeave',function()if GameTooltip and GameTooltip.Hide then GameTooltip:Hide()end end)
     if card.SetClipsChildren then card:SetClipsChildren(true)end
     return card
 end
@@ -100,7 +100,7 @@ end
 function U.LayoutGuildProgress(w)
     if not card then return end
     local inner=w-2*PAD
-    place(card.title,PAD,-HEAD_Y,math.floor(inner/2));place(card.xp,PAD+math.floor(inner/2),-HEAD_Y-2,inner-math.floor(inner/2))
+    place(card.title,PAD,-HEAD_Y,math.floor(inner/2));place(card.xp,PAD+math.floor(inner/2),-HEAD_Y-2,inner-math.floor(inner/2)-INFO-4);place(card.info,w-PAD-INFO,-HEAD_Y)
     place(card.bar,PAD,-BAR_Y,inner);card.bar:SetBarWidth(inner)
     place(card.week,PAD,-WEEK_Y,inner)
     local dotsW=3*DOT+2*DOT_GAP

@@ -32,9 +32,23 @@ local function nameRows(list,key,names)
         list[#list+1]={text=text,height=NAME_ROW,indent=16,textInset=24,display=not e.online and K.Paint('dim',text)or nil}
     end
 end
-local function countRow(list,key,title,names,action)
+-- Who is meant: "you, Anna" up to three names (the own character first as "you"), else the number.
+local NAMES_SHOWN=3
+local function who(names,template,countTemplate)
     local n=#names
-    local entry={text=title,subtitle=tr('Here: %d',n),height=ROW,icon=T.IconSpec('members'),iconColor='muted',iconSize=22,
+    if n==0 then return tr('Nobody')end
+    if n>NAMES_SHOWN then return tr(countTemplate,n)end
+    local list,own={},nil
+    for _,e in ipairs(names)do
+        if e.own and not own then own=true else list[#list+1]=short(e.name)end
+    end
+    if own then table.insert(list,1,tr('you'))end
+    local text=table.concat(list,', ')
+    return template and tr(template,text)or text
+end
+local function countRow(list,key,title,names,action,template,countTemplate)
+    local n=#names
+    local entry={text=title,subtitle=who(names,template,countTemplate or'%d members'),height=ROW,icon=T.IconSpec('members'),iconColor='muted',iconSize=22,
         click=n>0 and function()toggle(key)end or nil,action=action}
     list[#list+1]=entry
     nameRows(list,key,names)
@@ -49,13 +63,15 @@ local function groupAction(step)
 end
 local function items(view)
     local A=Z.GuildAttune;local list={}
+    local intro=tr('Which access quest the members are at and who may already enter the raid.')
+    list[#list+1]={text=intro,height=NAME_ROW,textInset=0,noWrap=true,display=K.Paint('dim',intro)}
     for _,item in ipairs(view.raids)do
         local raid=item.raid
         list[#list+1]=head(Z.Locale.Activity(raid.activity),item.reported)
         for _,st in ipairs(item.steps)do
-            countRow(list,raid.key..':'..st.index,A.StepName(raid,st.index,st.step),st.names,groupAction(st.step))
+            countRow(list,raid.key..':'..st.index,A.StepName(raid,st.index,st.step),st.names,groupAction(st.step),'Next quest for: %s','Next quest for %d members')
         end
-        countRow(list,raid.key..':done',tr('Done'),item.finished)
+        countRow(list,raid.key..':done',tr('Access complete'),item.finished)
     end
     for _,item in ipairs(view.reps)do
         list[#list+1]=head(A.RepName(item.rep),item.reported)

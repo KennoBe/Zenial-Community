@@ -10,8 +10,11 @@ local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
 local VIEWS={'overview','members','appointments','activity','help','attune'}
 local METRIC_ROW,ACTIVITY_ROW=40,48
 local MESSAGE_MIN,CARDS_MIN=58,100
-local NEWS_HEAD,NEWS_ROW,NEWS_PAD,NEWS_ROWS,NEWS_SEND,NEWS_TITLE=32,22,4,3,80,150
+local NEWS_HEAD,NEWS_ROW,NEWS_PAD,NEWS_ROWS,NEWS_SEND,NEWS_TITLE=32,22,4,4,80,150
 local NEWS_MIN=NEWS_HEAD+NEWS_ROW+NEWS_PAD
+local NEWS_MORE_W=84
+-- With several messages the card keeps room for two rows: one message and the line with the number of the others.
+local function newsMin(count)return NEWS_MIN+(count>1 and NEWS_ROW or 0)end
 local function tr(s,...)return Z.T(s,...)end
 local function place(f,x,y,w,h)
     f:ClearAllPoints();f:SetPoint('TOPLEFT',x,y);if w then f:SetWidth(w)end;if h then f:SetHeight(h)end
@@ -257,6 +260,7 @@ local function memberTooltip(entry,parts)
     return table.concat(lines,'\n'),lines
 end
 local onMemberClick
+local ADDON_BADGE='|TInterface\\AddOns\\ZenialCommunity\\Media\\Icon.tga:14|t '
 local function memberItem(entry,zenial,now,status)
     local contact=entry.id and zenial[entry.id]
     local state,version=zenialState(entry.id,status)
@@ -272,17 +276,20 @@ local function memberItem(entry,zenial,now,status)
     end
     if not entry.level and not entry.classFile then parts[#parts+1]=tr('Details unknown')end
     if entry.rank then parts[#parts+1]=entry.rank end
-    local zenialAt
+    -- The tooltip keeps the full statement; the list shows the addon as the symbol before the name and only a warning when it is old.
+    local tipParts={};for index,part in ipairs(parts)do tipParts[index]=part end
+    local role=contact and roleOf(contact)
     if contact or state then
-        local role=contact and roleOf(contact)
         local label='ZENIAL'..(version and' '..version or'')
-        if state=='old'then label=label..' · '..tr('outdated')end
-        parts[#parts+1]=role and(label..' · '..role)or label;zenialAt=#parts
-    else parts[#parts+1]=tr('No ZENIAL seen')end
-    local tooltip,lines=memberTooltip(entry,parts)
+        if state=='old'then label=label..' · '..tr('Addon outdated')end
+        tipParts[#tipParts+1]=role and(label..' · '..role)or label
+        display=ADDON_BADGE..display
+        if role then parts[#parts+1]=role end
+    else tipParts[#tipParts+1]=tr('No ZENIAL seen')end
+    local tooltip,lines=memberTooltip(entry,tipParts)
     local row={}
     for index,part in ipairs(parts)do row[index]=part end
-    if state=='old'then row[zenialAt]=K.Paint('warning',parts[zenialAt])end
+    if state=='old'then parts[#parts+1]=tr('Addon outdated');row[#row+1]=K.Paint('warning',tr('Addon outdated'))end
     if entry.zone then row[#row+1]=entry.zone end
     if entry.note then row[#row+1]='"'..shortNote(entry.note)..'"'end
     local info={entry=entry,contact=contact,own=isOwn(entry,contact),lines=lines}
@@ -341,7 +348,7 @@ function U.SetGuildFilter(key,value)
     elseif key=='online'or key=='zenial'or key=='noZenial'or key=='old'then value=value==true end
     if filter[key]==value then return end
     filter[key]=value;U.guildSig=nil
-    -- "Without ZENIAL" excludes the two others (nothing could match).
+    -- "Without addon" excludes the two others (nothing could match).
     if value==true then
         local off={zenial={'noZenial'},old={'noZenial'},noZenial={'zenial','old'}}
         local boxes={zenial=U.guildZenialOnly,old=U.guildOldOnly,noZenial=U.guildNoZenial}
@@ -470,6 +477,7 @@ local function buildNews(ov,H)
         row.text=oneLine(K.Text(row,'','body','textSoft'));row.text:SetPoint('LEFT',6,0);row.text:SetPoint('RIGHT',-6,0);row.text:SetHeight(14);row.text:SetJustifyH('LEFT')
         row.delete=K.IconButton(row,'close',18,function()deleteNews(row.newsId)end,tr('Delete message'))
         row.delete:SetPoint('RIGHT',-2,0)
+        row.more=oneLine(K.Text(row,'','body','dim'));row.more:SetPoint('RIGHT',row,'RIGHT',-6,0);row.more:SetWidth(NEWS_MORE_W-8);row.more:SetHeight(14);row.more:SetJustifyH('RIGHT');row.more:Hide()
         row:SetScript('OnEnter',function(self)
             if self.full and GameTooltip and GameTooltip.SetOwner then GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:AddLine(self.full,1,.9,.7,true);GameTooltip:Show()end
         end)
@@ -483,7 +491,12 @@ end
 local function layoutNews(x,y,w,h)
     local card=U.guildNewsCard;local news=newsState()
     place(card,x,y,w,h);card.header:SetWidth(NEWS_TITLE)
+    local total=#news.list
     local capacity=math.max(1,math.min(NEWS_ROWS,math.floor((h-NEWS_HEAD-NEWS_PAD)/NEWS_ROW)))
+    -- Not all fit: the last row says how many are left, its tooltip lists them.
+    local more=total>capacity and capacity>=2 and total-(capacity-1)or 0
+    -- Room for one row only: the number of the others stands at the end of that row.
+    local compact=total>1 and capacity==1
     local officer=news.officer
     card.edit:SetShown(officer);card.send:SetShown(officer)
     if officer then
@@ -493,13 +506,28 @@ local function layoutNews(x,y,w,h)
     end
     for index,row in ipairs(card.rows)do
         local n=index<=capacity and news.list[index]or nil
+        local isMore=more>0 and index==capacity
         row:SetShown(n~=nil)
+        row.newsId=nil;row.full=nil;row.delete:Hide();row.more:Hide()
         if n then
             place(row,8,-(NEWS_HEAD+(index-1)*NEWS_ROW),w-16,NEWS_ROW)
-            row.text:ClearAllPoints();row.text:SetPoint('LEFT',6,0);row.text:SetPoint('RIGHT',officer and-26 or-6,0)
-            row.newsId=n.id;row.delete:SetShown(officer)
-            row.text:SetText(K.Paint('dim',shortDate(n.at))..'  '..K.Paint('text',n.authorName)..'  '..n.text)
-            row.full=shortDate(n.at)..' · '..n.authorName..'\n'..n.text
+            row.text:ClearAllPoints();row.text:SetPoint('LEFT',6,0);row.text:SetPoint('RIGHT',(officer and not isMore and-26 or-6)-(compact and index==1 and NEWS_MORE_W or 0),0)
+            row.more:SetShown(compact and index==1)
+            row.more:ClearAllPoints();row.more:SetPoint('RIGHT',row,'RIGHT',officer and-26 or-6,0)
+            if isMore then
+                local hidden={}
+                for i=index,total do local m=news.list[i];hidden[#hidden+1]=shortDate(m.at)..' · '..m.authorName..'\n'..m.text end
+                row.text:SetText(K.Paint('dim',tr('+%d more',more)))
+                row.full=table.concat(hidden,'\n\n')
+            else
+                row.newsId=n.id;row.delete:SetShown(officer)
+                row.text:SetText(K.Paint('dim',shortDate(n.at))..'  '..K.Paint('text',n.authorName)..'  '..n.text)
+                row.full=shortDate(n.at)..' · '..n.authorName..'\n'..n.text
+                if compact and index==1 then
+                    row.more:SetText(K.Paint('dim',tr('+%d more',total-1)))
+                    for i=2,total do local m=news.list[i];row.full=row.full..'\n\n'..shortDate(m.at)..' · '..m.authorName..'\n'..m.text end
+                end
+            end
         end
     end
     card.empty:SetShown(#news.list==0);place(card.empty,14,-(NEWS_HEAD+4),w-28)
@@ -561,7 +589,7 @@ function U.LayoutGuildOverview()
     local stacked,newsHeight=false,0
     if want>0 then
         local spare=Hh-top-MESSAGE_MIN-2*GAP-CARDS_MIN
-        if spare>=NEWS_MIN then
+        if spare>=newsMin(#news.list)then
             stacked,newsHeight=true,math.min(want,spare)
             messageHeight=math.max(MESSAGE_MIN,math.min(messageHeight,Hh-top-2*GAP-newsHeight-CARDS_MIN))
         else messageHeight=math.max(messageHeight,NEWS_MIN)end
@@ -821,29 +849,40 @@ end
 -- Page ---------------------------------------------------------------------------------------------------------------
 -- Filter row above the member list: search, class, level and the two switches. Wide pages keep all in one row, narrower
 -- ones put the switches on a second row. Returns the top of the list.
-local FILTER_TOP,CLASS_W,LEVEL_W,CHECK_W,FIELD_GAP,WIDE=20,120,130,112,8,900
+local FILTER_TOP,CLASS_W,LEVEL_W,CHECK_W,FIELD_GAP=20,120,130,112,8
+local CHECK_BOX,CHECK_TEXT_GAP,CHECK_GAP,CHECK_ROW=24,3,16,24
 local function placeSelector(s,x,y,w)
     s:SetWidth(w);place(s.caption,x,y,w);place(s.button,x,y-17,w)
 end
+-- Width of a label as the game draws it on one line.
+local function labelWidth(fs)
+    fs:SetWidth(400)
+    return math.ceil(fs:GetStringWidth()or 0)+2
+end
+-- Box, then the text centred to the box height; the text is as wide as its words.
 local function placeCheck(c,x,y)
-    place(c,x,y);place(c.text,x+27,y-4,CHECK_W-27)
+    local w=labelWidth(c.text)
+    place(c,x,y);place(c.text,x+CHECK_BOX+CHECK_TEXT_GAP,y,w,CHECK_BOX)
+    if c.text.SetJustifyV then c.text:SetJustifyV('MIDDLE')end
+    return CHECK_BOX+CHECK_TEXT_GAP+w
 end
 function U.LayoutGuildFilter(mw)
-    local wide=mw>=WIDE
-    local fixed=CLASS_W+LEVEL_W+FIELD_GAP*2+(wide and 4*CHECK_W+FIELD_GAP*4 or 0)
-    local searchW=mw-fixed
+    local searchW=mw-CLASS_W-LEVEL_W-FIELD_GAP*2
     place(U.guildSearch.caption,0,-FILTER_TOP,searchW);place(U.guildSearch,0,-(FILTER_TOP+17),searchW)
     local x=searchW+FIELD_GAP
     placeSelector(U.guildClass,x,-FILTER_TOP,CLASS_W);x=x+CLASS_W+FIELD_GAP
-    placeSelector(U.guildLevel,x,-FILTER_TOP,LEVEL_W);x=x+LEVEL_W+FIELD_GAP
-    local rowY=-(FILTER_TOP+17)
+    placeSelector(U.guildLevel,x,-FILTER_TOP,LEVEL_W)
+    -- The switches stand in their own row, the first box on the left edge of the search field and the list; each takes
+    -- the room of its own words. A row too long for the page breaks into a second one.
     local boxes={U.guildOnlineOnly,U.guildZenialOnly,U.guildNoZenial,U.guildOldOnly}
-    if wide then
-        for index,box in ipairs(boxes)do placeCheck(box,x+(index-1)*(CHECK_W+FIELD_GAP),rowY)end
-        return FILTER_TOP+17+24+8
+    local rowY=-(FILTER_TOP+17+CHECK_ROW+6)
+    local cx,rows=0,1
+    for _,box in ipairs(boxes)do
+        local need=CHECK_BOX+CHECK_TEXT_GAP+labelWidth(box.text)
+        if cx>0 and cx+need>mw then cx=0;rows=rows+1 end
+        cx=cx+placeCheck(box,cx,rowY-(rows-1)*(CHECK_ROW+4))+CHECK_GAP
     end
-    for index,box in ipairs(boxes)do placeCheck(box,(index-1)*(CHECK_W+FIELD_GAP),rowY-24-6)end
-    return FILTER_TOP+17+24+6+24+6
+    return FILTER_TOP+17+CHECK_ROW+6+rows*CHECK_ROW+(rows-1)*4+6
 end
 function U.LayoutGuild()
     local page=U.guildPage;if not page then return end
@@ -948,9 +987,9 @@ function U.CreateGuildPage(helpers)
     end)
     U.guildLevel:SetText('ALL_LEVELS')
     U.guildOnlineOnly=H.checkbox(U.guildMembers,tr('Only online'),0,-20,CHECK_W,function(self)U.SetGuildFilter('online',self:GetChecked()==true)end)
-    U.guildZenialOnly=H.checkbox(U.guildMembers,tr('Only ZENIAL'),0,-20,CHECK_W,function(self)U.SetGuildFilter('zenial',self:GetChecked()==true)end)
-    U.guildNoZenial=H.checkbox(U.guildMembers,tr('Without ZENIAL'),0,-20,CHECK_W,function(self)U.SetGuildFilter('noZenial',self:GetChecked()==true)end)
-    U.guildOldOnly=H.checkbox(U.guildMembers,tr('Outdated'),0,-20,CHECK_W,function(self)U.SetGuildFilter('old',self:GetChecked()==true)end)
+    U.guildZenialOnly=H.checkbox(U.guildMembers,tr('With addon'),0,-20,CHECK_W,function(self)U.SetGuildFilter('zenial',self:GetChecked()==true)end)
+    U.guildNoZenial=H.checkbox(U.guildMembers,tr('Without addon'),0,-20,CHECK_W,function(self)U.SetGuildFilter('noZenial',self:GetChecked()==true)end)
+    U.guildOldOnly=H.checkbox(U.guildMembers,tr('Addon outdated'),0,-20,CHECK_W,function(self)U.SetGuildFilter('old',self:GetChecked()==true)end)
     U.guildMemberList=H.list(U.guildMembers,0,-22,600,300)
     -- Menu of a member (right click): the addon's usual selector list, opened by the click and anchored to the row.
     U.guildMenu=H.selector(U.guildMembers,'',0,0,170,{},menuChoice,function(value)return tr(MENU_LABELS[value]or value)end)

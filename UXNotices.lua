@@ -425,7 +425,7 @@ function U.ShowTicker(entry)
     lines[#lines + 1] = tr('Click to congratulate')
     f.text:SetText(table.concat(lines, '\n'))
     f.entryKey = entry.key
-    f.hideAt = A.Clock() + 8
+    f.hideAt = A.Clock() + 20
     f:Show()
 end
 function U.ShowTickerGrats(own)

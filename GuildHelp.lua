@@ -117,7 +117,7 @@ local function store()
             end
             if type(s.wish)=="table"then
                 local count=0;for key,on in pairs(s.wish)do
-                    if count<H.CHAR_MAX*4 and type(key)=="string"and#key<=160 and on==true then fresh.wish[key]=true;count=count+1 end
+                    if count<H.CHAR_MAX*4 and type(key)=="string"and#key<=160 and(on==true or on==false)then fresh.wish[key]=on;count=count+1 end
                 end
             end
         end
@@ -298,7 +298,7 @@ function H.WishesAvailable()
 end
 function H.ShareWishes()
     local s=store();local key=Z.storageKey
-    return s~=nil and type(key)=="string"and s.wish[key]==true and H.WishesAvailable()
+    return s~=nil and type(key)=="string"and s.wish[key]~=false and H.WishesAvailable()
 end
 -- Texts of the wish message: parts packed up to the size limit.
 local function wishTexts(rev,state)
@@ -337,8 +337,9 @@ local function queueCrafts(delay)
     enqueue("C",craftText(c),delay or H.Random(1,3))
 end
 local function queueWishes(delay,empty)
-    local c=H.Char(false);if not c then return end
+    local c=H.Char(true);if not c then return end
     local state=empty and{}or wishState()
+    if c.wishRev<1 then c.wishRev=nextRev(c.wishRev)end -- never sent before: a first revision
     local texts=wishTexts(c.wishRev,state)
     for index=#H.queue,1,-1 do if H.queue[index].tag:sub(1,1)=="W"then table.remove(H.queue,index)end end
     for index,text in ipairs(texts)do enqueue("W"..index,text,(delay or H.Random(1,3))+(index-1)*H.SEND_GAP)end
@@ -353,8 +354,8 @@ function H.SetShareWishes(on)
     local s=store();local key=Z.storageKey;if not s or type(key)~="string"then return false end
     on=on==true
     if on and not H.WishesAvailable()then return false end
-    if(s.wish[key]==true)==on then return true end
-    s.wish[key]=on or nil
+    if(s.wish[key]~=false)==on then return true end
+    s.wish[key]=on
     if H.CanShare()then wishesChanged(not on)else local c=H.Char(true);if c then c.wishRev=nextRev(c.wishRev)end end
     if not on then H.wishSig=nil else H.wishSig=wishSignature(wishState())end
     changed();return true
