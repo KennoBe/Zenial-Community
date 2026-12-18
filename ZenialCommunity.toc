@@ -170,11 +170,13 @@ GuildHelp.lua
 GuildStatus.lua
 GuildInvite.lua
 GuildCooldowns.lua
+GuildAttune.lua
 GuildCraftTooltip.lua
 GuildWelcome.lua
 GuildCalendarUI.lua
 GuildProgressUI.lua
 GuildHelpUI.lua
+GuildAttuneUI.lua
 GuildUI.lua
 RecapPortrait.lua
 DeckUI.lua

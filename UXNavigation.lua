@@ -96,6 +96,7 @@ local ROUTES = {
     ['guild/appointments'] = r('guild', 'appointments', 15, 'guild', 'appointments'),
     ['guild/activity'] = r('guild', 'activity', 15, 'guild', 'activity'),
     ['guild/help'] = r('guild', 'help', 15, 'guild', 'help'),
+    ['guild/attune'] = r('guild', 'attune', 15, 'guild', 'attune'),
     -- Page 16 "Planner": the scheduled groups, below Activities in the sidebar.
     ['planner'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
     ['planner/appointments'] = r('planner', 'appointments', 16, 'planner', 'appointments'),

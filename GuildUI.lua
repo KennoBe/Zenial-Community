@@ -7,7 +7,7 @@ if type(T)~='table'or type(K)~='table'then return U end
 local H
 local PAGE,TOP,SWITCH,GAP=15,38,130,12
 local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
-local VIEWS={'overview','members','appointments','activity','help'}
+local VIEWS={'overview','members','appointments','activity','help','attune'}
 local METRIC_ROW,ACTIVITY_ROW=40,48
 local MESSAGE_MIN,CARDS_MIN=58,100
 local NEWS_HEAD,NEWS_ROW,NEWS_PAD,NEWS_ROWS,NEWS_SEND,NEWS_TITLE=32,22,4,3,80,150
@@ -812,7 +812,7 @@ local function fillActivity()
 end
 -- GuildStatus reports a change (at most once a second): the page of the overview and the member list follow.
 function U.OnGuildStatusChanged()
-    if U.page==15 and U.guildPage and U.guildPage:IsVisible()and(U.guildView=='overview'or U.guildView=='members')and U.RefreshGuildPage then U.RefreshGuildPage()end
+    if U.page==15 and U.guildPage and U.guildPage:IsVisible()and(U.guildView=='overview'or U.guildView=='members'or U.guildView=='attune')and U.RefreshGuildPage then U.RefreshGuildPage()end
 end
 function U.OnGuildActivityChanged()
     if U.page==15 and U.guildPage and U.guildPage:IsShown()and U.guildView=='activity'and U.RefreshGuildPage then U.guildSig=nil;U.RefreshGuildPage()end
@@ -849,7 +849,7 @@ function U.LayoutGuild()
     local page=U.guildPage;if not page then return end
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
     place(U.guildTabs,0,0)
-    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity,U.guildHelp})do place(frame,0,-TOP,W,Hh-TOP)end
+    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity,U.guildHelp,U.guildAttune})do if frame then place(frame,0,-TOP,W,Hh-TOP)end end
     local own=U.guildEventHost~='planner' -- otherwise the views of an appointment stand in the planner
     if own then place(U.guildEvent,0,-TOP,W,Hh-TOP);place(U.guildEventForm,0,-TOP,W,Hh-TOP)end
     place(U.guildEmpty,math.floor((W-520)/2),-(TOP+120),520)
@@ -874,6 +874,7 @@ function U.LayoutGuild()
         sizeList(U.guildActivityList,cw+GAP,-top,mw-cw-GAP,body)
     end
     if U.guildHelp and U.LayoutGuildHelp then U.LayoutGuildHelp(mw,mh)end
+    if U.guildAttune and U.LayoutGuildAttune then U.LayoutGuildAttune(mw,mh)end
 end
 function U.SetGuildView(view)
     if not U.guildPage then return end
@@ -888,7 +889,7 @@ end
 function U.RefreshGuildPage()
     local page=U.guildPage;if not page then return end
     local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
-    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm),Z.GuildHelp and Z.GuildHelp.rev or 0,tostring(U.guildHelpMode),Z.GuildStatus and Z.GuildStatus.Revision()or 0,Z.GuildInvite and Z.GuildInvite.rev or 0},'|')
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm),Z.GuildHelp and Z.GuildHelp.rev or 0,tostring(U.guildHelpMode),Z.GuildStatus and Z.GuildStatus.Revision()or 0,Z.GuildInvite and Z.GuildInvite.rev or 0,Z.GuildAttune and Z.GuildAttune.rev or 0},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
     if U.guildMenu and U.guildView~='members'and U.guildMenu.popup:IsShown()then U.guildMenu.popup:Hide();U.Shared.openPopup=nil end
@@ -905,6 +906,7 @@ function U.RefreshGuildPage()
     end
     U.guildActivity:SetShown(inGuild and U.guildView=='activity')
     if U.guildHelp then U.guildHelp:SetShown(inGuild and U.guildView=='help')end
+    if U.guildAttune then U.guildAttune:SetShown(inGuild and U.guildView=='attune')end
     if not inGuild then
         U.guildEmpty:SetState(tr('You are not in a guild.'),'','members');return
     end
@@ -915,6 +917,7 @@ function U.RefreshGuildPage()
     elseif U.guildView=='members'then fillMembers(info)
     elseif U.guildView=='activity'then fillActivity()
     elseif U.guildView=='help'then if U.FillGuildHelp then U.FillGuildHelp()end
+    elseif U.guildView=='attune'then if U.FillGuildAttune then U.FillGuildAttune()end
     elseif mode then U.FillGuildEvent()
     else fillDates(dates)end
 end
@@ -927,7 +930,7 @@ function U.CreateGuildPage(helpers)
     U.guildPage=page;page.zenialOwnLayout=true
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.guild
     U.guildView='overview';for _,name in ipairs(VIEWS)do if name==saved then U.guildView=saved end end
-    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')}},function(key)U.SetGuildView(key)end)
+    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')}},function(key)U.SetGuildView(key)end)
     U.guildTabs:SetSegmentWidth(SWITCH);U.guildTabs:Select(U.guildView)
     buildOverview(page)
     U.guildMembers=CreateFrame('Frame',nil,page)
@@ -960,9 +963,10 @@ function U.CreateGuildPage(helpers)
     U.BuildGuildEventViews(page,helpers)
     buildActivity(page)
     if U.BuildGuildHelp then U.BuildGuildHelp(page,helpers)end
+    if U.BuildGuildAttune then U.BuildGuildAttune(page,helpers)end
     U.guildEmpty=K.EmptyState(page,{icon='members',title='',hint='',width=520})
     U.LayoutGuild()
-    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildActivity:Hide();if U.guildHelp then U.guildHelp:Hide()end;U.guildEmpty:Hide()
+    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildActivity:Hide();if U.guildHelp then U.guildHelp:Hide()end;if U.guildAttune then U.guildAttune:Hide()end;U.guildEmpty:Hide()
     if type(C_Calendar)=='table'and CreateFrame then
         local f=CreateFrame('Frame');U.guildCalendarEvents=f
         if pcall(f.RegisterEvent,f,'CALENDAR_UPDATE_EVENT_LIST')then f:SetScript('OnEvent',function()U.OnGuildCalendarEvent()end)end

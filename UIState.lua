@@ -9,7 +9,7 @@ local SUBVIEWS={
     trade={browse=true,mine=true,rules=true,manage=true},
     profile={public=true,characters=true,display=true,network=true},
     rivalry={overview=true,rivals=true},
-    guild={overview=true,members=true,appointments=true,activity=true,help=true},
+    guild={overview=true,members=true,appointments=true,activity=true,help=true,attune=true},
     planner={appointments=true,teams=true,raidnight=true,attendance=true},
 }
 local DEFAULT_SUBVIEW={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview",planner="appointments"}
