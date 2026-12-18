@@ -116,8 +116,12 @@ local function store()
                 end
             end
             if type(s.wish)=="table"then
-                local count=0;for key,on in pairs(s.wish)do
-                    if count<H.CHAR_MAX*4 and type(key)=="string"and#key<=160 and(on==true or on==false)then fresh.wish[key]=on;count=count+1 end
+                -- At most CHAR_MAX*4 entries; when space runs out the true ones (the default) go first, the false ones stay.
+                local count,max=0,H.CHAR_MAX*4
+                for _,keep in ipairs({false,true})do
+                    for key,on in pairs(s.wish)do
+                        if on==keep and count<max and type(key)=="string"and#key<=160 then fresh.wish[key]=on;count=count+1 end
+                    end
                 end
             end
         end
@@ -295,6 +299,11 @@ local function wishSignature(state)
 end
 function H.WishesAvailable()
     local W=Z.WishTracker;return W~=nil and W.store~=nil and type(W.store.list)=="table"and#W.store.list>0
+end
+-- The saved choice of this character (on is the default), also while there is no wish list.
+function H.WishChoice()
+    local s=store();local key=Z.storageKey
+    return s~=nil and type(key)=="string"and s.wish[key]~=false
 end
 function H.ShareWishes()
     local s=store();local key=Z.storageKey
@@ -754,9 +763,9 @@ end
 function H.View()
     local S,B=Z.Social,Z.ActivityBoard
     local map=memberMap();local g=H.Guild(false)
-    local key=table.concat({H.rev,tostring(Z.viewRevision),tostring(Z.memberRevision),S and S.GuildMembers().revision or"",math.floor(A.Now()/60),tostring(g),tostring(S and S.GuildName()),tostring(Z.WishTracker and Z.WishTracker.store),tostring(Z.me and Z.me.level),tostring(H.ShareWishes())},"|")
+    local key=table.concat({H.rev,tostring(Z.viewRevision),tostring(Z.memberRevision),S and S.GuildMembers().revision or"",math.floor(A.Now()/60),tostring(g),tostring(S and S.GuildName()),tostring(Z.WishTracker and Z.WishTracker.store),tostring(Z.me and Z.me.level),tostring(H.ShareWishes()),tostring(H.WishChoice())},"|")
     if H.viewKey==key then return H.view end
-    local view={mine={},groups={},quests={},crafts={},loot={},share=H.ShareWishes(),available=H.WishesAvailable()}
+    local view={mine={},groups={},quests={},crafts={},loot={},share=H.ShareWishes(),choice=H.WishChoice(),available=H.WishesAvailable()}
     local now=A.Now()
     if S and S.InGuild()and Z.db and B then
         for _,r in ipairs(B.List({when="ALL"}))do

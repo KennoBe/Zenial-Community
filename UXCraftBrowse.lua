@@ -721,7 +721,7 @@ local function renderLevel1(width, height)
         local items = showList(B.hits, width, gridHeight, D.Revision() .. '|' .. B.state.query .. '|' .. groupStamp(), function()
             -- Search hits: first by profession, in it by kind.
             local out, byProfession, order = {}, {}, {}
-            for _, entry in ipairs(D.Search(B.state.query)) do
+            for _, entry in ipairs(D.Search(B.state.query, { catalog = true })) do
                 local list = byProfession[entry.professionID]
                 if not list then
                     list = {}

@@ -446,14 +446,18 @@ function D.Members(professionID)
     pd.memberList=out;return out
 end
 
-function D.Search(query)
+-- options.catalog=true also finds the catalogue recipes that nobody known can make (row.nobody); without it only recipes someone
+-- knows (the crafter request needs a maker). Cached per snapshot and query, the catalogue variant under its own key.
+function D.Search(query,options)
     query=lower(query)
     if query==""then return{}end
+    local withCatalog=type(options)=="table"and options.catalog==true
+    local cacheKey=(withCatalog and"c|"or"")..query
     local st=state();st.searches=st.searches or{}
-    if st.searches[query]then return st.searches[query]end
+    if st.searches[cacheKey]then return st.searches[cacheKey]end
     local out={}
     for _,id in ipairs(D.ORDER)do
-        for _,row in ipairs(D.Recipes(id,{query=query}))do
+        for _,row in ipairs(D.Recipes(id,{query=query,catalog=withCatalog or nil}))do
             out[#out+1]=row;if#out>=D.MAX_SEARCH then break end
         end
         if#out>=D.MAX_SEARCH then break end
@@ -462,5 +466,5 @@ function D.Search(query)
     st=state();st.searches=st.searches or{}
     local count=0;for _ in pairs(st.searches)do count=count+1 end
     if count>=MAX_FILTERS then st.searches={}end
-    st.searches[query]=out;return out
+    st.searches[cacheKey]=out;return out
 end

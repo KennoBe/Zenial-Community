@@ -169,7 +169,7 @@ function U.BuildGuildHelp(page,H)
     local GH=Z.GuildHelp
     U.guildHelpWish=H.checkbox(f,'Share my wishes with the guild',0,0,420,function(self)
         local on=self:GetChecked()==true
-        if not GH.SetShareWishes(on)then self:SetChecked(GH.ShareWishes())end
+        if not GH.SetShareWishes(on)then self:SetChecked(GH.WishChoice())end
         U.guildSig=nil;U.RefreshGuildPage()
     end)
     oneLine(U.guildHelpWish.text);U.guildHelpWish.text:SetHeight(16)
@@ -216,8 +216,9 @@ function U.FillGuildHelp()
     U.guildHelpWish:SetShown(not form);U.guildHelpRequest:SetShown(not form);U.guildHelpList:SetShown(not form)
     U.guildHelpWish.text:SetShown(not form)
     local locked=not view.available
-    U.guildHelpWish:SetChecked(view.share==true)
-    if U.guildHelpWish.SetEnabled then U.guildHelpWish:SetEnabled(not locked)end
+    U.guildHelpWish:SetChecked(view.choice==true)
+    -- Locked (no wish list yet): only switching off stays possible; switching on would be refused and is the default anyway.
+    if U.guildHelpWish.SetEnabled then U.guildHelpWish:SetEnabled(not locked or view.choice==true)end
     U.guildHelpWishNote:SetText(locked and tr('Wishes come from the ZENIAL Companion.')or'')
     U.guildHelpWishNote:SetShown(locked and not form)
     if form then fillForm();return end
