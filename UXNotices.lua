@@ -283,12 +283,71 @@ end
 local function noticeFrame(name, y, h)
     return U.NewNotice(name, h)
 end
+-- PvP help card: stays while a call is active. It shows the newest call this helper was notified about; ended calls
+-- make room for the next one. Closing it leaves the calls in the list, only a new call brings the card back.
+local pvpCalls = {}
+local function pvpCall()
+    local P = Z.PvPHelp
+    if not (P and P.store and P.store.receive) then
+        pvpCalls = {}
+        return nil
+    end
+    for i = #pvpCalls, 1, -1 do
+        if not P.IsActive(P.GetReceived(pvpCalls[i].key, pvpCalls[i].id)) then
+            table.remove(pvpCalls, i)
+        end
+    end
+    local last = pvpCalls[#pvpCalls]
+    return last and P.GetReceived(last.key, last.id), last
+end
+local function pvpNoticeText(key, r)
+    local c = Z.db.contacts[key]
+    local lines = { (c and c.target or tr('Unbekannt')) .. tr(' needs PvP help') }
+    lines[2] = r and Z.PvPHelp.FormatLocation(r) or tr('Ort unbekannt')
+    if r and (r.note or '') ~= '' then
+        lines[#lines + 1] = tr('Attackers') .. ': ' .. r.note
+    end
+    if r and r.killLog then
+        -- The card is small: only the killer of the latest death (the full log is in the detail view).
+        local killer = r.killLog[1] and r.killLog[1].killer
+        lines[#lines + 1] = Z.T('Killer: %s', killer and Z.PvPHelp.FormatPerson(killer) or Z.T('Unknown'))
+    elseif r and r.enemy then
+        lines[#lines + 1] = tr('Targeted enemy') .. ': ' .. r.enemy.name .. (r.enemy.level > 0 and ' · ' .. Z.T('Level %d', r.enemy.level) or '')
+    end
+    if r and r.response == 'coming' then
+        lines[#lines + 1] = tr('Your commitment was sent.')
+    end
+    if #pvpCalls > 1 then
+        lines[#lines + 1] = Z.T('%d more help requests', #pvpCalls - 1)
+    end
+    return table.concat(lines, '\n')
+end
+-- Fills the card with the current call; hides it when none is left.
+local function fillPvpToast(f)
+    local r, call = pvpCall()
+    if not r then
+        f:Hide()
+        return false
+    end
+    if f.openKey ~= call.key or f.openID ~= call.id then
+        f.openKey, f.openID, f.result = call.key, call.id, nil
+    end
+    local text = pvpNoticeText(call.key, r) .. (f.result and '\n' .. f.result or '')
+    f.come:SetText(tr(r.response == 'coming' and 'Withdraw commitment' or "I'm coming"))
+    f.waypoint:SetEnabled(r.hasPos == true)
+    if f.text:GetText() ~= text then
+        f.text:SetText(text)
+        U.LayoutNotices()
+    end
+    return true
+end
 local function ensurePvpToast()
     if U.pvpToast then
         return U.pvpToast
     end
-    local f = noticeFrame('ZenialCommunityPvPNotice', -144, 112)
+    local f = U.NewNotice('ZenialCommunityPvPNotice', 146)
     U.pvpToast = f
+    f.noticePinned, f.noticeFooter = true, 34
     f.heading:SetText(tr('PvP help needed'))
     f:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
     -- Left click opens the call; right click and the close button only dismiss.
@@ -299,29 +358,35 @@ local function ensurePvpToast()
             U.OpenPvPHelp('calls', key, id)
         end
     end)
+    -- Both buttons act on the call the card shows and leave the card open.
+    f.come = T.Button(f, '', 148, 24, function()
+        local r = Z.PvPHelp.GetReceived(f.openKey, f.openID)
+        if r then
+            local ok, err = Z.PvPHelp.Respond(r.key, r.id, r.response == 'coming' and 'withdrawn' or 'coming')
+            f.result = not ok and tr(err) or nil
+            if ok then
+                Z.PvPHelp.MarkRead(r.key, r.id)
+            end
+        end
+        fillPvpToast(f)
+    end, 'primary')
+    f.come:SetPoint('BOTTOMLEFT', 16, 12)
+    f.waypoint = T.Button(f, tr('Wegpunkt setzen'), 148, 24, function()
+        local r = Z.PvPHelp.GetReceived(f.openKey, f.openID)
+        if r then
+            local ok, err = A.SetWaypoint(r.mapID, r.x, r.y)
+            f.result = ok and tr('Wegpunkt gesetzt.') or tr(err)
+        end
+        fillPvpToast(f)
+    end, 'secondary')
+    f.waypoint:SetPoint('BOTTOMRIGHT', -16, 12)
     return f
 end
-local function pvpNoticeText(key, r)
-    local c = Z.db.contacts[key]
-    local lines = { (c and c.target or tr('Unbekannt')) .. tr(' needs PvP help') }
-    lines[2] = r and Z.PvPHelp.FormatLocation(r) or tr('Ort unbekannt')
-    if r and (r.note or '') ~= '' then
-        lines[#lines + 1] = tr('Attackers') .. ': ' .. r.note
-    end
-    if r and r.killLog then
-        -- The banner is small: only the killer of the latest death (the full log is in the detail view).
-        local killer = r.killLog[1] and r.killLog[1].killer
-        lines[#lines + 1] = Z.T('Killer: %s', killer and Z.PvPHelp.FormatPerson(killer) or Z.T('Unknown'))
-    elseif r and r.enemy then
-        lines[#lines + 1] = tr('Targeted enemy') .. ': ' .. r.enemy.name .. (r.enemy.level > 0 and ' · ' .. Z.T('Level %d', r.enemy.level) or '')
-    end
-    return table.concat(lines, '\n')
-end
--- The details arrive separately: a visible banner about this call picks them up.
+-- The details arrive separately: a visible card about this call picks them up.
 function U.RefreshPvPNotice(key, id)
     local f = U.pvpToast
-    if f and f:IsShown() and f.showsOne and f.openKey == key and f.openID == id then
-        f.text:SetText(pvpNoticeText(key, Z.PvPHelp.GetReceived(key, id)))
+    if f and f:IsShown() and f.openKey == key and f.openID == id then
+        fillPvpToast(f)
     end
 end
 local function ensureDeathToast()
@@ -339,10 +404,7 @@ local function ensureDeathToast()
 end
 function U.NotifyPvPHelp(key, id)
     local f = ensurePvpToast()
-    f.pending = (f.pending or 0) + 1
-    if f.pending == 1 then
-        f.openKey, f.openID = key, id
-    end
+    pvpCalls[#pvpCalls + 1] = { key = key, id = id }
     f.batchAt = A.Clock() + 2
     U.UpdateBadges()
 end
@@ -691,26 +753,15 @@ function U.TickNotices(now)
     f = U.pvpToast
     if f then
         if f.batchAt and now >= f.batchAt then
-            local n = f.pending or 0
-            f.pending, f.batchAt = 0, nil
-            local r = Z.PvPHelp and Z.PvPHelp.GetReceived(f.openKey, f.openID)
-            f.showsOne = n == 1
-            if n == 1 then
-                f.text:SetText(pvpNoticeText(f.openKey, r))
-            else
-                f.text:SetText(n .. tr(' neue PvP-Hilferufe\nKlicken zum Öffnen'))
+            f.batchAt, f.refreshAt = nil, now + 1
+            if fillPvpToast(f) then
+                f:Show()
+                playNoticeSound(now)
             end
-            f:Show()
-            f.hideAt = now + 8
-            playNoticeSound(now)
-        end
-        if f.hideAt and now >= f.hideAt and not f.hovered then
-            f.hideAt = nil
-            f:Hide()
-        elseif f:IsShown() and f.showsOne and not (Z.PvPHelp and Z.PvPHelp.GetReceived(f.openKey, f.openID)) then
-            -- The call ended or the caller went offline: nothing left to help with.
-            f.hideAt = nil
-            f:Hide()
+        elseif f:IsShown() and now >= (f.refreshAt or 0) then
+            -- New location, ended call, caller offline or receiving switched off.
+            f.refreshAt = now + 1
+            fillPvpToast(f)
         end
     end
     f = U.updateToast

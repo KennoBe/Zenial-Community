@@ -5,7 +5,11 @@ local function noticeTop()return math.min(240,math.floor(UIParent:GetHeight()*.2
 function U.LayoutNotices()
     if layingOut then return end;layingOut=true
     local active={};for _,f in ipairs(frames)do if f:IsShown()then active[#active+1]=f end end
-    table.sort(active,function(a,b)return(a.noticeSequence or 0)>(b.noticeSequence or 0)end)
+    -- A pinned card (active PvP help call) keeps the first place; short messages never push it out.
+    table.sort(active,function(a,b)
+        if(a.noticePinned==true)~=(b.noticePinned==true)then return a.noticePinned==true end
+        return(a.noticeSequence or 0)>(b.noticeSequence or 0)
+    end)
     local screen=UIParent:GetHeight();local top=noticeTop()
     -- On a holder of ZENIAL UI the cards start there; in the lower half of the screen they stack upwards.
     local host,y,room,corner,sign=U.noticeHost,top,screen-24,'TOPRIGHT',-1
@@ -20,10 +24,11 @@ function U.LayoutNotices()
     end
     for i,f in ipairs(active)do
         local measured=A.Call(f.text.GetStringHeight,f.text)or 44
-        local height=math.max(f.noticeMinHeight,math.ceil(measured)+54)
+        local extra=54+(f.noticeFooter or 0) -- heading, margins and a row of buttons below the text
+        local height=math.max(f.noticeMinHeight,math.ceil(measured)+extra)
         if i>3 or y+height>room or U.noticesHidden then f:Hide()
         else
-            f:SetHeight(height);f.text:SetHeight(height-54)
+            f:SetHeight(height);f.text:SetHeight(height-extra)
             f:ClearAllPoints();f:SetPoint(corner,host or UIParent,corner,host and 0 or -20,sign*y);y=y+height+10
         end
     end

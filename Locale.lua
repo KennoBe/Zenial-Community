@@ -425,7 +425,7 @@ DE[" saved searches"]=" gespeicherte Suchen"
 DE[" is invalid."]=" ist ungültig."
 DE[" local entries"]=" lokale Einträge"
 DE[" new groups for followed activities\nClick to open"]=" neue Gruppen für gefolgte Aktivitäten\nKlicken zum Öffnen"
-DE[" new PvP help requests\nClick to open"]=" neue PvP-Hilferufe\nKlicken zum Öffnen"
+DE["%d more help requests"]="%d weitere Hilferufe"
 
 DE[" open groups"]=" offene Gruppen"
 DE[" really delete?"]=" wirklich löschen?"
