@@ -298,7 +298,7 @@ end
 function Z.RefreshLocation(force,silent)
     if not Z.db then return false end
     local loc=A.PlayerLocation();local old=Z.location
-    local changed=not old or old.mapID~=loc.mapID or old.area~=loc.area or old.subzone~=loc.subzone
+    local changed=not old or old.mapID~=loc.mapID or old.area~=loc.area or old.subzone~=loc.subzone or old.instanceID~=loc.instanceID
     if changed then loc.at=A.Now();Z.location=loc end
     if not silent and(changed or force)then if Z.Network3 then Z.Network3.Publish()end;for key,p in pairs(Z.db.peers)do local c=Z.db.contacts[key];if not p.cap30 and p.lastContact and c and Z.BattleNetTransport.IsReachable(c.target)then Z.SendLocation(key,true)end end end
     return changed

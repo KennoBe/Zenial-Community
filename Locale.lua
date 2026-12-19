@@ -2437,3 +2437,6 @@ DE["Addon outdated"]="Addon veraltet"
 DE["Item: %s"]="Gegenstand: %s"
 DE["Mark on map"]="Auf der Karte markieren"
 DE["Suggest addon"]="Addon empfehlen"
+
+-- Map: members inside an instance stand at its entrance 6.18.1-alpha.1
+DE["In instance: %s"]="In der Instanz: %s"

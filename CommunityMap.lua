@@ -129,6 +129,20 @@ local function grouped()
     end
     return names,guids
 end
+-- Entrance of an instance as a map position; nil while unknown or not yet available from the client.
+local entranceRows={}
+local function entranceRow(instanceID)
+    local row=entranceRows[instanceID];if row then return row end
+    local e=Z.DungeonData and Z.DungeonData.Entrance(instanceID);if not e then return nil end
+    row={mapID=e.mapID,x=e.x*10000,y=e.y*10000};entranceRows[instanceID]=row;return row
+end
+-- Members inside an instance send no coordinates, only the instance in their presence: they stand at its entrance.
+-- The newer statement of the same session wins, so a lost withdrawal or a late presence never shows an old place.
+local function atEntrance(peer,row)
+    local presence=peer.presence
+    if not presence or not presence.instanceID then return false end
+    return not row or row.mapID==0 or row.session~=peer.session or row.at<=(presence.sourceAt or presence.at or 0)
+end
 function C.Points(mapID)
     local points={}
     if not enabled()or not C.IsShown()or not L.Int(mapID,1,1000000)then return points end
@@ -136,11 +150,22 @@ function C.Points(mapID)
     for key,row in pairs(C.positions or{})do
         local peer=Z.db.peers[key];local data=peer and peer.data;local presence=peer and peer.presence
         if row.mapID>0 and now-row.at<C.TTL and row.at<=now+120 and key~=Z.me.key and not Z.db.blocked[key]
-            and peer and peer.session==row.session and presence and presence.level>0 and Z.IsOnline(key)
+            and peer and not atEntrance(peer,row)and peer.session==row.session and presence and presence.level>0 and Z.IsOnline(key)
             and not names[L.Identity(row.target)]and not(data and guids[data.guid])
             and(not C.IsGuildOnly()or Z.Social.IsGuildMember(key))then
             local x,y=C.Project(row,mapID)
             if x then points[#points+1]={key=key,target=row.target,x=x,y=y,at=row.at,classFile=presence.classFile,level=presence.level}end
+        end
+    end
+    for key,peer in pairs(Z.db.peers)do
+        local presence=peer.presence
+        if presence and presence.instanceID and(presence.level or 0)>0 and key~=Z.me.key and not Z.db.blocked[key]and atEntrance(peer,C.positions and C.positions[key])and Z.IsOnline(key)then
+            local contact=Z.db.contacts[key];local target=contact and contact.target;local data=peer.data
+            if target and not names[L.Identity(target)]and not(data and guids[data.guid])and(not C.IsGuildOnly()or Z.Social.IsGuildMember(key))then
+                local entrance=entranceRow(presence.instanceID);local x,y
+                if entrance then x,y=C.Project(entrance,mapID)end
+                if x then points[#points+1]={key=key,target=target,x=x,y=y,at=presence.sourceAt or presence.at or now,classFile=presence.classFile,level=presence.level,instanceID=presence.instanceID}end
+            end
         end
     end
     table.sort(points,function(a,b)return a.key<b.key end);return points
@@ -251,6 +276,19 @@ local function addDeathTooltip(row)
     end
 end
 
+-- Everybody inside one instance shares one spot: the instance name once, then one line per member.
+local INSTANCE_NAMES=20
+local function addInstanceTooltip(rows,instanceID)
+    local members={}
+    for _,row in ipairs(rows)do if row.instanceID==instanceID then members[#members+1]=row end end
+    GameTooltip:AddLine(tr("In instance: %s",Z.DungeonData.Name(instanceID)or"?").." ("..#members..")",1,.82,.3)
+    for i=1,math.min(#members,INSTANCE_NAMES)do
+        local member=members[i];local color=RAID_CLASS_COLORS and RAID_CLASS_COLORS[member.classFile]
+        GameTooltip:AddLine(member.target.." · "..L.ClassName("",member.classFile).." · "..tr("Level %d",member.level),color and color.r or 1,color and color.g or 1,color and color.b or 1)
+    end
+    if#members>INSTANCE_NAMES then GameTooltip:AddLine(tr("and %d more",#members-INSTANCE_NAMES),.75,.75,.75)end
+end
+
 -- The virtual XML template may load before Blizzard_MapCanvas. Mix in the
 -- native base only when the actual map and its provider APIs are available.
 ZenialCommunityMemberPinMixin={}
@@ -295,12 +333,18 @@ function pinMethods:OnMouseEnter()
     end
     local rows=C.TooltipRows(self);if #rows==0 then GameTooltip:Hide();return end
     GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+    local listed={}
     for index,member in ipairs(rows)do
-        if index>1 then GameTooltip:AddLine(' ')end
-        GameTooltip:AddLine(member.target,1,1,1)
-        GameTooltip:AddLine(L.ClassName("",member.classFile).." · "..tr("Level %d",member.level),.85,.85,.85)
-        local age=math.max(0,A.Now()-member.at)
-        GameTooltip:AddLine(age<60 and tr("Position less than a minute ago")or tr("Position %d min ago",math.floor(age/60)),.75,.75,.75)
+        if not(member.instanceID and listed[member.instanceID])then
+            if index>1 then GameTooltip:AddLine(' ')end
+            if member.instanceID then listed[member.instanceID]=true;addInstanceTooltip(rows,member.instanceID)
+            else
+                GameTooltip:AddLine(member.target,1,1,1)
+                GameTooltip:AddLine(L.ClassName("",member.classFile).." · "..tr("Level %d",member.level),.85,.85,.85)
+                local age=math.max(0,A.Now()-member.at)
+                GameTooltip:AddLine(age<60 and tr("Position less than a minute ago")or tr("Position %d min ago",math.floor(age/60)),.75,.75,.75)
+            end
+        end
     end
     GameTooltip:Show()
 end
