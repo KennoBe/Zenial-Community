@@ -145,8 +145,15 @@ local entrances={
     [509]={name="Ruins of Ahn'Qiraj",continent=1,worldX=-8114.5,worldY=1526.4},
     [531]={name="Ahn'Qiraj Temple",continent=1,worldX=-8114.5,worldY=1526.4},
     [2959]={name="City of Dalaran",mapID=1416,x=0.085,y=0.593},
+    [2970]={name="The Drowned City",mapID=1434,x=0.213,y=0.278},
+    [2974]={name="Blackmaw Hold",mapID=1447,x=0.386,y=0.332},
+    [2981]={name="Hyjal Summit",mapID=2482,x=0.898,y=0.327},
+    [2994]={name="Alcaz Prison",mapID=1445,x=0.753,y=0.141},
     [2998]={name="Excavation Site: Wetlands",mapID=1437,x=0.478,y=0.562},
     [2999]={name="Ruins of Lordaeron",mapID=1458,x=0.725,y=0.114},
+    [3001]={name="Shaper's Terrace",mapID=1449,x=0.481,y=0.061},
+    [3039]={name="Krol'dok Stronghold",mapID=2548,x=0.375,y=0.373},
+    [3052]={name="The Barrow Deeps",mapID=2482,x=0.689,y=0.625}, -- a second entrance lies in Winterspring (1452, 0.498, 0.472)
     [3065]={name="The Hall of Thanes",mapID=1455,x=0.277,y=0.479},
 }
 function D.Name(id)

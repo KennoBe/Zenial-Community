@@ -25,7 +25,7 @@ function C.SetDeathShown(value)
 end
 function C.Initialize()
     C.deathMarkers={};C.publishedDeaths={};C.deathSent,C.deathReceived=0,0
-    C.positions={};C.nextSample=0;C.nextRefresh=0;C.nextAttach=0;C.lastSent=nil;C.lastPosition=nil;C.lastMap=nil;C.mapShown=nil
+    C.positions={};C.sample=nil;C.nextSample=0;C.nextRefresh=0;C.nextAttach=0;C.lastSent=nil;C.lastPosition=nil;C.lastMap=nil;C.mapShown=nil
     C.sent,C.received,C.sampleAvailable=0,0,false
     C.TryAttach();C.Refresh()
 end
@@ -138,10 +138,11 @@ local function entranceRow(instanceID)
 end
 -- Members inside an instance send no coordinates, only the instance in their presence: they stand at its entrance.
 -- The newer statement of the same session wins, so a lost withdrawal or a late presence never shows an old place.
+-- Within the same second the position wins: it is read live, the presence uses the last known location.
 local function atEntrance(peer,row)
     local presence=peer.presence
     if not presence or not presence.instanceID then return false end
-    return not row or row.mapID==0 or row.session~=peer.session or row.at<=(presence.sourceAt or presence.at or 0)
+    return not row or row.mapID==0 or row.session~=peer.session or row.at<(presence.sourceAt or presence.at or 0)
 end
 function C.Points(mapID)
     local points={}
@@ -427,6 +428,7 @@ function C.Tick()
         if enabled()then
             local pos=Z.db.visible and A.MapPosition()or{mapID=0,x=0,y=0}
             C.sampleAvailable=pos.mapID>0
+            C.sample={mapID=pos.mapID,x=pos.x,y=pos.y,at=now} -- shared with the local network, which paces itself
             local signature=pos.mapID..":"..pos.x..":"..pos.y
             local changed=signature~=C.lastPosition
             -- Zone changes/withdrawals can replace the last sample promptly;
@@ -438,7 +440,7 @@ function C.Tick()
                 if Z.Network3.QueuePublic("MP",wire,5,"MAP_POSITION")then C.sent=C.sent+1;C.lastSent=clock;C.lastPosition=signature;C.lastMap=pos.mapID end
             end
         else
-            C.positions={};C.deathMarkers={};C.lastSent=nil;C.lastPosition=nil;C.lastMap=nil;C.sampleAvailable=false
+            C.positions={};C.deathMarkers={};C.sample=nil;C.lastSent=nil;C.lastPosition=nil;C.lastMap=nil;C.sampleAvailable=false
         end
     end
     local shown=WorldMapFrame and WorldMapFrame:IsShown()

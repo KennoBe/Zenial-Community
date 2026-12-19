@@ -2,8 +2,9 @@
 -- the members with the ones known per guild (ZenialCommunityDB.guildWelcome). The first run only remembers, an
 -- incomplete list changes nothing, members who left are forgotten, the own character never counts. A member is known by
 -- the GUID of the roster (without one by the identity); a member that only gained its GUID or got a new name is not new.
--- The cards wait for the end of combat and for the first seconds after the login. Nothing is sent automatically: a click
--- only opens the whisper with the greeting text in it.
+-- The cards wait for the end of combat and for the first seconds after the login. Nothing is sent automatically: only
+-- the click on a card sends the greeting, to the guild chat. (Blizzard's chat line is never filled in by addon code,
+-- see A.Whisper, so there is no prepared line to confirm.)
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local W={GUILD_MAX=3,MEMBER_MAX=1000,CARD_MAX=3,LOGIN_WAIT=30,SHOW_SECONDS=20,PENDING_MAX=50,PROFESSIONS=2}
 Z.GuildWelcome=W
@@ -112,6 +113,12 @@ local function professions(id)
         end
     end
 end
+-- Greets in the guild chat; only called by a click.
+local function greet()
+    local locked=Z.WhisperBox and Z.WhisperBox.Locked and Z.WhisperBox.Locked()
+    local send=type(C_ChatInfo)=="table"and C_ChatInfo.SendChatMessage or SendChatMessage
+    return not locked and type(send)=="function"and pcall(send,Z.T("Welcome to the guild!"),"GUILD")or false
+end
 local function card(index)
     local U=Z.UI;local f=W.cards[index]
     if f then return f end
@@ -119,13 +126,13 @@ local function card(index)
     f=U.NewNotice("ZenialCommunityGuildWelcomeNotice"..index,96);W.cards[index]=f;f.skipHistory=true
     f.heading:SetText(Z.T("New in the guild"))
     f:RegisterForClicks("LeftButtonUp","RightButtonUp")
-    -- Left click opens the whisper (or the member list for the summary); right click and the close button only dismiss.
+    -- Left click greets in the guild chat (or opens the member list for the summary); right click and the close button only dismiss.
     f:SetScript("OnClick",function(self,button)
         local who,many=self.welcomeName,self.welcomeMany
         self:Hide()
         if button=="RightButton"then return end
         if many then U.OpenGuild("members")
-        elseif who and not A.Whisper(who,Z.T("Welcome to the guild!"))and U.Message then U.Message(Z.T("Whisper is unavailable."))end
+        elseif who and not greet()and U.Message then U.Message(Z.T("Guild chat is unavailable."))end
     end)
     return f
 end
@@ -145,7 +152,7 @@ local function showOne(index,entry)
     local lines={hex and"|cff"..hex..entry.name.."|r"or entry.name}
     local line=classLine(entry);if line~=""then lines[#lines+1]=line end
     local work=professions(entry.id);if work then lines[#lines+1]=Z.T("Professions: %s",work)end
-    lines[#lines+1]=Z.T("Click to welcome")
+    lines[#lines+1]=Z.T("Click to welcome in guild chat")
     f.welcomeName,f.welcomeMany=entry.name,nil
     f.text:SetText(table.concat(lines,"\n"))
     f.hideAt=A.Clock()+W.SHOW_SECONDS

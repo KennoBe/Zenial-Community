@@ -10,9 +10,11 @@ local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local LN={PREFIX="ZENIALLN1",PROTO=1,CHUNK=190,MAX_PARTS=24,TTL=300,
     HANDSHAKE_GAP=3,PROBES_PER_MINUTE=10,MAX_DIRECT=16,RETRY=600,PROBE_WAIT=35,MAX_KNOWN=64,
     PRESENCE_GAP=60,HEARTBEAT=150,BUNDLE_GAP=60,HELLO_GAP=30,MESH_GRACE=60,
+    -- Map positions: half as often as in the mesh while walking; standing still they replace the heartbeat.
+    POSITION_GAP=120,POSITION_SWITCH=30,
     MAX_CANDIDATES=64,CANDIDATE_TTL=600,MAX_OUT_FRAMES=96,MAX_OUT_BYTES=24576,MAX_IN_FLIGHT=3,TRANSPORT_BUSY=24,
     MAX_ASSEMBLIES=32,MAX_ASSEMBLY_BYTES=65536,ASSEMBLY_TTL=30,INBOUND_PER_MINUTE=120,
-    CAP_PRESENCE=1,CAP_GATEWAY=2,CAP_MESH=4,CAP_BUNDLE=8,CAP_RELAY=16,
+    CAP_PRESENCE=1,CAP_GATEWAY=2,CAP_MESH=4,CAP_BUNDLE=8,CAP_RELAY=16,CAP_POSITION=32,
     PRIORITY_PRESENCE=4,PRIORITY_GATEWAY=3,PRIORITY_BACKGROUND=2,
     MAX_SAVED_DIRECT=8,SAVED_PER_SEED=16,SAVED_MAX=64,SAVED_TTL=2592000,SAVED_TRIES=2,SAVED_SEED_GAP=5,ANSWER_GAP=10,PAGE_GAP=2}
 Z.LocalNetwork=LN
@@ -132,7 +134,7 @@ local function peerFor(id,r)
     return p
 end
 function LN.Capabilities()
-    local caps=LN.CAP_PRESENCE+LN.CAP_BUNDLE
+    local caps=LN.CAP_PRESENCE+LN.CAP_BUNDLE+LN.CAP_POSITION
     if LN.MeshActive()then caps=caps+LN.CAP_MESH end
     if LN.CanServe and LN.CanServe()then caps=caps+LN.CAP_GATEWAY;if not LN.MeshActive()then caps=caps+LN.CAP_RELAY end end
     return caps
@@ -385,7 +387,7 @@ function H.HI(id,wire,r)
         local clock=A.Clock()
         if clock-(p.answeredAt or -1000)>=LN.ANSWER_GAP then p.answeredAt=clock;sendHello(id,p)else stat("rateLimited")end
     end
-    if first or restarted then p.presenceSig,p.presenceAt,p.bundleRev,p.bundleAt=nil,nil,nil,nil end
+    if first or restarted then p.presenceSig,p.presenceAt,p.bundleRev,p.bundleAt,p.posMap,p.posAt=nil,nil,nil,nil,nil,nil end
     trace("hello",r.name,caps);return true
 end
 local function directPeer(id,r)
@@ -408,14 +410,29 @@ function H.PR(id,wire,r)
     if(changed~=false or not(before and before.via=="direct"))and Z.MarkDirty then Z.MarkDirty("P")end
     return true
 end
+-- Any direct sign of life keeps the direct state of this player current.
+local function alive(id,r)
+    local d=LN.direct[id];if d and d.session==r.session then d.at=A.Now()end
+    local key=Z.ResolvePeerKey(r.name);local source=key and LN.sources[key]
+    if source and source.via=="direct"then source.at=A.Now()end
+end
+-- Hands a position to the map module, which checks session, order, age and block list itself.
+local function applyPosition(origin,session,wire)
+    local N=Z.Network3;local row=N.DecodeMapPosition(wire)
+    if not row or row.session~=session or row.at>A.Now()+N.SESSION_FUTURE then return false end
+    if Z.CommunityMap and Z.CommunityMap.Receive(origin,wire,{origin=origin,session=session,at=row.at})then stat("positionsReceived")end
+    return true
+end
 function H.PT(id,wire,r)
     if not directPeer(id,r)then return reject("no_hello",r.name)end
     local f=Z.Network3.Unpack(wire)
     if not f or f[1]~=r.session then return reject("session",r.name)end
-    local d=LN.direct[id];if d and d.session==r.session then d.at=A.Now()end
-    local key=Z.ResolvePeerKey(r.name);local source=key and LN.sources[key]
-    if source and source.via=="direct"then source.at=A.Now()end
-    return true
+    alive(id,r);return true
+end
+function H.MP(id,wire,r)
+    if not directPeer(id,r)then return reject("no_hello",r.name)end
+    if not applyPosition(r.name,r.session,wire)then return reject("position",r.name)end
+    alive(id,r);return true
 end
 function H.BU(id,wire,r)
     if not directPeer(id,r)then return reject("no_hello",r.name)end
@@ -435,6 +452,23 @@ local function score(id,p)
     if key and Z.Social and Z.Social.IsGuildMember and Z.Social.IsGuildMember(key)then value=value+40 end
     return value
 end
+-- Own map position for one direct peer: at once on the first contact, every 30 s at most on a zone change, every
+-- 120 s while walking, with the heartbeat while standing. Entering an instance withdraws it immediately. (Hiding
+-- resets all routes; the hidden presence that follows removes the dot.)
+local function sendPosition(id,p,pos,clock)
+    if not has(p.caps,LN.CAP_POSITION)then return false end
+    local placed=pos and pos.mapID>0
+    if placed then
+        local wait=clock-(p.posAt or -1000)
+        local gap=p.posMap~=pos.mapID and LN.POSITION_SWITCH or(p.posX~=pos.x or p.posY~=pos.y)and LN.POSITION_GAP or LN.HEARTBEAT
+        if not p.maintained or wait<gap then return false end
+    elseif(p.posMap or 0)==0 then return false end
+    -- A later statement needs a later time, also within the same second.
+    local at=math.max(placed and pos.at or A.Now(),(p.posTime or 0)+1)
+    local mapID,x,y=placed and pos.mapID or 0,placed and pos.x or 0,placed and pos.y or 0
+    if not queueValues(id,"MP",{Z.session,at,mapID,x,y},LN.PRIORITY_PRESENCE,"MP:"..id)then return false end
+    p.posAt,p.posTime,p.posMap,p.posX,p.posY=clock,at,mapID,x,y;stat("positionsSent");return true
+end
 local function maintain(clock)
     -- The presence wire reads location APIs; build it at most every 5 s.
     local visible=Z.db.visible==true
@@ -442,6 +476,7 @@ local function maintain(clock)
         LN.presenceAt=clock;LN.presenceVisible=visible;LN.presence=Z.Network3.PresenceWire and Z.Network3.PresenceWire()
     end
     local presence=LN.presence
+    local position=visible and Z.CommunityMap and Z.CommunityMap.sample or nil
     local caps=LN.Capabilities()
     local list={}
     for id,p in pairs(LN.peers)do
@@ -471,7 +506,9 @@ local function maintain(clock)
             local changedVisibility=p.presenceSig and p.presenceVisible~=visible
             if presence and p.presenceSig~=presence and(p.maintained and clock-(p.presenceAt or -1000)>=LN.PRESENCE_GAP or changedVisibility)then
                 if LN.Queue(id,"PR",presence,LN.PRIORITY_PRESENCE,"PR:"..id)then p.presenceSig=presence;p.presenceAt=clock;p.presenceVisible=visible;p.sentAt=clock;stat("presenceSent")end
-            elseif clock-(p.sentAt or -1000)>=LN.HEARTBEAT then
+            end
+            if sendPosition(id,p,position,clock)then p.sentAt=clock end
+            if clock-(p.sentAt or -1000)>=LN.HEARTBEAT then
                 if queueValues(id,"PT",{Z.session},LN.PRIORITY_PRESENCE,"PT:"..id)then p.sentAt=clock;stat("heartbeats")end
             end
             if p.maintained and has(p.caps,LN.CAP_BUNDLE)and p.bundleRev~=Z.db.publicRev and clock-(p.bundleAt or -1000)>=LN.BUNDLE_GAP then
@@ -655,6 +692,16 @@ local function decodeEntry(text,r,offset)
     return{n=n,origin=full,id=id,session=session,at=at,realm=realm,hop=hop,values=values,wire=wire}
 end
 local function scopeKey(origin)return L.ScopeKey(origin,Z.me.realm,Z.me.faction)end
+-- Position a gateway holds for an offered player, and whether a client that last confirmed `old` needs it.
+local function heldPosition(rec)
+    local key=scopeKey(rec.origin);local row=key and Z.CommunityMap and Z.CommunityMap.positions and Z.CommunityMap.positions[key]
+    return row and row.session==rec.session and A.Now()-row.at<LN.TTL and row or nil
+end
+local function positionDue(row,old)
+    if not old then return row.mapID>0 end
+    if old.session~=row.session or old.mapID~=row.mapID then return true end
+    return row.mapID>0 and row.at-old.at>=LN.POSITION_GAP
+end
 local function applyRelayed(e,gw)
     local key=scopeKey(e.origin)
     if not key or key==Z.me.key or Z.db.blocked[key]then return reject("relay_identity",e.origin)end
@@ -856,7 +903,7 @@ function H.GQ(id,wire,r)
         LN.serve.built[id]=A.Clock()
         if not c and count(LN.serve.clients)>=GW.MAX_CLIENTS then return refuse(id,"busy")end
         local _,list=buildOffer(id)
-        c={name=r.name,session=r.session,epoch=newEpoch(),list=list,pages=math.max(1,math.ceil(#list/GW.PAGE)),ids={},byId={},nextId=0,acked={},dseq=0,exclude={},lastSeen=A.Clock()}
+        c={name=r.name,session=r.session,epoch=newEpoch(),list=list,pages=math.max(1,math.ceil(#list/GW.PAGE)),ids={},byId={},nextId=0,acked={},placed={},dseq=0,exclude={},lastSeen=A.Clock()}
         for _,rec in ipairs(list)do c.nextId=c.nextId+1;c.ids[rec.id]=c.nextId;c.byId[c.nextId]=rec.id end
         LN.serve.clients[id]=c;stat("snapshotsServed");trace("serve_snapshot",r.name,#list)
     end
@@ -877,14 +924,18 @@ function H.GL(id,wire,r)
     local ack=tonumber(f[2]);if not L.Int(ack,0,2147483646)or not L.Text(f[3],400,true)then return reject("gateway_poll",r.name)end
     c.lastSeen=A.Clock()
     -- The previous delta counts as delivered only once the client confirms it; otherwise it is recomputed.
-    if c.pending and ack==c.dseq then for origin,v in pairs(c.pending)do c.acked[origin]=v or nil end end
-    c.pending=nil
+    if c.pending and ack==c.dseq then 
+        for origin,v in pairs(c.pending)do c.acked[origin]=v or nil;if not v then c.placed[origin]=nil end end
+        for origin,v in pairs(c.pendingPlaced)do c.placed[origin]=v end
+    end
+    c.pending,c.pendingPlaced=nil,nil
     local need={};for n in f[3]:gmatch("%d+")do n=tonumber(n);if c.byId[n]then need[n]=true end end
     local offer,_,valid=buildOffer(id,c.acked)
     local items,size,pending,more={},0,{},false
-    local function push(item,origin,version)
+    local pendingPlaced={}
+    local function push(item,origin,version,target)
         if size+#item+1>GW.DELTA_BYTES or#items>=GW.DELTA_ITEMS then more=true;return false end
-        items[#items+1]=item;size=size+#item+1;pending[origin]=version;return true
+        items[#items+1]=item;size=size+#item+1;(target or pending)[origin]=version;return true
     end
     -- Only a state that became invalid is withdrawn, never one cut by the size bound.
     for origin in pairs(c.acked)do if not valid[origin]and c.ids[origin]then if not push("X"..SEP..c.ids[origin],origin,false)then break end end end
@@ -905,8 +956,19 @@ function H.GL(id,wire,r)
                 if not ok then break end
             end
         end
+        -- Positions follow the presence they belong to; only clients that know them get them.
+        local peer=LN.peers[id]
+        if not more and peer and has(peer.caps,LN.CAP_POSITION)then
+            for _,rec in ipairs(list)do
+                local n=c.ids[rec.id];local row=n and(not c.exclude[n]or need[n])and heldPosition(rec)
+                if row and positionDue(row,not need[n]and c.placed[rec.id]or nil)then
+                    local item=table.concat({"P",n,row.at,row.mapID,math.floor(row.x/10+.5),math.floor(row.y/10+.5)},SEP)
+                    if not push(item,rec.id,{session=row.session,at=row.at,mapID=row.mapID},pendingPlaced)then break end
+                end
+            end
+        end
     end
-    c.dseq=c.dseq+1;c.pending=pending
+    c.dseq=c.dseq+1;c.pending=pending;c.pendingPlaced=pendingPlaced
     local values={c.epoch,c.dseq,more and 1 or 0};for _,item in ipairs(items)do values[#values+1]=item end
     stat("deltasServed")
     return queueValues(id,"GD",values,LN.PRIORITY_GATEWAY,"GD:"..id)
@@ -942,7 +1004,9 @@ function H.GP(id,wire,r)
         gw.page=page+1;gw.requestAt=clock;gw.attempts=1
         queueValues(id,"GQ",{gw.epoch,gw.page},LN.PRIORITY_GATEWAY,"GQ:"..id)
     else
-        gw.state="synced";gw.synced=true;gw.lastSync=A.Now();gw.pollAt=clock+poll();gw.attempts=0;gw.restarts=0
+        gw.state="synced";gw.synced=true;gw.lastSync=A.Now();gw.attempts=0;gw.restarts=0
+        -- Pages carry no positions: fetch them right after the snapshot.
+        local peer=LN.peers[id];gw.pollAt=clock+(peer and has(peer.caps,LN.CAP_POSITION)and GW.MORE or poll())
         stat("snapshots");trace("gateway_snapshot",gw.name,count(gw.entries))
     end
     return true
@@ -966,6 +1030,12 @@ function H.GD(id,wire,r)
                 local touched={n=e.n,origin=e.origin,id=e.id,session=e.session,at=at,realm=e.realm,hop=e.hop,values=e.values,wire=e.wire}
                 gw.entries[n]=touched;applyRelayed(touched,gw)
             end
+        elseif kind=="P"..SEP then
+            local n,at,mapID,x,y=item:match("^P~(%d+)~(%d+)~(%d+)~(%d+)~(%d+)$");local e=n and gw.entries[tonumber(n)]
+            -- A player who sends us positions directly is never placed by a gateway.
+            local p=e and LN.peers[e.id]
+            if not n or e and not(p and p.hello and route(e.id)and has(p.caps,LN.CAP_POSITION))
+                and not applyPosition(e.origin,e.session,Z.Network3.Pack({e.session,at,mapID,tonumber(x)*10,tonumber(y)*10}))then reject("gateway_position",r.name)end
         elseif kind=="X"..SEP then
             local n=tonumber(item:match("^X~(%d+)$"));if n then dropEntry(gw,n)end
         else reject("gateway_item",r.name)end
