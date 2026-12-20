@@ -127,7 +127,7 @@ local function confirm(transport,target,f,identityProof)
     local oldRoute=B.routes[routeKey]
     local first=not oldRoute
     B.routes[routeKey]={transport=transport,target=target,name=f[4],guid=f[5],session=f[10],realm=f[6],at=A.Clock(),region=tonumber(f[8]),identityProof=identityProof}
-    if oldRoute and oldRoute.session==f[10]then B.routes[routeKey].questHelper=oldRoute.questHelper;B.routes[routeKey].scheduledGroups=oldRoute.scheduledGroups end
+    if oldRoute and oldRoute.session==f[10]then B.routes[routeKey].questHelper=oldRoute.questHelper;B.routes[routeKey].scheduledGroups=oldRoute.scheduledGroups;B.routes[routeKey].compact=oldRoute.compact end
     if transport=="BNET"then local info=freshAccount(target);B.routes[routeKey].nativeRealm=info and info.realmName end
     B.pending[routeKey]=nil
     B.failed[routeKey]=nil

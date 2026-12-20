@@ -129,9 +129,9 @@ end
 function M.Initialize()
     if optional and Z.QuestHelper and Z.QuestHelper.quests then Z.QuestHelper.publishedSignature=nil;Z.QuestHelper.nextRefresh=0 end
     M.records,M.durable,M.index,M.keys,M.pending,M.assemblies,M.byOrigin,M.sync,M.ignored={},{},{},{},{},{},{},{},{};M.intake={}
-    M.groupCount,M.refused,M.refusedCount={},{},0
+    M.groupCount,M.refused,M.refusedCount,M.want,M.wantAt,M.nextWant={},{},0,{},{},0
     M.bytes,M.pendingBytes,M.assemblyBytes=0,0,0;M.pendingCount=0;M.nextBatch=A.Clock()+2;M.nextSync=A.Clock()+10;M.nextExpire=0;M.groupTurns={};M.cursors={};M.replay={}
-    M.stats={published=0,received=0,forwarded=0,duplicates=0,rejected=0,dropped=0,reconciled=0,quota=0}
+    M.stats={published=0,received=0,forwarded=0,duplicates=0,rejected=0,dropped=0,reconciled=0,quota=0,short=0}
     M.region=D.Region()
     M.scope=tostring(M.region or 0)..":"..tostring(D.Project()or 0)..":"..tostring(D.OwnWorld())..":"..Z.me.faction
     local raw=not optional and not scheduled and M.region and D.config.stores[M.scope]or nil
@@ -188,7 +188,38 @@ local function pools()
     end
     M.poolSource=D.candidates;M.poolUntil=A.Clock()+2;M.poolList=result;return result
 end
-local function enqueue(id,source)
+-- Short records. Most presence reports repeat the previous one word for word, and a position needs little beside the
+-- origin that its presence already names. A neighbour that announced it can read them (route.compact) gets such records
+-- in one frame {"C", presences, positions}: a presence as "record:content:seq:at", a position as
+-- "presence record:session:seq:at:map:x:y". Numbers are base 36, the first two fields fingerprints. The receiver builds
+-- the complete record again and treats it like any other; what it cannot build it asks for with the usual request (Q).
+local MAX_SHORT=160 -- records per frame, both lists together
+local function base36(n)
+    local out="";repeat local d=n%36;out=string.char(d<10 and 48+d or 87+d)..out;n=(n-d)/36 until n==0
+    return out
+end
+local function shortHash(value)return base36(tonumber(hash(value)))end
+local function shortID(id)local h=recordHash(id);return base36(tonumber(h:sub(1,10))).."."..base36(tonumber(h:sub(11)))end
+local contentHashes=setmetatable({},{__mode="k"})
+local function contentHash(row)local h=contentHashes[row];if not h then h=shortHash(row.wire);contentHashes[row]=h end;return h end
+local function positionWire(session,at,mapID,x,y)return Z.Network3.Pack({session,at,mapID,x,y})end
+-- The short form of a waiting record, or false when it has to be sent in full.
+local function shortForm(id,p)
+    if p.short==nil then
+        local row=p.row;p.short=false
+        if row.kind=="P"and p.renewal then
+            p.short=shortID(id)..":"..contentHash(row)..":"..base36(row.seq)..":"..base36(row.at)
+        elseif row.kind=="MP"then
+            local presenceID=L.Identity(row.origin).."/P/";local presence=M.records[presenceID];local f=Z.Network3.DecodeMapPosition(row.wire)
+            if presence and f and presence.session==row.session and presence.realm==row.realm and presence.region==row.region and presence.project==row.project
+                and positionWire(f.session,f.at,f.mapID,f.x,f.y)==row.wire then
+                p.short=table.concat({shortID(presenceID),shortHash(row.session),base36(row.seq),base36(f.at),base36(f.mapID),base36(f.x),base36(f.y)},":")
+            end
+        end
+    end
+    return p.short
+end
+local function enqueue(id,source,renewal)
     local row=M.records[id];if not row then return false end
     -- The guild name is never urgent: it ranks below the other optional kinds, so that it only travels when no
     -- position or death marker waits for the same neighbour (one optional kind per frame, see flush).
@@ -206,7 +237,9 @@ local function enqueue(id,source)
     if M.pendingCount>=M.MAX_PENDING or M.pendingBytes+#row.wire>M.MAX_PENDING_BYTES then M.stats.dropped=M.stats.dropped+1;return false end
     -- The waiting time goes on when a newer version replaces one that nobody got yet.
     local waiting=old and next(old.sent)==nil and old.queuedAt or A.Clock()
-    M.pending[id]={row=row,source=source,sent={},parts={},priority=priority,queuedAt=waiting};M.pendingCount=M.pendingCount+1;M.pendingBytes=M.pendingBytes+#row.wire;return true
+    -- Nobody has the content yet when the version before was still waiting in full.
+    if old and not old.renewal and next(old.sent)==nil then renewal=false end
+    M.pending[id]={row=row,source=source,sent={},parts={},priority=priority,queuedAt=waiting,renewal=renewal==true};M.pendingCount=M.pendingCount+1;M.pendingBytes=M.pendingBytes+#row.wire;return true
 end
 local function removePending(id)
     local p=M.pending[id];if p then M.pendingBytes=M.pendingBytes-#p.row.wire;M.pendingCount=M.pendingCount-1;M.pending[id]=nil end
@@ -283,7 +316,7 @@ function M.Accept(row,source,own)
     end
     M.records[id]=row;M.bytes=M.bytes-(old and#old.wire or 0)+#row.wire;M.durable[id]=durable(row)and row or nil
     if not own then if TRANSIENT[row.kind]then apply(row)end;M.stats.received=M.stats.received+1 end
-    enqueue(id,source);persist();return true
+    enqueue(id,source,old~=nil and old.session==row.session and old.wire==row.wire);persist();return true
 end
 -- Hands in a record on behalf of another origin, as if it had arrived from a neighbour: it is validated, ranked
 -- and forwarded like any received record. Used for scheduled events carried on by their confirmed participants.
@@ -388,6 +421,83 @@ local function replyRecords(route,requested)
     end
     send()
 end
+local function copyRow(row,kind,seq,at,wire)
+    return{origin=row.origin,session=row.session,seq=seq,at=at,kind=kind,wire=wire,realm=row.realm,region=row.region,project=row.project}
+end
+-- Presence may arrive after a bundle during recovery. Apply cached dependent public records without renewing their age.
+local function applyDependents(row)
+    for id in pairs(M.byOrigin[L.Identity(row.origin)]or{})do local r=M.records[id];if r and r.session==row.session and r.kind~="P"then apply(r)end end
+end
+local function presenceByHash(h)
+    for id in pairs(M.index[h]or{})do local row=M.records[id];if row.kind=="P"then return row end end
+end
+-- Presences a neighbour named in short form while this client does not hold their content: M.want[neighbour][fingerprint].
+-- They are asked for with Q, at most 16 per message, and again after 10 s until the content is there (three times). Every
+-- neighbour has its own list, so that one that does not answer holds up nobody else. A position waits here for its presence.
+local WANT_MAX,WANT_TRIES,WANT_RETRY=512,3,10
+local function want(target,h,row,at,position)
+    local now=A.Now()
+    if at>now+Z.Network3.SESSION_FUTURE or now-at>300 or row and(row.at>=at or row.origin==Z.me.target)then return end
+    if M.ignored[h]and Z.db.blocked[M.ignored[h]]then return end
+    local refused=M.refused[h];if refused and now<refused.untilAt and(refused.quota or not position and at<=refused.at)then return end
+    local list=M.want[target];if not list then list={};M.want[target]=list end
+    local entry=list[h]
+    if not entry then if L.Count(list)>=WANT_MAX then return end;entry={since=A.Clock(),tries=0};list[h]=entry end
+    if position then if not entry.position or position.at>entry.position.at then entry.position=position end
+    elseif not entry.at or at>entry.at then entry.at=at end
+end
+local function positionRow(row,p)return copyRow(row,"MP",p.seq,p.at,positionWire(row.session,p.at,p.mapID,p.x,p.y))end
+local function pumpWanted(target)
+    local list,route=M.want[target],B.routes["BNET:"..target];local clock=A.Clock()
+    if not route or not list then M.want[target]=nil;return end
+    local ask={}
+    for h,entry in pairs(list)do
+        local row=presenceByHash(h);local p=entry.position
+        if p and row and shortHash(row.session)==p.session then entry.position=nil;M.Accept(positionRow(row,p),target,false)end
+        if not entry.position and(not entry.at or row and row.at>=entry.at)or clock-entry.since>60
+            or entry.tries>=WANT_TRIES and clock-entry.asked>=WANT_RETRY then list[h]=nil
+        elseif#ask<16 and entry.tries<WANT_TRIES and(not entry.asked or clock-entry.asked>=WANT_RETRY)then ask[#ask+1]=h end
+    end
+    if not next(list)then M.want[target]=nil;return end
+    if#ask==0 or clock-(M.wantAt[target]or-10)<2 then return end
+    table.sort(ask)
+    if queueData(route,protocol,batch({Z.Network3.Pack({"Q",unpack(ask)})}),false,"renew:"..target,15)then
+        M.wantAt[target]=clock;for _,h in ipairs(ask)do local entry=list[h];entry.asked=clock;entry.tries=entry.tries+1 end
+    end
+end
+-- Records in short form (see shortForm). Returns false when the frame is malformed.
+local function receiveShort(route,presences,positions)
+    local count=0
+    local function number(v)return#v<=7 and tonumber(v,36)or nil end
+    local function fingerprint(first,second)
+        local a,b=number(first),number(second)
+        return L.Int(a,0,2147483647)and L.Int(b,0,2147483647)and string.format("%010d%010d",a,b)or nil
+    end
+    for item in presences:gmatch("[^;]+")do
+        count=count+1;if count>MAX_SHORT then return false end
+        local first,second,content,seq,at=item:match("^(%w+)%.(%w+):(%w+):(%w+):(%w+)$")
+        if not first then return false end
+        local h=fingerprint(first,second);seq,at=number(seq),number(at)
+        if not h or not L.Int(seq,0,2147483646)or not L.Int(at,1,4102444800)then return false end
+        local row=presenceByHash(h)
+        if row and contentHash(row)==content then
+            if seq>row.seq and M.Accept(copyRow(row,"P",seq,at,row.wire),route.target,false)then applyDependents(row)
+            elseif seq==row.seq then M.Accept(copyRow(row,"P",seq,at,row.wire),route.target,false)end
+        else want(route.target,h,row,at)end
+    end
+    for item in positions:gmatch("[^;]+")do
+        count=count+1;if count>MAX_SHORT then return false end
+        local first,second,session,seq,at,mapID,x,y=item:match("^(%w+)%.(%w+):(%w+):(%w+):(%w+):(%w+):(%w+):(%w+)$")
+        if not first then return false end
+        local h=fingerprint(first,second)
+        local p={session=session,seq=number(seq),at=number(at),mapID=number(mapID),x=number(x),y=number(y)}
+        if not h or not L.Int(p.seq,0,2147483646)or not L.Int(p.at,1,4102444800)or not L.Int(p.mapID,0,1000000)or not L.Int(p.x,0,10000)or not L.Int(p.y,0,10000)then return false end
+        local row=presenceByHash(h)
+        if row and shortHash(row.session)==session then M.Accept(positionRow(row,p),route.target,false)else want(route.target,h,row,p.at,p)end
+    end
+    if M.want[route.target]then pumpWanted(route.target)end
+    return true
+end
 function M.Receive(route,payload)
     if not enabled()or route.transport~="BNET"or type(payload)~="string"or#payload>3796 then return false end
     if scheduled and(payload=="H1"or payload=="A1")then
@@ -407,7 +517,7 @@ function M.Receive(route,payload)
     local frames=unbatch(payload);if not frames then M.stats.rejected=M.stats.rejected+1;return false end
     -- Every message of this and of all earlier versions holds at most one request (Q) and one page request (S) (see
     -- queueData callers: pull, request and page are each sent as a batch of one frame); more are not answered.
-    local requestFrames,pageFrames=0,0
+    local requestFrames,pageFrames,shortFrames=0,0,0
     for _,wire in ipairs(frames)do
         local f=Z.Network3.Unpack(wire)
         if not f then return false end
@@ -444,21 +554,26 @@ function M.Receive(route,payload)
                 -- A record refused here counts as dealt with for the running comparison, or it would be requested again forever.
                 if not accepted then
                     local h=recordHash(token(row));for _,s in pairs(M.sync)do if s.missing then s.missing[h]=nil end end
+                    for _,list in pairs(M.want)do local e=list[h] -- a newer version than the refused one stays wanted
+                        if e and(reason=="quota"or(e.at or 0)<=row.at and(not e.position or e.position.at<=row.at))then list[h]=nil end
+                    end
                     -- Remember the refused version (at most 1024, for the lifetime of the record).
                     local now=A.Now();local at=L.Int(row.at,1,now)and row.at or now
                     local untilAt=reason=="quota"and now+60 or at+lifetime(row) -- a name over the limit may try again soon
                     if not M.refused[h]and M.refusedCount>=1024 then for k,v in pairs(M.refused)do if now>=v.untilAt then M.refused[k]=nil;M.refusedCount=M.refusedCount-1 end end end
                     if M.refused[h]or M.refusedCount<1024 then
                         if not M.refused[h]then M.refusedCount=M.refusedCount+1 end
-                        M.refused[h]={session=row.session,seq=row.seq,at=at,untilAt=untilAt}
+                        M.refused[h]={session=row.session,seq=row.seq,at=at,untilAt=untilAt,quota=reason=="quota"}
                     end
                 end
                 if accepted and row.kind=="P"then
-                    -- Presence may arrive after a bundle during recovery. Apply
-                    -- cached dependent public records without renewing their age.
-                    for id in pairs(M.byOrigin[L.Identity(row.origin)]or{})do local r=M.records[id];if r and r.session==row.session and r.kind~="P"then apply(r)end end
+                    applyDependents(row)
                 end
             end
+        elseif f[1]=="V"and#f==2 and not optional and not scheduled then route.compact=true
+        elseif f[1]=="C"and#f==3 and not optional and not scheduled then
+            route.compact=true;shortFrames=shortFrames+1
+            if shortFrames>1 or not receiveShort(route,f[2],f[3])then M.stats.rejected=M.stats.rejected+1;return false end
         elseif f[1]=="S"and#f==2 then
             pageFrames=pageFrames+1
             if pageFrames==1 then
@@ -509,14 +624,24 @@ end
 -- Space left beside the established records is filled with positions, which every version with this mesh can read.
 local function sendBatch(route,ordered,optionalBatch)
     local frames,selected,size={},{},0;local priority=10
+    local short,shortCount=protocol=="M"and route.compact and{P={},MP={}},0;if short then size=16 end -- room for the head of the short frame
     for _,entry in ipairs(ordered)do local id,p=entry.id,entry.p
         local kind=TRANSIENT[p.row.kind]and p.row.kind or""
-        if(kind==optionalBatch or kind=="MP"and optionalBatch==""and#frames>0)and p.source~=route.target and not p.sent[route.target]then
+        local wanted=(kind==optionalBatch or kind=="MP"and optionalBatch==""and(shortCount>0 or#frames>0))and p.source~=route.target and not p.sent[route.target]
+        local form=wanted and short and shortForm(id,p)
+        if form then
+            if shortCount<MAX_SHORT and size+#form+1<=3700 then
+                local list=short[p.row.kind];list[#list+1]=form;shortCount=shortCount+1;size=size+#form+1
+                selected[#selected+1]={id=id,p=p,short=true};priority=math.max(priority,p.priority)
+            end
+        elseif wanted and#frames<24 then
             local part=(p.parts[route.target]or 0)+1;p.frames=p.frames or{};local frame=p.frames[part]or recordFrame(p.row,part);p.frames[part]=frame;local bytes=#frame+#tostring(#frame)+1
             if size+bytes<=3700 then frames[#frames+1]=frame;selected[#selected+1]={id=id,p=p,part=part};size=size+bytes;priority=math.max(priority,p.priority)end
-            if#frames>=24 then break end
         end
+        if#frames>=24 and(not short or shortCount>=MAX_SHORT)then break end
     end
+    -- Last, so that a presence sent in full in the same batch is there before the position that refers to it.
+    if shortCount>0 then frames[#frames+1]=Z.Network3.Pack({"C",table.concat(short.P,";"),table.concat(short.MP,";")})end
     local function result(status)
         if status=="superseded"then return end
         for _,entry in ipairs(selected)do local row=entry.p.row
@@ -526,9 +651,15 @@ local function sendBatch(route,ordered,optionalBatch)
     -- A frame of guild names also waits behind the other mesh frames in the transport queue (2 messages per
     -- second). 5 is the lowest mesh priority; the local network stays below it (test_community_hybrid_h_load).
     if optionalBatch=="GN"then priority=5 end
-    if#frames==0 or not queueData(route,protocol,batch(frames),false,nil,priority,result)then return end
-    M.stats.forwarded=M.stats.forwarded+#frames
-    for _,entry in ipairs(selected)do local p=entry.p;p.parts[route.target]=entry.part;if entry.part>=math.ceil(#p.row.wire/M.CHUNK)then p.sent[route.target]=true end end
+    if#frames==0 then return end
+    -- The announcement that this version reads short records costs no message of its own. It is the last frame of a batch:
+    -- older versions stop there, after they have read everything before it.
+    local announced=route.announced or 0
+    if protocol=="M"and(not route.compact or announced<3)then frames[#frames+1]=Z.Network3.Pack({"V",1})end
+    if not queueData(route,protocol,batch(frames),false,nil,priority,result)then return end
+    if protocol=="M"then route.announced=announced+1 end
+    M.stats.forwarded=M.stats.forwarded+#selected;M.stats.short=M.stats.short+shortCount
+    for _,entry in ipairs(selected)do local p=entry.p;if not entry.short then p.parts[route.target]=entry.part end;if entry.short or entry.part>=math.ceil(#p.row.wire/M.CHUNK)then p.sent[route.target]=true end end
 end
 local function flush(group,list)
     if#list==0 then return end
@@ -562,9 +693,11 @@ function M.Tick()
             elseif clock-s.at>=8*2^((s.tries or 1)-1)then M.RequestSync(route,s.cursor)end
         end
     end
+    if clock>=M.nextWant then M.nextWant=clock+1;for target in pairs(M.want)do pumpWanted(target)end end
     if clock>=M.nextExpire then
         M.nextExpire=clock+10
         for id,p in pairs(M.assemblies)do if clock-p.at>45 then M.assemblies[id]=nil;M.assemblyBytes=M.assemblyBytes-p.size end end
+        for target,at in pairs(M.wantAt)do if clock-at>=10 then M.wantAt[target]=nil end end
         for id,row in pairs(M.intake)do if clock-row.at>=M.NEW_ORIGIN_WINDOW then M.intake[id]=nil end end
         local now=A.Now();compact(function(_,row)return now-row.at>lifetime(row)end)
     end

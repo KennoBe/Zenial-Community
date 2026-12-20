@@ -283,7 +283,9 @@ function N.ConfirmSession(target,session)
         end end
         local engine=Z.engine
         if engine then for id,p in pairs(engine.parts)do if p.key==key then engine.parts[id]=nil end end;engine.partCounts[key]=nil end
-        if Z.CommunityMap and Z.CommunityMap.positions then Z.CommunityMap.positions[key]=nil end
+        -- A position of the session that is confirmed right now may already be there through the mesh; it stays.
+        local position=Z.CommunityMap and Z.CommunityMap.positions and Z.CommunityMap.positions[key]
+        if position and position.session~=session then Z.CommunityMap.positions[key]=nil end
         -- Only unfinished old-style catalogs of the ended session go; finished ones were taken into the recipe cache.
         local catalogs=Z.db.recipeCatalogs and Z.db.recipeCatalogs[key]
         if catalogs then for profession,catalog in pairs(catalogs)do if not catalog.complete then catalogs[profession]=nil end end;if not next(catalogs)then Z.db.recipeCatalogs[key]=nil end end
