@@ -204,14 +204,14 @@ end
 -- Requester: one open request at a time (KI -> KJ, then KQ -> KS per page), started in the background once per session of
 -- a member and again when its recipe revision changes. Responder: one page per SERVE_GAP over all requesters, "busy" (KB)
 -- for the rest. Both stay silent in combat and inside instances. Everything is bounded by the contact list.
-Y.START_DELAY=90;Y.REQUEST_GAP=8;Y.TIMEOUT=45;Y.SERVE_GAP=6;Y.BUSY_RETRY=60;Y.PRIORITY_REQUEST=30;Y.PRIORITY_REPLY=25
+Y.START_DELAY=90;Y.REQUEST_GAP=8;Y.TIMEOUT=45;Y.SERVE_GAP=6;Y.BUSY_RETRY=60;Y.TRIES=3;Y.PRIORITY_REQUEST=30;Y.PRIORITY_REPLY=25
 Y.startAt=math.huge -- set by Y.Initialize
 local LEGACY_FRESH=600
 local LEGACY_TIMEOUT=60
 local S
 
 local function reset()
-    S={fetched={},stale={},failed={},retryAt={},supports={},touched={},lastKI={},legacy={},served=0,queued=0,gapUntil=0,serveAt=0,nextScan=0,sweepAt=0,lastTick=A.Clock()}
+    S={fetched={},stale={},failed={},tries={},retryAt={},supports={},touched={},lastKI={},legacy={},served=0,queued=0,gapUntil=0,serveAt=0,nextScan=0,sweepAt=0,lastTick=A.Clock()}
 end
 reset()
 local function cache()return Z.RecipeCache end
@@ -241,9 +241,18 @@ local function abort(failed)
     S.active=nil;S.gapUntil=A.Clock()+Y.REQUEST_GAP
     if failed then S.failed[a.key]=a.session end
 end
+-- No answer, or the member went offline in between: one lost message must not cost the list for the whole session. Asked
+-- again after one, then two minutes; the third time in a session counts as failed.
+local function interrupted()
+    local a=S.active;local t=S.tries[a.key]
+    if not t or t.session~=a.session then t={session=a.session,n=0};S.tries[a.key]=t end
+    t.n=t.n+1
+    if t.n<Y.TRIES then S.retryAt[a.key]=A.Clock()+Y.BUSY_RETRY*t.n end
+    abort(t.n>=Y.TRIES)
+end
 local function finish(a)
     S.active=nil;S.gapUntil=A.Clock()+Y.REQUEST_GAP
-    S.fetched[a.key]=a.session;S.stale[a.key]=nil
+    S.fetched[a.key]=a.session;S.stale[a.key]=nil;S.tries[a.key]=nil
     if cache().revision~=a.revision then Z.MarkDirty("profession")end
 end
 local function askPage(a)
@@ -463,10 +472,10 @@ function Y.Tick()
     if a then
         local peer=Z.db.peers[a.key]
         if not Z.db.contacts[a.key]or Z.db.blocked[a.key]or not peer or peer.session~=a.session then abort(false)
-        elseif not Z.IsOnline(a.key)then abort(true)
+        elseif not Z.IsOnline(a.key)then interrupted()
         elseif isPaused then a.deadline=a.deadline+elapsed;if a.sendAt then a.sendAt=a.sendAt+elapsed end
         elseif a.phase=="wait"then if t>=a.sendAt then askPage(a)end
-        elseif t>=a.deadline then abort(true)end
+        elseif t>=a.deadline then interrupted()end
     end
     if not isPaused and not S.active and t>=Y.startAt and t>=S.gapUntil and t>=S.nextScan then S.nextScan=t+1;scan()end
     legacyTick(t)
@@ -475,7 +484,7 @@ end
 -- The member's recipe revision changed: ask again, delete nothing. Unfinished old-style catalogs of the member are dropped.
 function Y.MarkStale(key)
     if type(key)~="string"then return end
-    S.stale[key]=true;S.failed[key]=nil;S.retryAt[key]=nil
+    S.stale[key]=true;S.failed[key]=nil;S.retryAt[key]=nil;S.tries[key]=nil
     if S.active and S.active.key==key then abort(false)end
     if Z.db and Z.db.recipeCatalogs then Z.db.recipeCatalogs[key]=nil end
 end
