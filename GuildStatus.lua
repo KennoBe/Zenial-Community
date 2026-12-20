@@ -14,6 +14,9 @@
 -- Hidden addon prefix on the GUILD channel, only while the profile is shared and the membership is confirmed (GuildActivity.CanShare).
 -- Messages (version 1), at most 240 bytes, text escaped as %XX for the separators and control characters:
 --   1Q|                          asks for the states once after the login
+--   1K|checks                    right before the question: 3 characters (identity + state) for every state of an online member that the
+--                                asker holds and that is younger than 2 days, at most 3 messages; who finds the own state among them does not
+--                                answer for this asker (old versions ignore the kind K and answer as before)
 --   1S|sum|part/parts|K=v;K=v    the own state; only a complete set with the named checksum counts
 --   1N|id|part/parts|author|text an officer message (id = checksum of the author, server time, counter)
 --   1X|id:at;id:at               deleted messages (kept as marks for 30 days)
@@ -25,7 +28,7 @@ local GS={PREFIX="ZENIALGM1",VERSION=1,MESSAGE_BYTES=240,SEND_GAP=2,HOURLY_MAX=2
     MEMBER_TTL=14*DAY,NEWS_TTL=30*DAY,NEWS_MAX=10,NEWS_CHARS=200,NEWS_BYTES=800,TEXT_SLACK=DAY,PARTS_MAX=8,VALUE_MAX=300,KEYS_MAX=26,
     GUILD_MAX=3,MEMBERS_MAX=1000,NEWS_KEEP=40,DELS_MAX=200,SENDER_WINDOW=600,SENDER_MAX=200,SENDERS_KEEP=1000,
     ASSEMBLY_MAX=24,ASSEMBLY_TTL=300,QUEUE_MAX=120,CHECK_GAP=2,PURGE=60,FLAG_GAP=30,OFFICER_FLAG=22,
-    ASK_GAP=600,RELAY_QUEUE_MAX=40,RELAY_HOURLY=60,RELAY_DELS=20,NEWS_FRESH=600,DELS_RESERVE=40}
+    ASK_GAP=600,KNOWN_TTL=120,KNOWN_MAX=100,KNOWN_AGE=2*DAY,KNOWN_MSGS=3,RELAY_QUEUE_MAX=40,RELAY_HOURLY=60,RELAY_DELS=20,NEWS_FRESH=600,DELS_RESERVE=40}
 Z.GuildStatus=GS
 GS.rev=0
 GS.stats={sent=0,received=0,rejected=0}
@@ -33,6 +36,7 @@ function GS.Random(min,max)return min+(max-min)*math.random()end
 -- Everything that belongs to the guild of the moment and lives in memory only (the own parts stay).
 function GS.Reset()
     GS.queue,GS.senders,GS.assembly,GS.since,GS.flags,GS.askers={},{},{},{},{},{}
+    GS.known,GS.waiting={},{}
     GS.joined,GS.askAt,GS.replyAt,GS.lastReply,GS.standAt,GS.lastStand,GS.sentTimes=nil,nil,nil,-10000,nil,-10000,{}
     GS.relayTimes={}
     GS.nextSend,GS.nextCheck,GS.nextPurge,GS.notify=0,0,0,false
@@ -134,11 +138,11 @@ local function members()
     local S=Z.Social;local info=S and S.GuildMembers and S.GuildMembers()
     if not(info and info.loaded)then return nil end
     if mapRev~=info.revision or mapGuild~=info.guild or not mapState then
-        local ids,names,rank={},{},{}
+        local ids,names,rank,up={},{},{},{}
         for _,m in ipairs(info.members)do
-            if m.id then ids[m.id]=true;names[m.id]=m.name;if type(m.rankIndex)=="number"then rank[m.id]=m.rankIndex end end
+            if m.id then ids[m.id]=true;names[m.id]=m.name;if m.online then up[m.id]=true end;if type(m.rankIndex)=="number"then rank[m.id]=m.rankIndex end end
         end
-        mapState={ids=ids,names=names,rank=rank};mapRev=info.revision;mapGuild=info.guild
+        mapState={ids=ids,names=names,rank=rank,up=up};mapRev=info.revision;mapGuild=info.guild
     end
     mapState.complete=info.complete==true;mapState.online=tonumber(info.online)or 0
     return mapState
@@ -292,13 +296,52 @@ local function ownParts()
     out.V=ownVersion()
     return out
 end
-local function standBody()
+local function encodeParts(p)
     local keys,out={},{}
-    for k in pairs(ownParts())do keys[#keys+1]=k end
+    for k in pairs(p)do keys[#keys+1]=k end
     table.sort(keys,function(a,b)if a=="V"then return b~="V"end;if b=="V"then return false end;return a<b end)
-    local p=ownParts()
     for _,k in ipairs(keys)do out[#out+1]=k.."="..esc(p[k])end
     return table.concat(out,";")
+end
+local function standBody()return encodeParts(ownParts())end
+-- Check of a state: 3 characters (18 bits) of identity and state in the form its owner sends it (a stored state is encoded again).
+local B64="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function stateCheck(id,body)
+    local v=tonumber(hash(id.."|"..hash(body)):sub(1,5),16)%262144
+    local a,b,c=math.floor(v/4096),math.floor(v/64)%64,v%64
+    return B64:sub(a+1,a+1)..B64:sub(b+1,b+1)..B64:sub(c+1,c+1)
+end
+-- The checks of the states of online members that are held here and younger than KNOWN_AGE, in at most KNOWN_MSGS messages "1K|";
+-- what does not fit stays out (it is answered as before).
+local function knownTexts(g,m)
+    local me,now,list=ownID(),A.Now(),{}
+    for id,mem in pairs(g.members)do
+        if id~=me and m.up[id]and now-mem.at<GS.KNOWN_AGE and mem.at<=now+GS.TEXT_SLACK then list[#list+1]=id end
+    end
+    table.sort(list)
+    local per,texts,cur=math.floor((GS.MESSAGE_BYTES-3)/3),{},{}
+    for _,id in ipairs(list)do
+        if#texts>=GS.KNOWN_MSGS then break end
+        cur[#cur+1]=stateCheck(id,encodeParts(g.members[id].parts))
+        if#cur==per then texts[#texts+1]="1K|"..table.concat(cur);cur={}end
+    end
+    if#cur>0 and#texts<GS.KNOWN_MSGS then texts[#texts+1]="1K|"..table.concat(cur)end
+    return texts
+end
+-- Whether one of the askers of this wait needs the own state: no checks heard from him, or the own state is not among them.
+-- An asker that is not answered is not held to the wait of 10 minutes: a question of his after a relogin is answered.
+local function standWanted(clock)
+    local waiting=GS.waiting;GS.waiting={}
+    local me=ownID();if not me or next(waiting)==nil then return true end
+    local mine,want
+    for asker in pairs(waiting)do
+        local row=GS.known[asker];GS.known[asker]=nil -- the checks belong to this one question
+        if row and clock-row.at<=GS.KNOWN_TTL then
+            mine=mine or stateCheck(me,standBody())
+            if row.set[mine]then GS.askers[asker]=nil else want=true end
+        else want=true end
+    end
+    return want==true
 end
 
 -- Queue and sending ---------------------------------------------------------------------------------------------------------------------
@@ -417,6 +460,7 @@ function GS.Tick()
             GS.nextPurge=clock+GS.PURGE
             for id,row in pairs(GS.senders)do if clock-row.at>GS.SENDER_WINDOW then GS.senders[id]=nil end end
             for id,at in pairs(GS.askers)do if clock-at>=GS.ASK_GAP then GS.askers[id]=nil end end
+            for id,row in pairs(GS.known)do if clock-row.at>GS.KNOWN_TTL then GS.known[id]=nil end end
             for key,asm in pairs(GS.assembly)do if clock-asm.at>GS.ASSEMBLY_TTL then GS.assembly[key]=nil end end
             local g=gkey and guildRecord(false);if g then g.seen=A.Now();prune(g,members(),A.Now(),gkey)end
         end
@@ -430,17 +474,25 @@ function GS.Tick()
         GS.joined=clock;GS.askAt=clock+GS.Random(GS.HELLO_MIN,GS.HELLO_MAX);GS.standAt=GS.askAt;GS.standDirty=true
     end
     if not share then return false end
-    if GS.askAt and clock>=GS.askAt and enqueue("Q",{"1Q|"})then GS.askAt=nil end
+    if GS.askAt and clock>=GS.askAt then
+        -- The checks go first, in a set of their own: a lost one never takes the question with it (the others then answer more, never less).
+        local g=guildRecord(false)
+        local texts=g and knownTexts(g,m)or{}
+        if#texts>0 then enqueue("K",texts)end
+        if enqueue("Q",{"1Q|"})then GS.askAt=nil end
+    end
     if GS.standDirty and GS.joined and not GS.askAt then
         -- A change is collected for a few seconds and goes out at most once a minute; the one that waits is replaced.
         if not GS.standAt then GS.standAt=math.max(clock+GS.COLLECT,GS.lastStand+GS.STAND_GAP)end
         if clock>=GS.standAt and clock>=GS.lastStand+GS.STAND_GAP then queueStand()end
     end
     if GS.replyAt and clock>=GS.replyAt then
-        GS.replyAt=nil;GS.lastReply=clock
+        GS.replyAt=nil
         local g=guildRecord(false)
-        queueStand()
-        if g and isOfficer(ownID(),m)then
+        local want,officer=standWanted(clock),g and isOfficer(ownID(),m)
+        if want or officer then GS.lastReply=clock end -- an answer that is not sent holds nothing up
+        if want then queueStand()end
+        if officer then
             -- Only what is shown (newest last in the queue, so a full queue drops the oldest first), and the newest deletion marks.
             local shown=GS.News()
             for i=#shown,1,-1 do queueNews(shown[i].id,g,true)end
@@ -583,7 +635,7 @@ function GS.OnAddon(prefix,text,channel,sender)
     local kind,body=text:match("^1(%u)|(.*)$")
     local function reject()GS.stats.rejected=GS.stats.rejected+1;return false end
     if not kind then if not text:match("^%d%u|")then reject()end;return false end
-    if not kind:match("^[QSNX]$")then return false end
+    if not kind:match("^[QSNXK]$")then return false end
     local clock=A.Clock()
     local function accept()GS.stats.received=GS.stats.received+1;return true end
     -- Only members of the own guild are heard.
@@ -595,12 +647,25 @@ function GS.OnAddon(prefix,text,channel,sender)
             -- A sender is answered once in 10 minutes; a question heard sooner again is no reason to send.
             local last=GS.askers[id]
             if last and clock-last<GS.ASK_GAP or not last and count(GS.askers)>=GS.SENDERS_KEEP then return reject()end
-            GS.askers[id]=clock
+            GS.askers[id]=clock;GS.waiting[id]=true
             if not GS.replyAt then
                 -- Several questions in the wait are answered once.
                 GS.replyAt=math.max(clock,GS.lastReply+GS.REPLY_GAP)+GS.Random(GS.REPLY_MIN,GS.REPLY_BASE+math.min(GS.REPLY_ONLINE_MAX,m.online))
             end
         end
+        return accept()
+    elseif kind=="K"then
+        -- Checks of the states the asker holds; kept for a short time and read when the answer is due.
+        if body==""or#body%3~=0 or body:find("[^A-Za-z0-9+/]")then return reject()end
+        if not canShare()then return accept()end
+        local row=GS.known[id]
+        if not row or clock-row.at>GS.KNOWN_TTL then
+            if not row and count(GS.known)>=GS.KNOWN_MAX then return reject()end
+            row={at=clock,set={},msgs=0};GS.known[id]=row
+        end
+        if row.msgs>=GS.KNOWN_MSGS then return reject()end
+        row.msgs=row.msgs+1;row.at=clock
+        for i=1,#body,3 do row.set[body:sub(i,i+2)]=true end
         return accept()
     elseif kind=="S"then
         local sum,part,parts,piece=body:match("^(%x+)|(%d+)/(%d+)|(.*)$")

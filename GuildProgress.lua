@@ -17,7 +17,7 @@
 -- tiers (0-3) of that week that are in x already.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local P={PREFIX="ZENIALGP1",BUCKETS=64,SUM=46656,GUILD_MAX=3,MEMBER_MAX=1400,UNLISTED_MAX=200,XP_MAX=10000000,
-    DAY_XP=200,LAUNCH_DAY=20803,SEND_GAP=2,OWN_GAP=60,HELLO_GAP=600,HELLO_EVERY=3600,ANSWER_GAP=30,HOURLY_MAX=400,MESSAGE_BYTES=240,
+    DAY_XP=200,LAUNCH_DAY=20803,SEND_GAP=2,OWN_GAP=60,HELLO_GAP=600,HELLO_EVERY=3600,ANSWER_GAP=30,OWN_LAZY=30,HOURLY_MAX=400,MESSAGE_BYTES=240,
     SENDER_WINDOW=600,SENDER_MAX=250,SENDERS_KEEP=200,HEARD=300,PURGE=300,LEVEL_MAX=25,LEVEL_STEP=250}
 Z.GuildProgress=P
 -- T = boss together with guild members, B = dungeon boss, R = raid or world boss, U = level-up, P = finished battleground,
@@ -41,6 +41,7 @@ function P.Reset()
         nil,0,{},nil,nil,{},{},{},{}
     P.ownSent,P.helloSent,P.helloReply,P.again,P.claimRev,P.newGuild,P.infoAt=nil,nil,nil,nil,nil,nil,nil
     P.bgDone,P.digestRev,P.nextPurge=nil,nil,0
+    P.ownCheck=nil
     P.stats={sent=0,received=0,rejected=0}
 end
 P.Reset()
@@ -196,7 +197,11 @@ local function ownRecord(g)
     end
     return r,id
 end
-local function touched()P.ownDue=P.ownDue or A.Clock();changed()end
+-- An own change goes out at once, also when the record only waited for the answers to a greeting (ownCheck).
+local function touched()
+    if P.ownCheck then P.ownDue,P.ownCheck=nil,nil end
+    P.ownDue=P.ownDue or A.Clock();changed()
+end
 local function noticeLevel(g)
     local level=P.Level(total(g));local before=g.level
     if before and level<=before then return end
@@ -383,6 +388,8 @@ local function wantAnswer(bucket,clock,delay)
 end
 -- Several members answer at different moments, so the first answer makes the others unnecessary.
 local function delay()local _,_,_,online=roster();return P.Random(1,3+math.min(20,online))end
+-- Shortly after the login what is known here is the older data: the answers wait until the answers of the others have come in.
+local function holdBack(clock)return P.joined and clock<P.joined+90 and P.OWN_LAZY or 0 end
 
 -- New start: a line "ZENIAL 12345678" in the guild information text.
 -- The game blocks GetGuildInfoText in combat (taint log 2026-12-16): nothing is read or written there.
@@ -407,7 +414,7 @@ function P.ReadStart(g,now)
     local text=infoText();local start=text and startIn(text)or 0
     if start<=g.start then return false end
     g.start,g.m,g.n,g.level=start,{},0,nil
-    P.answers,P.answered,P.heard,P.helloReply,P.ownDue={},{},{},nil,nil
+    P.answers,P.answered,P.heard,P.helloReply,P.ownDue,P.ownCheck={},{},{},nil,nil,nil
     P.helloAt=P.joined and clock+P.Random(20,120)or nil
     ownRecord(g);changed();return true
 end
@@ -439,9 +446,14 @@ function P.Tick()
     for i=1,#sent do if clock-sent[i]<3600 then w=w+1;sent[w]=sent[i]end end
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=P.HOURLY_MAX then return false end
-    if P.ownDue and r.x==0 and r.w==0 then P.ownDue=nil end -- nothing to tell yet
+    if P.ownDue and r.x==0 and r.w==0 then P.ownDue,P.ownCheck=nil,nil end -- nothing to tell yet
+    if P.ownDue and P.ownCheck and clock>=P.ownDue then
+        -- Asked by a greeting only: somebody passed this very record on since then, so it needs no message of its own.
+        local row=P.heard[ownID()]
+        if row and row.at>=P.ownCheck and same(row,r)then P.ownDue,P.ownCheck=nil,nil end
+    end
     if P.ownDue and clock>=P.ownDue and clock>=(P.ownSent or-1000)+P.OWN_GAP then
-        if send("1S|"..g.start.."|"..encodeRecord(r),clock)then P.ownSent,P.ownDue=clock,nil;return true end
+        if send("1S|"..g.start.."|"..encodeRecord(r),clock)then P.ownSent,P.ownDue,P.ownCheck=clock,nil,nil;return true end
         return false
     end
     if P.helloAt and clock>=P.helloAt then
@@ -484,10 +496,12 @@ function P.OnAddon(prefix,text,channel,sender)
         if P.helloReply and own==body then P.helloAt,P.helloReply=P.helloReply,nil end
         if own==body then return true end
         local wait,me=delay(),bucketOf(ownID())
+        local hold=holdBack(clock)
         for b=1,P.BUCKETS do
             if own:sub(b*3-2,b*3)~=body:sub(b*3-2,b*3)then
-                wantAnswer(b,clock,wait)
-                if b==me then P.ownDue=P.ownDue or clock+wait end
+                wantAnswer(b,clock,wait+hold)
+                -- The own record waits for the answers of the others, which usually contain it.
+                if b==me and not P.ownDue then P.ownDue,P.ownCheck=clock+wait+P.OWN_LAZY,clock end
             end
         end
         -- The other side may know records that are missing here: greet back, unless somebody with the same data does.
@@ -517,7 +531,10 @@ function P.OnAddon(prefix,text,channel,sender)
         if new then any=true end
         if ahead then
             -- Something more is known here: pass it on.
-            if key==ownID()then P.ownDue=P.ownDue or clock+delay()else wantAnswer(bucketOf(key),clock,delay())end
+            if key==ownID()then
+                if P.ownCheck then P.ownDue,P.ownCheck=nil,nil end
+                P.ownDue=P.ownDue or clock+delay()
+            else wantAnswer(bucketOf(key),clock,delay()+holdBack(clock))end
         end
     end
     if any then changed()end
