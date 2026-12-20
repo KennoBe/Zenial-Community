@@ -6,14 +6,14 @@ local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local CB={NAME="ZenialLink",PREFIX="ZENIALCH1",PROTO=1,JOIN_DELAY=45,MIN_SLOT_FLOOR=5,MAX_CHANNELS=10,STEP_TIMEOUT=10,
     RETRY_GAP=120,MAX_ATTEMPTS=3,RECHECK=30,SEND_GAP=5,QUEUE_MAX=8,FAIL_LIMIT=3,FAIL_PAUSE=300,HELLO_FIRST=10,
     HELLO_INTERVAL=600,HELLO_JITTER=60,ANSWER_MIN=1,ANSWER_MAX=20,ANSWER_ENOUGH=4,WANT_PEERS=4,IN_PER_SENDER=6,
-    IN_TOTAL=60,IN_WINDOW=60,SENDERS_MAX=256,HEARD_WINDOW=600}
+    IN_TOTAL=60,IN_WINDOW=60,SENDERS_MAX=256,HEARD_WINDOW=600,ANSWER_DIV=2,ANSWER_CAP=600,RATE_MINUTES=10}
 Z.ChannelBeacon=CB
 
 function CB.Initialize()
     CB.state="wait";CB.attempts=0;CB.fillers={};CB.queue={};CB.senders={};CB.enteredAt=A.Clock();CB.nextCheck=0
     CB.nextTry=nil;CB.stepAt=nil;CB.slot=nil;CB.joinedAt=nil
     CB.senderCount=0;CB.inTimes={};CB.stats={dropped=0,sent=0,failed=0,received=0}
-    CB.helloAt=nil;CB.answerAt=nil;CB.answersHeard=0;CB.nextSend=0;CB.failCount=0;CB.pauseUntil=0;CB.lastRx=nil;CB.lastTx=nil
+    CB.hellos={};CB.helloAt=nil;CB.answerAt=nil;CB.answersHeard=0;CB.nextSend=0;CB.failCount=0;CB.pauseUntil=0;CB.lastRx=nil;CB.lastTx=nil
 end
 CB.Initialize()
 function CB.OnEnteringWorld()CB.enteredAt=A.Clock()end
@@ -133,12 +133,31 @@ local function senderRow(id,clock)
     row={times={},last=clock};CB.senders[id]=row;CB.senderCount=CB.senderCount+1
     return row
 end
+-- Estimate of the players in the channel without walking any list: every player greets about every
+-- HELLO_INTERVAL+HELLO_JITTER/2 seconds, so the greetings heard per second times that interval is the head count.
+-- Per-minute counters in a ring of 11, counted before the receive limits (those drop part of the traffic in a big channel).
+-- Never below the senders known; unreliable in the first minute (then only the senders count).
+local function noteHello(clock)
+    local m=math.floor(clock/60);local e=CB.hellos[m%11+1]
+    if not e or e.m~=m then e={m=m,c=0};CB.hellos[m%11+1]=e end
+    e.c=e.c+1
+end
+function CB.Players()
+    local clock=A.Clock();local m=math.floor(clock/60);local total=0
+    for _,e in pairs(CB.hellos)do if e.m>=m-CB.RATE_MINUTES then total=total+e.c end end
+    local secs=math.min(CB.RATE_MINUTES*60+clock%60,clock-(CB.joinedAt or clock))
+    local rate=secs>=60 and total/secs*(CB.HELLO_INTERVAL+CB.HELLO_JITTER/2)or 0
+    return math.max(CB.senderCount,math.floor(rate))
+end
+-- Upper end of the answer delay: ANSWER_MAX seconds, in a big channel half the players (at most ANSWER_CAP),
+-- so that about the same few answer in the first seconds whatever the head count.
+function CB.AnswerMax()return math.min(CB.ANSWER_CAP,math.max(CB.ANSWER_MAX,math.floor(CB.Players()/CB.ANSWER_DIV)))end
 local function onHello(sender,f)
     if#f~=3 or f[2]~=tostring(CB.PROTO)or not f[3]:match("^[0-3]$")then return false end
     local flags=tonumber(f[3])
     if CB.NeedPeers()and Z.LocalNetwork and Z.LocalNetwork.Candidate then Z.LocalNetwork.Candidate(sender,flags%2==1 and"channel_mesh"or"channel")end
     if flags>=2 then
-        if not CB.answerAt then CB.answerAt=A.Clock()+math.random(CB.ANSWER_MIN,CB.ANSWER_MAX);CB.answersHeard=0 end
+        if not CB.answerAt then CB.answerAt=A.Clock()+math.random(CB.ANSWER_MIN,CB.AnswerMax());CB.answersHeard=0 end
     elseif CB.answerAt then CB.answersHeard=CB.answersHeard+1 end
     return true
 end
@@ -165,6 +184,7 @@ function CB.OnAddon(prefix,text,distribution,sender,_,_,localID,name)
     local key=Z.me and L.ScopeKey(target,Z.me.realm,Z.me.faction)
     if key and Z.db and Z.db.blocked[key]then return false end
     local clock=A.Clock()
+    if text:find("^H\t")then noteHello(clock)end
     if recent(CB.inTimes,clock)>=CB.IN_TOTAL then CB.stats.dropped=CB.stats.dropped+1;return false end
     local row=senderRow(id,clock);row.last=clock
     if recent(row.times,clock)>=CB.IN_PER_SENDER then CB.stats.dropped=CB.stats.dropped+1;return false end

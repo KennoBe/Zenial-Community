@@ -6,7 +6,7 @@ local Z,A=ZenialCommunity,ZenialCommunity.Adapter
 local R=Z.CrossFactionRegistry
 local N={PREFIX='ZENIALXF1',PROTO=1,
     RATE={hello=30,bundle=1.5,ping=300,pingGap=2,reply=60,await=10,pendingTTL=600,pendingMax=64,awaitingMax=32,
-        replyGap=1,replyQueue=64,repliedMax=1000},
+        replyGap=1,replyQueue=64,replyTTL=90,repliedMax=1000},
     pending={},awaiting={},
     stats={sent={H=0,P=0,A=0},failed={H=0,P=0,A=0}}}
 Z.CrossFactionPresence=N
@@ -103,12 +103,34 @@ local function sendOk(r)
     return r==true or r==(e and e.Success or 0)
 end
 -- Counts the outcome per kind; a result other than success is never retried (nil = nothing reported = not a reported success).
+-- Whispers only through the whisper guard (it hides the "no player named" line of an offline target; none = no whisper).
+-- A name without identity (one-part, no realm) cannot be correlated by the guard at all and goes out as before.
+local function canWhisper(target)
+    local guard=Z.WhisperGuard
+    if not(guard and guard.available)then return false,'unavailable'end
+    local ok,why=guard.CanSend(target)
+    if not ok and why=='invalid_target'then return true end
+    return ok,why
+end
 local function send(kind,channel,target)
     local payload=N.Payload(kind)
     if not payload then return false end
     local fn=C_ChatInfo and C_ChatInfo.SendAddonMessage
-    local ok=false
-    if type(fn)=='function'then ok=sendOk(A.Call(fn,N.PREFIX,payload,channel,target))end
+    local guard
+    if channel=='WHISPER'then
+        if not canWhisper(target)then return false end
+        if Z.Logic.Identity(target)then
+            guard=Z.WhisperGuard
+            if not guard.Begin(target,'xf_presence')then return false end
+        end
+    end
+    local ok,result=false
+    if type(fn)=='function'then result=A.Call(fn,N.PREFIX,payload,channel,target);ok=sendOk(result)end
+    -- A reported offline target may still print its line: that attempt stays registered for the filter.
+    if guard and not ok then
+        local e=Enum and Enum.SendAddonMessageResult
+        if not(e and e.TargetOffline~=nil and A.Safe(result)and result==e.TargetOffline)then guard.Undo(target)end
+    end
     local bucket=ok and N.stats.sent or N.stats.failed
     bucket[kind]=bucket[kind]+1
     return ok
@@ -151,6 +173,10 @@ local function sendReply(target)
     lastReply=A.Clock()
     send('A','WHISPER',target)
 end
+local function dropReply(i)
+    local dropped=table.remove(replyQueue,i)
+    if dropped.kind=='H'and replied[dropped.guid]then replied[dropped.guid]=nil;repliedCount=repliedCount-1 end
+end
 local function maybeReply(kind,guid,sender,proto)
     if(kind~='H'and kind~='P')or proto~=N.PROTO then return end
     local now=A.Clock()
@@ -161,12 +187,9 @@ local function maybeReply(kind,guid,sender,proto)
     elseif within(replyAt[guid],now,N.RATE.reply)then return end
     replyAt[guid]=now
     local target=whisperTarget(sender)
-    if#replyQueue==0 and(not lastReply or now<lastReply or now-lastReply>=N.RATE.replyGap)then return sendReply(target)end
-    if#replyQueue>=N.RATE.replyQueue then
-        local dropped=table.remove(replyQueue,1)
-        if dropped.kind=='H'and replied[dropped.guid]then replied[dropped.guid]=nil;repliedCount=repliedCount-1 end
-    end
-    replyQueue[#replyQueue+1]={guid=guid,kind=kind,target=target}
+    if#replyQueue==0 and(not lastReply or now<lastReply or now-lastReply>=N.RATE.replyGap)and canWhisper(target)then return sendReply(target)end
+    if#replyQueue>=N.RATE.replyQueue then dropReply(1)end
+    replyQueue[#replyQueue+1]={guid=guid,kind=kind,target=target,at=now}
 end
 -- Called when a chat line, unit or target shows this GUID with a name.
 function N.Resolve(guid,name)
@@ -287,6 +310,7 @@ local function ping(guid,target)
     if within(lastPing,now,N.RATE.pingGap)or within(pingAt[guid],now,N.RATE.ping)then return false end
     local refresh=R.NeedsRefresh(guid)
     if XF.GetPlayerStatus(guid)~=nil and not refresh then return false end
+    if not canWhisper(target)then return false end -- checked before the limits are used up: a later ping stays possible
     lastPing,pingAt[guid]=now,now
     local ok=send('P','WHISPER',target)
     if ok and refresh then noteAwaiting(guid,now)end
@@ -335,8 +359,14 @@ function N.Tick()
         if now<dueAt then dueAt=now end
         if now-dueAt>=N.RATE.bundle then flushHello(now)end
     end
-    if#replyQueue>0 then
-        if not lastReply or now<lastReply or now-lastReply>=N.RATE.replyGap then sendReply(table.remove(replyQueue,1).target)end
+    for i=#replyQueue,1,-1 do local at=replyQueue[i].at;if now<at or now-at>=N.RATE.replyTTL then dropReply(i)end end
+    if#replyQueue>0 and(not lastReply or now<lastReply or now-lastReply>=N.RATE.replyGap)then
+        -- an answer blocked by a manual whisper waits (the others pass); one that can never go out is dropped
+        for i,item in ipairs(replyQueue)do
+            local can,why=canWhisper(item.target)
+            if can then table.remove(replyQueue,i);sendReply(item.target);break
+            elseif why~='manual_whisper'then dropReply(i);break end
+        end
     end
     local XF=Z.CrossFaction
     for guid,at in pairs(N.awaiting)do

@@ -17,6 +17,7 @@ RR.dirty={}        -- unit token -> true (UNIT_AURA)
 RR.stats={sent=0,received=0,rejected=0,scans=0}
 local roster={raid=false,list={},ids={},byUnit={},at=-1000}
 local demandUntil=-1
+local auraOn=false -- UNIT_AURA is registered only while the raid night asks
 local nextScan,nextSend,sendPending,lastRaid=0,0,nil,false
 local lastSender={}
 local rosterDirty=true
@@ -168,11 +169,19 @@ function RR.Scan(force)
     return n
 end
 -- The raid night asks for the state; without it nothing is read.
+-- On: register UNIT_AURA and mark every unit of the roster, so the state is read in full once (changes in between were not seen).
+local function syncAura(on)
+    if on==auraOn then return end
+    auraOn=on
+    local frame=RR.frame;if frame then pcall(on and frame.RegisterEvent or frame.UnregisterEvent,frame,"UNIT_AURA")end
+    if on then for _,entry in ipairs(refreshRoster().list)do RR.dirty[entry.unit]=true end end
+end
 function RR.Demand()
     local clock=A.Clock()
     local first=clock>=demandUntil
     if first then nextScan=0 end
     demandUntil=clock+RR.DEMAND
+    syncAura(true)
     if first then A.Guard("RaidReady: Scan",RR.Scan)end
 end
 local function demanded()return A.Clock()<demandUntil end
@@ -360,7 +369,7 @@ function RR.Tick()
     if sendPending then
         if not RR.CanSend()then sendPending=nil elseif RR.Send(sendPending)then sendPending=nil end
     end
-    if demanded()then A.Guard("RaidReady: Scan",RR.Scan)end
+    if demanded()then A.Guard("RaidReady: Scan",RR.Scan)else syncAura(false)end
 end
 function RR.OnUnitAura(unit)
     if not demanded()or not A.Safe(unit)or type(unit)~="string"then return end
@@ -368,12 +377,12 @@ function RR.OnUnitAura(unit)
 end
 function RR.Reset()
     RR.players={};RR.dirty={};RR.own=nil;RR.readyAt=nil;RR.raidSince=nil;RR.lastSentAt=nil;RR.lastChat=nil
-    roster={raid=false,list={},ids={},byUnit={},at=-1000};lastSender={};rosterDirty=true;sendPending=nil;nextScan,nextSend,lastRaid=0,0,false;demandUntil=-1
+    roster={raid=false,list={},ids={},byUnit={},at=-1000};lastSender={};rosterDirty=true;sendPending=nil;nextScan,nextSend,lastRaid=0,0,false;demandUntil=-1;syncAura(false)
 end
 
 if type(CreateFrame)=="function"then
     local frame=CreateFrame("Frame");RR.frame=frame
-    for _,event in ipairs({"CHAT_MSG_ADDON","UNIT_AURA","READY_CHECK","UPDATE_INVENTORY_DURABILITY","GROUP_ROSTER_UPDATE"})do pcall(frame.RegisterEvent,frame,event)end
+    for _,event in ipairs({"CHAT_MSG_ADDON","READY_CHECK","UPDATE_INVENTORY_DURABILITY","GROUP_ROSTER_UPDATE"})do pcall(frame.RegisterEvent,frame,event)end
     frame:SetScript("OnEvent",function(_,event,...)
         if not Z.db then return end
         if event=="CHAT_MSG_ADDON"then

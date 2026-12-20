@@ -316,11 +316,29 @@ function L.MergeRecipes(existing,scanned,profession,additive,allowEmpty)
     table.sort(out,function(a,b)if a.profession==b.profession then return a.name<b.name end;return a.profession<b.profession end)
     return out
 end
+-- Contact limit without counting the whole list per new contact. Kept outside the saved data: a weak table, keyed by
+-- the d.contacts table, holds an upper estimate; a __newindex on that table counts every added key (also direct
+-- writes), removals are not tracked. At the limit the estimate is replaced by one exact count, so a missed removal costs
+-- one recount. A table that already has a metatable is counted exactly each time (false).
+local contactBound=setmetatable({},{__mode="k"})
+local function contactsFull(c)
+    local e=contactBound[c]
+    if e==nil then
+        e=count(c)
+        if getmetatable(c)==nil then
+            contactBound[c]=e
+            setmetatable(c,{__newindex=function(t,k,v)rawset(t,k,v);local n=contactBound[t];if v~=nil and n then contactBound[t]=n+1 end end})
+        else e=false;contactBound[c]=false end
+    end
+    if e==false then return count(c)>=L.MAX_CONTACTS end
+    if e<L.MAX_CONTACTS then return false end
+    e=count(c);contactBound[c]=e;return e>=L.MAX_CONTACTS
+end
 -- total: number of saved contacts when the caller keeps count itself (loading 5,000 contacts must not count them once per contact).
 function addContact(d,target,origin,confirmed,realm,faction,total)
     local own=ZenialCommunity and ZenialCommunity.me;realm=realm or(own and own.realm);faction=faction or(own and own.faction)
     local legacy,full=L.Identity(target,realm);local key=faction and L.ScopeKey(full,realm,faction)or legacy;if not key or not L.Text(origin,80) then return nil,"Vollständiger Charaktername und Herkunft erforderlich." end
-    if d.blocked[key] then return nil,"Spieler ist blockiert." end;local added=not d.contacts[key];if added and(total or count(d.contacts))>=L.MAX_CONTACTS then return nil,"Maximal 5.000 Kontakte." end
+    if d.blocked[key] then return nil,"Spieler ist blockiert." end;local added=not d.contacts[key];if added and(total and total>=L.MAX_CONTACTS or not total and contactsFull(d.contacts))then return nil,"Maximal 5.000 Kontakte." end
     d.contacts[key]={target=full,origin=origin,confirmed=confirmed==true};return key,nil,added
 end
 function L.Contact(d,target,origin,confirmed,realm,faction)
@@ -329,7 +347,7 @@ end
 function L.Discover(d,target,realm,source,now,faction)
     local own=ZenialCommunity and ZenialCommunity.me;realm=realm or(own and own.realm);faction=faction or(own and own.faction)
     local legacy,full=L.Identity(target,realm);local key=faction and L.ScopeKey(full,realm,faction)or legacy;if not key or d.blocked[key]or own and key==own.key then return nil end
-    if not d.contacts[key] and count(d.contacts)>=L.MAX_CONTACTS then
+    if not d.contacts[key] and contactsFull(d.contacts)then
         local protected={};for _,order in pairs(d.craftOrders or{})do if type(order)=="table"and order.peer then protected[order.peer]=true end end
         local scheduled=d.scheduledGroups
         if type(scheduled)=="table"and scheduled.version==1 then

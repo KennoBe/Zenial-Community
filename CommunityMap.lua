@@ -23,10 +23,16 @@ function C.SetDeathShown(value)
     if not Z.uiCharacter then return end
     Z.uiCharacter.mapDeaths=value==true;C.Refresh()
 end
+local groupCache -- see grouped()
 function C.Initialize()
     C.deathMarkers={};C.publishedDeaths={};C.deathSent,C.deathReceived=0,0
     C.positions={};C.sample=nil;C.nextSample=0;C.nextRefresh=0;C.nextAttach=0;C.lastSent=nil;C.lastPosition=nil;C.lastMap=nil;C.mapShown=nil
     C.sent,C.received,C.sampleAvailable=0,0,false
+    groupCache=nil
+    if not C.rosterFrame and type(CreateFrame)=="function"then
+        local frame=CreateFrame("Frame");frame:RegisterEvent("GROUP_ROSTER_UPDATE");frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        frame:SetScript("OnEvent",function()groupCache=nil end);C.rosterFrame=frame
+    end
     C.TryAttach();C.Refresh()
 end
 -- New data brings the next rebuild forward to half a second from now at most; an earlier date stays.
@@ -117,16 +123,24 @@ function C.Project(row,mapID)
     if type(point.GetXY)=="function"then x,y=A.Call(point.GetXY,point)else x,y=point.x,point.y end
     if validPoint(x,y)then row.projectMap,row.projectX,row.projectY=mapID,x,y;return x,y end
 end
+-- The group is read again only after GROUP_ROSTER_UPDATE or entering the world (own frame, set up in C.Initialize), not
+-- on every refresh of the open map. A read with fewer readable names or GUIDs than members (roster still loading) is
+-- not kept. Size and raid state are checked too: Main.lua can refresh the map before this frame saw the same event.
 local function grouped()
-    local names,guids={},{}
-    for _,name in pairs(A.GroupMembers())do names[L.Identity(name)or name]=true end
     local total=A.Call(GetNumGroupMembers)or 0
-    if not L.Int(total,0,40)then total=0 end
+    local sizeOK=L.Int(total,0,40)
+    if not sizeOK then total=0 end
     local raid=A.Call(IsInRaid)==true
-    for i=1,raid and total or math.max(0,total-1)do
+    local cache=groupCache
+    if cache and cache.total==total and cache.raid==raid then return cache.names,cache.guids end
+    local names,guids,nameCount,guidCount={},{},0,0
+    for _,name in pairs(A.GroupMembers())do local id=L.Identity(name)or name;if not names[id]then nameCount=nameCount+1 end;names[id]=true end
+    local expected=raid and total or math.max(0,total-1)
+    for i=1,expected do
         local guid=A.Call(UnitGUID,(raid and"raid"or"party")..i)
-        if L.Text(guid,80)then guids[guid]=true end
+        if L.Text(guid,80)and not guids[guid]then guids[guid]=true;guidCount=guidCount+1 end
     end
+    groupCache=C.rosterFrame and sizeOK and nameCount==expected and guidCount==expected and{total=total,raid=raid,names=names,guids=guids}or nil
     return names,guids
 end
 -- Entrance of an instance as a map position; nil while unknown or not yet available from the client.
