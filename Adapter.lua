@@ -540,7 +540,7 @@ function A.Whisper(target,text)
     return ok and opened==true
 end
 -- text (optional): put into ZENIAL Chat's guild conversation or ZENIAL's own box for the guild chat. Nothing is sent; the
--- player presses Enter. The game blocked a greeting sent straight from a click on a card (2026-12-20).
+-- player presses Enter. Buttons with a prepared text use A.SendGuild and land here only when the game refuses.
 function A.GuildChat(text)
     if text~=nil and not(A.Safe(text)and L.Text(text,255))then text=nil end
     local chat=_G.ZenialChat
@@ -552,6 +552,26 @@ function A.GuildChat(text)
     if type(box)~="table"or type(box.OpenGuild)~="function"then return false end
     local ok,opened=pcall(box.OpenGuild,text)
     return ok and opened==true
+end
+-- Sends a prepared text from the player's click: as a whisper to target. When the game refuses (lockdown, block),
+-- the text opens in ZENIAL Chat or the own box as with A.Whisper. 'sent', 'opened' or false. Call it before the click
+-- handler hides anything: a hidden clicked frame makes the game block the send (WhisperBox.lua).
+function A.SendWhisper(target,text)
+    local box=Z.WhisperBox
+    if type(box)=="table"and type(box.SendNow)=="function"then
+        local ok,sent=pcall(box.SendNow,"WHISPER",target,text)
+        if ok and sent==true then return "sent"end
+    end
+    return A.Whisper(target,text)and"opened"or false
+end
+-- The same for the own guild chat.
+function A.SendGuild(text)
+    local box=Z.WhisperBox
+    if type(box)=="table"and type(box.SendNow)=="function"then
+        local ok,sent=pcall(box.SendNow,"GUILD",nil,text)
+        if ok and sent==true then return "sent"end
+    end
+    return A.GuildChat(text)and"opened"or false
 end
 function A.PlayApplicationSound()
     local id=SOUNDKIT and (SOUNDKIT.TELL_MESSAGE or SOUNDKIT.READY_CHECK)

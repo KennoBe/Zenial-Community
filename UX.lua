@@ -553,12 +553,17 @@ local function selector(parent, caption, x, y, w, options, changed, formatter)
         end
     end
     for i = 1, 12 do
+        -- The choice runs before the list hides: a choice that sends a chat message (whisper texts) is blocked by the
+        -- game when the clicked row is already hidden (WhisperBox.lua).
         local r = button(p, '', 4, -4 - (i - 1) * 22, w - 8, function(self)
-            s:SetText(self.value)
-            p:Hide()
-            S.openPopup = nil
+            local value = self.value
+            s:SetText(value)
             if changed then
-                changed(self.value)
+                changed(value)
+            end
+            p:Hide()
+            if S.openPopup == p then
+                S.openPopup = nil
             end
         end, 'ghost')
         r:SetHeight(20)

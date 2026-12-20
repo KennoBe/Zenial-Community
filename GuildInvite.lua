@@ -76,11 +76,12 @@ function GI.CanInvite(entry,contact)
 end
 -- The text of the whisper: short, in the language of the game, with the link.
 function GI.Text()return Z.T("Hi! Our guild uses the ZENIAL Community addon for raids and planning. You can get it here: %s",GI.LINK)end
--- Opens the whisper field to the member with the text; the pause starts only when it opened. Never sends.
+-- Whispers the member the text from the click; when the game refuses, the whisper opens with the text. The pause
+-- starts once it was sent or opened.
 function GI.Invite(entry)
     if type(entry)~="table"or type(entry.name)~="string"or not entry.id then return false end
     local g=record(true);if not g then return false end
-    if not A.Whisper(entry.name,GI.Text())then return false end
+    if not A.SendWhisper(entry.name,GI.Text())then return false end
     g.sent[entry.id]=A.Now();GI.rev=GI.rev+1
     return true
 end

@@ -191,11 +191,11 @@ function C.Text(row)
     return Z.T("Ready again in %d min",math.max(1,math.ceil(seconds/60)))
 end
 function C.Label(row)return Z.T(row.label)end
--- Opens the whisper to the free member with a short text; sends nothing.
+-- Whispers the free member a short text from the click; when the game refuses, the whisper opens with the text.
 function C.Ask(row)
     local t=type(row)=="table"and row.target
     if not t or type(t.name)~="string"then return false end
-    return A.Whisper(t.name,Z.T("Hi! Could you help me with %s?",C.Label(row)))==true
+    return A.SendWhisper(t.name,Z.T("Hi! Could you help me with %s?",C.Label(row)))~=false
 end
 
 if type(CreateFrame)=="function"then

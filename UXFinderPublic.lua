@@ -1229,16 +1229,16 @@ function FP.Message(row, id)
     return Z.WhisperTexts.Fit(Z.WhisperTexts.Expand(entry.text, entry.language, FP.WhisperValues(row)))
 end
 
--- Opens the chat box for the leader with the message in it. The player sends it. The text id that was
--- used (or the last used one) is remembered only once the chat box is open.
+-- Whispers the message to the leader from the click; when the game refuses, the chat box opens with it and the
+-- player sends it. The text id that was used (or the last used one) is remembered once it was sent or opened.
 function FP.Contact(row, text, id)
     local message = text or FP.Message(row, id)
-    local ok, reason
+    local ok, reason, how
     -- An empty text would open an empty chat box and still lock the group: nothing happens instead.
     if message == '' then
         ok, reason = false, 'EMPTY'
     else
-        ok, reason = X.Prepare(row, message)
+        ok, reason, how = X.Prepare(row, message)
     end
     if ok then
         local kind = kindOf(row)
@@ -1247,7 +1247,8 @@ function FP.Contact(row, text, id)
             Z.WhisperTexts.SetLast(kind, used.id)
         end
     end
-    U.Message(tr(ok and 'The whisper box is ready. Press Enter to send.' or REASON_CONTACT[reason] or 'Whisper is unavailable.'))
+    U.Message(tr(ok and (how == 'sent' and 'Whisper sent.' or 'The whisper box is ready. Press Enter to send.')
+        or REASON_CONTACT[reason] or 'Whisper is unavailable.'))
     U.RefreshFinder()
     return ok, reason
 end

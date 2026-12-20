@@ -2,10 +2,10 @@
 -- the members with the ones known per guild (ZenialCommunityDB.guildWelcome). The first run only remembers, an
 -- incomplete list changes nothing, members who left are forgotten, the own character never counts. A member is known by
 -- the GUID of the roster (without one by the identity); a member that only gained its GUID or got a new name is not new.
--- The cards wait for the end of combat and for the first seconds after the login. Nothing is sent: the click on a card
--- opens the guild chat (ZENIAL Chat or the own box, A.GuildChat) with the greeting, the player sends it with Enter.
--- The game blocked the greeting when a click sent it straight away (2026-12-20). Blizzard's chat line is never filled
--- in by addon code (see A.Whisper).
+-- The cards wait for the end of combat and for the first seconds after the login. The click on a card sends the greeting
+-- to the guild chat (A.SendGuild); when the game refuses, the guild chat opens with it (ZENIAL Chat or the own box) and
+-- the player sends it with Enter. The send comes before the card hides: a hidden clicked frame makes the game block it
+-- (2026-12-20). Blizzard's chat line is never filled in by addon code (see A.Whisper).
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local W={GUILD_MAX=3,MEMBER_MAX=1000,CARD_MAX=3,LOGIN_WAIT=30,SHOW_SECONDS=20,PENDING_MAX=50,PROFESSIONS=2}
 Z.GuildWelcome=W
@@ -114,8 +114,8 @@ local function professions(id)
         end
     end
 end
--- Opens the guild chat with the greeting; only called by a click.
-local function greet()return A.GuildChat(Z.T("Welcome to the guild!"))end
+-- Sends the greeting to the guild chat, or opens it there when the game refuses; only called by a click.
+local function greet()return A.SendGuild(Z.T("Welcome to the guild!"))end
 local function card(index)
     local U=Z.UI;local f=W.cards[index]
     if f then return f end
@@ -123,13 +123,13 @@ local function card(index)
     f=U.NewNotice("ZenialCommunityGuildWelcomeNotice"..index,96);W.cards[index]=f;f.skipHistory=true
     f.heading:SetText(Z.T("New in the guild"))
     f:RegisterForClicks("LeftButtonUp","RightButtonUp")
-    -- Left click opens the guild chat with the greeting (or the member list for the summary); right click and the close button only dismiss.
+    -- Left click greets in the guild chat (or opens the member list for the summary); right click and the close button
+    -- only dismiss. The greeting goes out before the card hides, else the game blocks it.
     f:SetScript("OnClick",function(self,button)
         local who,many=self.welcomeName,self.welcomeMany
+        if button~="RightButton"and who and not many and not greet()and U.Message then U.Message(Z.T("Guild chat is unavailable."))end
         self:Hide()
-        if button=="RightButton"then return end
-        if many then U.OpenGuild("members")
-        elseif who and not greet()and U.Message then U.Message(Z.T("Guild chat is unavailable."))end
+        if button~="RightButton"and many then U.OpenGuild("members")end
     end)
     return f
 end

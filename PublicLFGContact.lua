@@ -186,19 +186,22 @@ function X.DefaultText(language, kind, me)
     return string.format(t.group, role, level)
 end
 
--- Opens the chat box for the leader of the row with the text in it. Nothing is sent: the player does that.
--- Returns true, or false and NO_LEADER | GONE | LOCKED | UNAVAILABLE.
+-- Whispers the text to the leader of the row from the player's click; when the game refuses, the chat box opens with
+-- it and the player sends it. Returns true and 'sent' | 'opened', or false and NO_LEADER | GONE | LOCKED | UNAVAILABLE.
+-- The contact counts as sent once the game reports the whisper (CHAT_MSG_WHISPER_INFORM).
 function X.Prepare(row, text)
     local ok, reason = X.CanContact(row)
     if not ok then
         return false, reason
     end
-    if not A.Whisper(row.leader, text) then
+    local how = A.SendWhisper(row.leader, text)
+    if not how then
         return false, 'UNAVAILABLE'
     end
+    -- The game reports the sent whisper later (CHAT_MSG_WHISPER_INFORM), which turns OPENED into SENT.
     record(row, 'OPENED')
     Z.MarkDirty()
-    return true
+    return true, nil, how
 end
 
 -- Names of the players in the own group, as identity keys.
