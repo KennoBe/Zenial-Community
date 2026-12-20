@@ -97,7 +97,14 @@ function P.SyncLive()
         if A.GroupState().total>1 and Z.CloseGroup(e.id)then Z.Publish()end
         return
     end
-    local state=A.GroupState();local g={tank=0,healer=0,dd=0};local units={}
+    -- A full group ends like a Blizzard listing: it leaves the board and lands in the history.
+    local state=A.GroupState()
+    if L.Int(e.size,2,40)and(state.total or 0)>=e.size then
+        P.liveBaseline=nil
+        if Z.CloseGroup(e.id)then Z.Publish()end
+        return false
+    end
+    local g={tank=0,healer=0,dd=0};local units={}
     if A.Call(IsInRaid)==true then for i=1,state.total do units[#units+1]='raid'..i end
     else units[1]='player';for i=1,state.total-1 do units[#units+1]='party'..i end end
     for _,unit in ipairs(units)do
