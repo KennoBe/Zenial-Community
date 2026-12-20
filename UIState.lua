@@ -89,11 +89,11 @@ local function finderTemplates(raw)
     for _,language in ipairs({"de","en"})do if text(raw[language],255)==raw[language]and raw[language]~=""then out[language]=raw[language]end end
     return out
 end
--- The player's whisper texts (WhisperTexts.lua): per kind at most 12 valid entries with unique ids.
+-- The player's whisper texts (WhisperTexts.lua; group search and "Suggest addon"): per kind at most 12 valid entries with unique ids.
 local function whisperTexts(raw)
     if type(raw)~="table"then return nil end
     local out={}
-    for _,kind in ipairs({"group","solo"})do
+    for _,kind in ipairs({"group","solo","guild"})do
         local section=type(raw[kind])=="table"and raw[kind]or{};local list,seen={},{}
         for _,e in ipairs(type(section.list)=="table"and section.list or{})do
             if #list<12 and type(e)=="table"and L.Int(e.id,1,100000)and not seen[e.id]and L.Text(e.name,32)and L.Text(e.text,255,true)and(e.language=="de"or e.language=="en")then

@@ -1,6 +1,6 @@
 -- Invitation to ZENIAL: a member who is online, shows no ZENIAL contact and sent no status (GuildStatus) gets a whisper
--- with a short text and the link of the addon. Nothing is sent automatically: the click only opens the whisper field with
--- the text in it, the player may change it. Per member at most once in 12 hours (kept per guild in
+-- with the player's text (WhisperTexts kind 'guild', the marked one, edited on the page Texts) and the link of the
+-- addon. The click sends it; when the game refuses, the whisper opens with it. Per member at most once in 12 hours (kept per guild in
 -- ZenialCommunityDB.guildInvite, older entries are dropped on load); the button appears 5 minutes after the own login.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local GI={COOLDOWN=12*3600,WARMUP=300,GUILD_MAX=3,MEMBER_MAX=1000,SLACK=3600,
@@ -74,14 +74,21 @@ function GI.CanInvite(entry,contact)
     if GI.Uptime()<GI.WARMUP then return false end
     return GI.Sent(entry.id)==nil
 end
--- The text of the whisper: short, in the language of the game, with the link.
-function GI.Text()return Z.T("Hi! Our guild uses the ZENIAL Community addon for raids and planning. You can get it here: %s",GI.LINK)end
+-- The text of the whisper to name: the marked guild text with its placeholders filled, the link appended.
+local function short(target)return type(target)=="string"and target:match("^[^-]+")or nil end
+function GI.Text(name)
+    local W=Z.WhisperTexts
+    local entry=W and W.Last("guild")
+    if not entry then return "ZENIAL Community: "..GI.LINK end
+    local me=Z.me and short(Z.me.target)
+    return W.Compose("guild",W.Expand(entry.text,entry.language,{me=me,name=short(name)}))
+end
 -- Whispers the member the text from the click; when the game refuses, the whisper opens with the text. The pause
 -- starts once it was sent or opened.
 function GI.Invite(entry)
     if type(entry)~="table"or type(entry.name)~="string"or not entry.id then return false end
     local g=record(true);if not g then return false end
-    if not A.SendWhisper(entry.name,GI.Text())then return false end
+    if not A.SendWhisper(entry.name,GI.Text(entry.name))then return false end
     g.sent[entry.id]=A.Now();GI.rev=GI.rev+1
     return true
 end

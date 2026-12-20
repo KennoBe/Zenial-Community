@@ -1425,6 +1425,7 @@ DE["Edit texts…"]="Texte bearbeiten…"
 DE["Texts"]="Texte"
 DE["To groups"]="An Gruppen"
 DE["To players"]="An Spieler"
+DE["Member"]="Mitglied"
 DE["New text"]="Neuer Text"
 DE["Text"]="Text"
 DE["Insert"]="Einfügen"
@@ -2315,7 +2316,6 @@ DE["Only officers can write messages."]="Nur Offiziere können Nachrichten schre
 DE["Enter up to 200 characters."]="Bis zu 200 Zeichen eingeben."
 DE["Messages are unavailable right now."]="Nachrichten sind gerade nicht verfügbar."
 DE["No ZENIAL seen"]="Kein ZENIAL gesehen"
-DE["Hi! Our guild uses the ZENIAL Community addon for raids and planning. You can get it here: %s"]="Hallo! Unsere Gilde nutzt das Addon ZENIAL Community für Raids und Planung. Hier gibt es das: %s"
 
 -- Guild: profession cooldowns, recipes nobody knows, crafters in the tooltip
 DE["Cooldowns"]="Abklingzeiten"

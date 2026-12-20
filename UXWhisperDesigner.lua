@@ -102,7 +102,7 @@ local EDIT_X, EDIT_W = 212, 412
 local SAMPLE = { name = 'Anna Beispiel', activity = 'Scholomance' }
 
 local function kindOf(value)
-    return value == 'solo' and 'solo' or 'group'
+    return (value == 'solo' or value == 'guild') and value or 'group'
 end
 
 local function variableLabel(variable, kind)
@@ -171,9 +171,10 @@ local function drawPreview()
         f.tooLong:Hide()
         return
     end
+    -- The guild text shows the appended link as well; the text in front of it gets what is left of one message.
     local full = W.Expand(entry.text, entry.language, previewValues())
-    f.preview:SetText(W.Fit(full))
-    f.tooLong:SetShown(#full > W.MAX_TEXT)
+    f.preview:SetText(W.Compose(WD.kind, full))
+    f.tooLong:SetShown(#full > W.MAX_TEXT - #W.Suffix(WD.kind))
 end
 
 local function drawList()
@@ -211,8 +212,17 @@ function WD.Refresh()
     fill(f.text, entry and entry.text or '')
     f.text.zenialCursor = nil
     f.language:Select(entry and entry.language or 'en')
+    local x = 0
     for index, button in ipairs(f.vars) do
-        button:SetText(variableLabel(W.VARIABLES[index], WD.kind))
+        local variable = W.VARIABLES[index]
+        local offered = W.Offers(variable, WD.kind)
+        button:SetShown(offered)
+        if offered then
+            button:SetText(variableLabel(variable, WD.kind))
+            button:ClearAllPoints()
+            button:SetPoint('TOPLEFT', EDIT_X + x, -212)
+            x = x + 70
+        end
     end
     drawList()
     drawPreview()
@@ -245,7 +255,8 @@ function WD.Build()
     f.title = T.Text(f, '', 'GameFontNormalLarge')
     f.header = K.DialogHeader(f, f.title, WD.Close)
     f.title:SetText(tr('Texts'))
-    f.kinds = K.Segmented(f, { { key = 'group', label = tr('To groups') }, { key = 'solo', label = tr('To players') } }, function(key)
+    f.kinds = K.Segmented(f, { { key = 'group', label = tr('To groups') }, { key = 'solo', label = tr('To players') },
+        { key = 'guild', label = tr('Suggest addon') } }, function(key)
         WD.kind, WD.selected = kindOf(key), nil
         WD.Refresh()
     end)
@@ -256,6 +267,10 @@ function WD.Build()
     for index = 1, ROWS do
         local row = T.Button(f, '', LEFT_W, 24, function(self)
             WD.selected = self.zenialId
+            -- "Suggest addon" has no list of texts at its button: the text chosen here is the one it sends.
+            if WD.kind == 'guild' then
+                W.SetLast('guild', self.zenialId)
+            end
             WD.Refresh()
         end, 'ghost')
         T.AlignButtonText(row, 8, 24)
