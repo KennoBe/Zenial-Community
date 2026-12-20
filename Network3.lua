@@ -96,7 +96,7 @@ end
 local function publicGuild()return Z.db.visible and Z.db.shareGuild and Z.me.guild or""end
 local function professionIDs()
     local ids={}
-    if not Z.db.visible or not Z.db.shareProfessions then return""end
+    if not Z.db.visible then return""end
     for _,p in ipairs(Z.db.professions or{})do if L.Int(p.id,1,100000)then ids[#ids+1]=p.id end end
     table.sort(ids);while#ids>6 do table.remove(ids)end
     for i,id in ipairs(ids)do ids[i]=tostring(id)end
@@ -129,7 +129,7 @@ function N.Initialize()
     N.session=L.NextID(Z.db,A.Now()).."."..tostring(math.random(100000,999999));Z.session=N.session;Z.db.generation=N.session
 end
 function N.Queue(channel,target,kind,wire,priority,dedupe)
-    if not Z.db.consent or channel~="WHISPER"then return nil,"Austausch nicht verfügbar."end
+    if Z.offlineOnly or channel~="WHISPER"then return nil,"Austausch nicht verfügbar."end
     local key=Z.ResolvePeerKey(target);if not key or not Z.db.contacts[key]or Z.db.blocked[key]then return nil,"Austausch nicht verfügbar."end
     if not allowedKind(channel,kind)or type(wire)~="string"or#wire>L.MAX_BYTES or not clean(kind,4)then return nil,"Daten sind ungültig oder zu groß."end
     local total=math.ceil(#wire/N.FRAME_BYTES);if total<1 or total>L.MAX_PARTS then return nil,"Daten sind ungültig oder zu groß."end
@@ -146,7 +146,7 @@ function N.TakeLegacyBudget(bytes)
     bytes=tonumber(bytes)or 240;if N.tokens<1 or N.byteTokens<bytes then return false end;N.tokens=N.tokens-1;N.byteTokens=N.byteTokens-bytes;return true
 end
 function N.QueuePublic(kind,wire,priority,dedupe)
-    if not Z.db.consent or not Z.db.autoDiscovery then return nil,"Austausch nicht verfügbar."end
+    if Z.offlineOnly or not Z.db.autoDiscovery then return nil,"Austausch nicht verfügbar."end
     local mesh=Z.CommunityMesh and Z.CommunityMesh.Publish(kind,wire)
     if mesh then return mesh end
     return nil,"Network is not ready yet."
@@ -183,8 +183,8 @@ local function removeJob(index,job)
 end
 function N.Tick()
     if not Z.db then return end
-    for i=#N.jobs,1,-1 do local job=N.jobs[i];local key=Z.ResolvePeerKey(job.target);if not Z.db.consent or not key or not Z.db.contacts[key]or Z.db.blocked[key]then removeJob(i,job)end end
-    if not Z.db.consent then return end
+    for i=#N.jobs,1,-1 do local job=N.jobs[i];local key=Z.ResolvePeerKey(job.target);if Z.offlineOnly or not key or not Z.db.contacts[key]or Z.db.blocked[key]then removeJob(i,job)end end
+    if Z.offlineOnly then return end
     local started=A.Clock();local processed=0
     while processed<32 and A.Clock()-started<.002 do
         local item=table.remove(N.inboundDirect,1);if not item then break end
@@ -357,7 +357,7 @@ local function receiveGuild(sender,wire)
     return true,changed
 end
 function N.ProcessComplete(sender,channel,kind,wire)
-    if not Z.db or not Z.db.consent or channel=="PUBLIC"and not Z.db.autoDiscovery or not allowedKind(channel,kind)then return false end
+    if not Z.db or Z.offlineOnly or channel=="PUBLIC"and not Z.db.autoDiscovery or not allowedKind(channel,kind)then return false end
     local senderKey=Z.ResolvePeerKey(sender);if senderKey==Z.me.key or senderKey and Z.db.blocked[senderKey]then return false end
     if kind=="P"then return receivePresence(sender,wire)end
     if kind=="MP"then return Z.CommunityMap and Z.CommunityMap.Receive(sender,wire,N.meshContext)or false end
@@ -397,7 +397,7 @@ function N.Receive(sender,payload,channel)
     index,total=tonumber(index),tonumber(total)
     if not id or#id>32 or not L.Int(total,1,L.MAX_PARTS)or not L.Int(index,1,total)or#chunk>N.FRAME_BYTES then N.stats.invalid=N.stats.invalid+1;trace("invalid_frame",sender);return false end
     -- Only addon whispers are received here; public records reach ProcessComplete through the mesh.
-    if not Z.db.consent or channel~="WHISPER"or not allowedKind(channel,kind)then trace("disabled_or_unsupported",sender,channel,kind);return false end
+    if Z.offlineOnly or channel~="WHISPER"or not allowedKind(channel,kind)then trace("disabled_or_unsupported",sender,channel,kind);return false end
     local bucket=N.directAssemblies;local rawKey=L.Identity(sender);if not rawKey then trace("invalid_identity",sender);return false end;local key=(Z.ResolvePeerKey and Z.ResolvePeerKey(sender))or rawKey
     if key==Z.me.key then trace("self",sender,kind);return false end
     if Z.db.blocked[key]then trace("blocked_sender",sender,kind);return false end

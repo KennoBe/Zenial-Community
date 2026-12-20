@@ -68,7 +68,7 @@ local PAGE_SUBTITLES = {
     'Settings of your installed ZENIAL addons',
     'Who is online and what is open in the community right now',
     'Groups, events and PvP help from the community',
-    'Display, privacy, tools and data',
+    'Display, connection, tools and data',
     'Call for help when you are attacked, or help others',
     'Kills, deaths and duels against other players',
     'Export, download and setup of the Companion',

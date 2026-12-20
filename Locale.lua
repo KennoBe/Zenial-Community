@@ -398,7 +398,6 @@ DE["Inscription"]="Inschriftenkunde"
 
 
 DE["Visible profile"]="Profil sichtbar machen"
-DE["Share professions and recipes"]="Berufe und Rezepte teilen"
 
 DE["Request from %s: %s"]="Anfrage an %s: %s"
 
@@ -845,7 +844,6 @@ DE["This target is no longer available."]="Dieses Ziel ist nicht mehr verfügbar
 DE["Save or explicitly cancel the unsaved edit first; then open the link again."]="Ungespeicherte Bearbeitung zuerst speichern oder ausdrücklich abbrechen; danach den Verweis erneut öffnen."
 DE["Back to Integrations"]="Zurück zu Integrationen"
 DE["Connection"]="Verbindung"
-DE["Privacy"]="Datenschutz"
 DE["Diagnostics and backups"]="Diagnose und Backups"
 DE["Open Addon Manager"]="Addon Manager öffnen"
 DE["Open Companion"]="Companion öffnen"
@@ -1228,7 +1226,7 @@ DE["Your characters, public profile and item search"]="Deine Charaktere, dein ö
 DE["Past contacts and requests"]="Vergangene Kontakte und Anfragen"
 DE["Settings of your installed ZENIAL addons"]="Einstellungen deiner installierten ZENIAL-Addons"
 
-DE["Display, privacy, tools and data"]="Darstellung, Privatsphäre, Werkzeuge und Daten"
+DE["Display, connection, tools and data"]="Darstellung, Verbindung, Werkzeuge und Daten"
 DE["Players you were in a group with appear here automatically."]="Spieler, mit denen du in einer Gruppe warst, erscheinen hier automatisch."
 -- English display copy is separate from stable source keys and stored values.
 -- Group finder (UXFinder.lua, GroupFinderCatalog.lua).
@@ -1268,7 +1266,7 @@ DE["%d of %d places wanted"]="%d von %d Plätzen gesucht"
 DE["you are alone"]="du bist allein"
 DE["1 quest in common"]="1 gemeinsame Quest"
 DE["Players with quests in common"]="Spieler mit gemeinsamen Quests"
-DE["Switch it on under Settings, Privacy, to see who has the same quests."]="Schalte sie unter Einstellungen, Datenschutz, ein, um zu sehen, wer dieselben Quests hat."
+DE["Switch on Visible profile under Settings, Connection, to see who has the same quests."]="Schalte unter Einstellungen, Verbindung, „Profil sichtbar machen“ ein, um zu sehen, wer dieselben Quests hat."
 DE["Nobody online shares one of your quests right now."]="Gerade teilt niemand, der online ist, eine deiner Quests."
 DE["You can look for at most 3 activities at once."]="Du kannst höchstens 3 Aktivitäten gleichzeitig suchen."
 DE["Only dungeons, raids and battlegrounds can be combined in a search."]="Nur Dungeons, Raids und Schlachtfelder lassen sich in einer Suche kombinieren."
@@ -1629,10 +1627,9 @@ Z.T=function(value,...)return I.Format(value,...)end
 
 DE["Integrations"]="Integrationen"
 DE["History and categories"]="Verlauf und Kategorien"
-DE["Connection and privacy"]="Datenschutz und Verbindung"
 DE["Stored only on this computer. This list itself is not sent to other players. While your public profile is visible, your main character and up to 10 other characters of the same realm and faction are published with it. The optional Companion export is a separate setting."]="Nur auf diesem Computer gespeichert. Diese Liste selbst wird nicht an andere Spieler gesendet. Solange dein öffentliches Profil sichtbar ist, werden dein Hauptcharakter und bis zu 10 weitere Charaktere desselben Realms und derselben Fraktion mitveröffentlicht. Der optionale Companion-Export ist eine separate Einstellung."
 DE["While your public profile is visible, other players can see your main character and up to 10 other characters of this realm and faction."]="Solange dein öffentliches Profil sichtbar ist, können andere Spieler deinen Hauptcharakter und bis zu 10 weitere Charaktere dieses Realms und dieser Fraktion sehen."
-DE["When enabled, your display name, class, level, guild, roles, note, group listing, quest request, trade offers, main and alts are shared with other players. Professions and recipes are shared only when the second setting is enabled. When disabled, those details are omitted. Character name, realm, faction, online presence and PvP receiving marker remain visible."]="Wenn diese Option aktiv ist, werden Anzeigename, Klasse, Stufe, Gilde, Rollen, Notiz, Gruppensuche, Questanfrage, Handelsangebote sowie Hauptcharakter und Twinks mit anderen Spielern geteilt. Berufe und Rezepte werden nur geteilt, wenn auch die zweite Option aktiv ist. Ist diese Option aus, entfallen diese Angaben. Charaktername, Realm, Fraktion, Online-Präsenz und der PvP-Empfangsmarker bleiben sichtbar."
+DE["When enabled, your display name, class, level, guild, roles, note, professions, recipes, build, raid lockouts, languages, group listing, quest request, trade offers, main and alts are shared with other players. When disabled, those details are omitted. Character name, realm, faction, online presence and PvP receiving marker remain visible."]="Wenn diese Option aktiv ist, werden Anzeigename, Klasse, Stufe, Gilde, Rollen, Notiz, Berufe, Rezepte, Build, Raid-Sperren, Sprachen, Gruppensuche, Questanfrage, Handelsangebote sowie Hauptcharakter und Twinks mit anderen Spielern geteilt. Ist diese Option aus, entfallen diese Angaben. Charaktername, Realm, Fraktion, Online-Präsenz und der PvP-Empfangsmarker bleiben sichtbar."
 DE["The note is too long to keep in the return context. Shorten the note before opening this offer."]="Die Notiz ist zu lang für den Rückkehrkontext. Kürze die Notiz, bevor du dieses Angebot öffnest."
 DE["Share detected PvP combat data"]="Erkannte PvP-Kampfdaten mitsenden"
 DE["%s – PvP death"]="%s – PvP-Tod"
@@ -2073,9 +2070,6 @@ DE["%d kills · %d deaths"]="%d Siege · %d Tode"
 DE["Tree %d"]="Baum %d"
 DE["Instance %d"]="Instanz %d"
 DE["%dm"]="%d Min."
-DE["Share build"]="Build teilen"
-DE["Share raid lockouts"]="Raid-Sperren teilen"
-DE["Share languages"]="Sprachen teilen"
 DE["German"]="Deutsch"
 DE["English"]="Englisch"
 DE["French"]="Französisch"

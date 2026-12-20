@@ -145,7 +145,7 @@ local function listsOf(p)
 end
 local function collect()
     local db=Z.db
-    if not db or not db.visible or not db.shareProfessions or not Z.me or not Z.account or type(Z.account.characters)~="table"then return{}end
+    if not db or not db.visible or not Z.me or not Z.account or type(Z.account.characters)~="table"then return{}end
     local out={}
     -- The sender always comes first, also without lists of its own: the receiver tells its alts from it by position.
     if not target(Z.me.target)then return{}end
@@ -171,13 +171,13 @@ local memo
 local function cached()
     local db=Z.db;local characters=0
     for _ in pairs(Z.account and type(Z.account.characters)=="table"and Z.account.characters or{})do characters=characters+1 end
-    local rev,visible,share=db and db.recipeRev,db and db.visible,db and db.shareProfessions
-    if not memo or memo.db~=db or memo.me~=Z.me or memo.rev~=rev or memo.visible~=visible or memo.share~=share or memo.characters~=characters then
-        memo={db=db,me=Z.me,rev=rev,visible=visible,share=share,characters=characters,full=collect()}
+    local rev,visible=db and db.recipeRev,db and db.visible
+    if not memo or memo.db~=db or memo.me~=Z.me or memo.rev~=rev or memo.visible~=visible or memo.characters~=characters then
+        memo={db=db,me=Z.me,rev=rev,visible=visible,characters=characters,full=collect()}
     end
     return memo.full
 end
--- {{target,key,lists={{professionID,count,digest,scanAt,complete}}}}; empty unless professions are shared and visible.
+-- {{target,key,lists={{professionID,count,digest,scanAt,complete}}}}; empty while the profile is hidden.
 function Y.OwnIndex()
     local out={}
     for i,character in ipairs(cached())do

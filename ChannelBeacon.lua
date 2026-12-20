@@ -18,8 +18,8 @@ end
 CB.Initialize()
 function CB.OnEnteringWorld()CB.enteredAt=A.Clock()end
 function CB.State()return CB.state end
--- Detection is always on; the channel only needs the consent to the exchange.
-function CB.Wanted()return Z.db and Z.db.consent and true or false end
+-- Detection is always on, except without a readable own character.
+function CB.Wanted()return Z.db~=nil and not Z.offlineOnly end
 -- Fixed at 5. EnumerateServerChannels lists every possible game channel in Forever (13 seen in the game), not the
 -- joined ones. After the 45 s delay the game channels hold their slots already; the fillers only close gaps below 5.
 function CB.MinSlot()return CB.MIN_SLOT_FLOOR end

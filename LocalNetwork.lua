@@ -54,7 +54,7 @@ local function route(id)local routes=transport()and transport().routes;return ro
 LN.Route=route
 function LN.Enabled()
     local b=transport()
-    return Z.db and Z.db.consent and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly
+    return Z.db and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly
         and LN.registered and b and b.registered and b.jobs and LN.stats and true or false
 end
 local function me()return Z.me and L.Identity(Z.me.target)end
@@ -206,7 +206,7 @@ function LN.OnConnected(r,fresh)
     LN.probes[id]=nil;LN.candidates[id]=nil;LN.failed[id]=nil
     remember(id,r.name,p.source)
     -- Players are saved only while the community member search is on.
-    if Z.db and Z.db.consent and Z.db.autoDiscovery then saveLocalPeer(id,r)end
+    if Z.db and not Z.offlineOnly and Z.db.autoDiscovery then saveLocalPeer(id,r)end
     LN.savedTries[id]=LN.SAVED_TRIES
     trace("connected",r.name,p.source,fresh and"fresh"or"refresh")
     if LN.Enabled()and p.helloSent~=r.session then sendHello(id,p)end

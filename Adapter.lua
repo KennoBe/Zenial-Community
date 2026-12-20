@@ -218,7 +218,7 @@ function A.NetworkStatus()
     local stats=A.network
     return{
         "ZENIAL network: build "..tostring(version or"?").." / "..tostring(build or"?").." / "..tostring(interface or"?"),
-        "prefix3="..shown(A.registered3).." legacy="..shown(A.registeredLegacy).." event="..shown(Z.receiveEvent).." consent="..shown(Z.db and Z.db.consent).." auto="..shown(Z.db and Z.db.autoDiscovery),
+        "prefix3="..shown(A.registered3).." legacy="..shown(A.registeredLegacy).." event="..shown(Z.receiveEvent).." offline="..shown(Z.offlineOnly).." auto="..shown(Z.db and Z.db.autoDiscovery),
         "transport=direct channel=disabled restricted="..shown(A.Call(C_ChatInfo and C_ChatInfo.AreOutgoingAddonChatMessagesRestricted)).." lockdown="..shown(A.Call(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)),
         "contacts="..contacts.." sent="..stats.sent.." ok="..stats.ok.." noResult="..stats.noResult.." throttle="..stats.throttle.." blocked="..stats.blocked.." error="..stats.error..(stats.lastCode and" lastCode="..tostring(stats.lastCode)or"")..(stats.lastError and" lastError="..stats.lastError or""),
         "receivedNative="..stats.received,
@@ -232,7 +232,7 @@ end
 -- Group and roster events come in bursts (raid set-up): they are merged into one directory scan and one presence.
 -- It runs at least 1 s after the first event and at the earliest 5 s after the last presence sent.
 function A.DiscoveryTick(force)
-    if not Z.db or not Z.db.consent or not Z.db.autoDiscovery then A.discoveryDue=nil;return false end
+    if not Z.db or Z.offlineOnly or not Z.db.autoDiscovery then A.discoveryDue=nil;return false end
     local clock=A.Clock()
     if force and not A.discoveryDue then A.discoveryDue=math.max(clock+1,(Z.Network3 and Z.Network3.lastPresence or-100)+5,(A.discoveryLast or-100)+5)end
     if A.discoveryDue and clock>=A.discoveryDue then
@@ -247,7 +247,7 @@ function A.Receive(prefix,payload,channel,sender,target,zoneChannelID,localID,ch
     if Z.BattleNetTransport and prefix==Z.BattleNetTransport.PREFIX then return Z.BattleNetTransport.Receive(prefix,payload,channel,sender)end
     local localPrefix=Z.LocalNetwork and Z.LocalNetwork.PREFIX
     if not A.Safe(prefix,payload,channel,sender) or(prefix~=L.PREFIX and prefix~=L.PREFIX3 and prefix~=localPrefix)or not Z.engine or not A.RuntimeAvailable() then return false end
-    if not Z.db.consent or type(payload)~="string" or type(sender)~="string" or A.Call(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)~=false then if Z.Diagnostics then Z.Diagnostics.Record("receive:not_ready",prefix,channel,sender)end;return false end
+    if Z.offlineOnly or type(payload)~="string" or type(sender)~="string" or A.Call(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown)~=false then if Z.Diagnostics then Z.Diagnostics.Record("receive:not_ready",prefix,channel,sender)end;return false end
     A.network.received=A.network.received+1
     if Z.Diagnostics then Z.Diagnostics.Record("receive:raw",prefix,channel,sender,localID,channelName)end
     if Z.BattleNetTransport then
@@ -267,7 +267,7 @@ function A.Receive(prefix,payload,channel,sender,target,zoneChannelID,localID,ch
 end
 -- Only called with an identity bound to an event sender by the transport.
 function A.ReceiveApplication(prefix,payload,sender)
-    if not Z.db or not Z.db.consent or not A.RuntimeAvailable()or not A.Safe(prefix,payload,sender)or type(payload)~="string"or#payload>240 then return false end
+    if not Z.db or Z.offlineOnly or not A.RuntimeAvailable()or not A.Safe(prefix,payload,sender)or type(payload)~="string"or#payload>240 then return false end
     if prefix==L.PREFIX3 then return Z.Network3.Receive(sender,payload,"WHISPER")end
     return prefix==L.PREFIX and Z.engine:Receive(sender,payload)or false
 end

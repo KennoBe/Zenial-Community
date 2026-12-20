@@ -74,16 +74,13 @@ function X.Collect()
 end
 
 -- ===== What is shared =====
--- The extras as the profile carries them: switched-off parts and expired locks are empty.
+-- The extras as the profile carries them: expired locks are left out.
 function X.Current()
     local d=db();local out={raids={},langs={}}
     if not d or not d.visible then return out end
     if not cache.read then X.Collect()end
-    if d.shareBuild~=false then out.build=cache.build end
-    if d.shareRaids~=false then
-        local now=A.Now();for _,r in ipairs(cache.raids)do if r.expires>now then out.raids[#out.raids+1]=r end end
-    end
-    if d.shareLanguages~=false then out.langs=X.Languages()end
+    out.build=cache.build;out.langs=X.Languages()
+    local now=A.Now();for _,r in ipairs(cache.raids)do if r.expires>now then out.raids[#out.raids+1]=r end end
     return out
 end
 local function signature(c)
@@ -120,12 +117,7 @@ function X.Refresh(rescan)
     if sig==cache.sig then return false end
     cache.sig=sig;L.Touch(d);Z.Publish();Z.MarkDirty("profile");return true
 end
--- Settings of the profile editor.
-function X.SetShare(name,value)
-    local d=db();if not d or(name~="shareBuild"and name~="shareRaids"and name~="shareLanguages")or type(value)~="boolean"then return false end
-    d.shareBuild=d.shareBuild~=false;d.shareRaids=d.shareRaids~=false;d.shareLanguages=d.shareLanguages~=false
-    d[name]=value;X.Refresh(false);Z.MarkDirty("settings");return true
-end
+-- Setting of the profile editor.
 function X.SetLanguage(code,on)
     local d=db();if not d or not X.LANGUAGE_NAMES[code]then return false end
     local chosen={};for _,c in ipairs(X.Languages())do chosen[c]=true end

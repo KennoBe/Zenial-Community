@@ -84,7 +84,7 @@ end
 -- Nothing of the event goes out: the handshake carries a nonce and the reason only.
 function GS.Reach(ownerKey,ownerTarget,guildName)
     local db,LN=Z.db,Z.LocalNetwork
-    if not(db and db.consent and db.visible)or Z.offlineOnly or type(ownerKey)~="string"or type(ownerTarget)~="string"or db.blocked[ownerKey]then return false end
+    if not(db and db.visible)or Z.offlineOnly or type(ownerKey)~="string"or type(ownerTarget)~="string"or db.blocked[ownerKey]then return false end
     if guildName and not GS.Matches(guildName)or not GS.GuildName()then return false end
     local clock=A.Clock();if clock<(GS.reachAt[ownerKey]or 0)then return false end
     local S2=Z.Social;local id=S2 and S2.KeyIdentity and S2.KeyIdentity(ownerKey);memberMap()
@@ -212,7 +212,7 @@ end
 
 -- The received events as rows for ScheduledGroups.List: only the guild of the moment, only while the organizer is listed.
 function GS.List()
-    local out={};local db=Z.db;if not(db and db.consent)then return out end
+    local out={};local db=Z.db;if not db or Z.offlineOnly then return out end
     local g=guildRecord(false);if not g or not memberMap()then return out end
     local now=A.Now()
     for _,e in pairs(g.events)do
@@ -268,9 +268,9 @@ local function queueCancel(e,force)
     GS.queuedX[e.id]=e.revision
 end
 -- Called by ScheduledGroups.PrivacyChanged once the own guild events were cancelled because the profile was hidden: the
--- guild is told once, also though the profile is hidden now. Never without consent.
+-- guild is told once, also though the profile is hidden now.
 function GS.Withdrawn(events)
-    local db=Z.db;if not(db and db.consent)or Z.offlineOnly or not GS.GuildName()then return end
+    local db=Z.db;if not db or Z.offlineOnly or not GS.GuildName()then return end
     for _,e in ipairs(events)do if GS.Matches(e.scopeGuild)and e.endsAt>A.Now()and GS.sentX[e.id]~=e.revision and GS.queuedX[e.id]~=e.revision then queueCancel(e,true)end end
 end
 -- What the own events need: new revisions go out (at most every CHANGE_GAP seconds per event), cancellations once.
@@ -283,7 +283,7 @@ local function sync(share)
     end
 end
 -- The answer to a question after the login: the own open events and the own cancellations that still matter. With a hidden
--- profile (consent given) only the cancellations are answered, never an open event.
+-- profile only the cancellations are answered, never an open event.
 local function answer(share)
     for _,e in ipairs(ownEvents())do
         if e.status=="OPEN"and S.Published(e)then if share then queueEvent(e)end
@@ -320,7 +320,7 @@ end
 function GS.Tick()
     local G=Z.GuildActivity;if not Z.db or not G or not S or not S.store then return false end
     local clock=A.Clock()
-    local db=Z.db;if not db.consent or Z.offlineOnly then return false end
+    local db=Z.db;if Z.offlineOnly then return false end
     local name=GS.GuildName();local gkey=keyOf(name)
     if not gkey then return false end
     if GS.guildKey~=gkey then local first=GS.guildKey==nil;GS.guildKey=gkey;if not first then GS.Reset()end end
@@ -444,7 +444,7 @@ end
 function GS.OnAddon(prefix,text,channel,sender)
     if not A.Safe(prefix)or prefix~=GS.PREFIX or not A.Safe(text,channel,sender)or channel~="GUILD"or type(sender)~="string"then return false end
     local db,G=Z.db,Z.GuildActivity
-    if not(db and db.consent)or Z.offlineOnly or not G or not G.Confirmed()or type(text)~="string"or#text>GS.MESSAGE_BYTES or not S or not S.store then return false end
+    if not db or Z.offlineOnly or not G or not G.Confirmed()or type(text)~="string"or#text>GS.MESSAGE_BYTES or not S or not S.store then return false end
     local id,name=L.Identity(sender);if not id or not fullName(name)or id==ownID()then return false end
     local clock=A.Clock()
     if not senderAllowed(id,clock)then GS.stats.rejected=GS.stats.rejected+1;return false end

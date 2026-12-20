@@ -120,7 +120,7 @@ local function guildName()
 end
 local function guildKeyOf(name)local G=Z.GuildActivity;return G and type(name)=="string"and G.GuildKey and G.GuildKey(name)or nil end
 local function canShare()
-    if inCombat()then return GS.lastShare==true and Z.db~=nil and Z.db.consent==true and Z.db.visible==true end
+    if inCombat()then return GS.lastShare==true and Z.db~=nil and not Z.offlineOnly and Z.db.visible==true end
     local G=Z.GuildActivity;GS.lastShare=G~=nil and G.CanShare()
     return GS.lastShare
 end
@@ -406,7 +406,7 @@ end
 function GS.Tick()
     local G=Z.GuildActivity
     if not Z.db or not G or not store()then return false end
-    if not Z.db.consent or Z.offlineOnly then return false end
+    if Z.offlineOnly then return false end
     if inCombat()then return false end -- neither guild functions nor work nor messages in a fight
     local clock=A.Clock()
     local gkey=guildKeyOf(guildName())
@@ -578,7 +578,7 @@ end
 function GS.OnAddon(prefix,text,channel,sender)
     if not A.Safe(prefix)or prefix~=GS.PREFIX or not A.Safe(text,channel,sender)or type(sender)~="string"or type(text)~="string"or type(channel)~="string"then return false end
     local db=Z.db
-    if not(db and db.consent)or Z.offlineOnly or not store()or not guildName()or#text>GS.MESSAGE_BYTES or channel~="GUILD"then return false end
+    if not db or Z.offlineOnly or not store()or not guildName()or#text>GS.MESSAGE_BYTES or channel~="GUILD"then return false end
     local id,name=L.Identity(sender);if not id or not name or id==ownID()then return false end
     local kind,body=text:match("^1(%u)|(.*)$")
     local function reject()GS.stats.rejected=GS.stats.rejected+1;return false end

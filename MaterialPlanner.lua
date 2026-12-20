@@ -186,7 +186,7 @@ function P.RecipeForOrder(order)
 end
 local function seller(key)
     local contact,peer=Z.db.contacts[key],Z.db.peers[key]
-    if not Z.db.consent or not Z.identityReady or Z.offlineOnly or not contact or not peer or Z.db.blocked[key]or key==Z.me.key or not Z.IsOnline(key)then return nil end
+    if not Z.identityReady or Z.offlineOnly or not contact or not peer or Z.db.blocked[key]or key==Z.me.key or not Z.IsOnline(key)then return nil end
     local identity=L.Identity(contact.target)
     for _,character in pairs(Z.account and Z.account.characters or{})do if L.Identity(character.target)==identity then return nil end end
     local data=peer.data

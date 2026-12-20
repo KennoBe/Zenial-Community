@@ -276,7 +276,7 @@ end
 G.Confirmed=guildConfirmed
 function G.CanShare()
     local db=Z.db
-    if not(db and db.consent and db.visible)or Z.offlineOnly then return false end
+    if not(db and db.visible)or Z.offlineOnly then return false end
     if type(IsInGuild)~="function"or not A.Call(IsInGuild)then return false end
     return guildConfirmed()~=nil
 end
@@ -555,7 +555,7 @@ function G.OnAddon(prefix,text,channel,sender)
     -- The prefix first: a message of another addon is never looked at any further.
     if not A.Safe(prefix)or prefix~=G.PREFIX then return false end
     if not A.Safe(text,channel,sender)or channel~="GUILD"or type(sender)~="string"then return false end
-    local db=Z.db;if not(db and db.consent)or Z.offlineOnly or not guildConfirmed()then return false end
+    local db=Z.db;if not db or Z.offlineOnly or not guildConfirmed()then return false end
     if type(IsInGuild)~="function"or not A.Call(IsInGuild)then return false end
     local key,name=L.Identity(sender)
     if not key or type(name)~="string"or not name:find(" ",1,true)or key==ownKey()then return false end

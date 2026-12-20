@@ -48,21 +48,10 @@ function S.createProfilePage(f)
     U.profileFields.note = edit(U.profilePublicFrame, 'Note (optional)', 16, -130, 450, 64, true)
     U.profilePreview = label(U.profilePublicFrame, '|cffffd36bPREVIEW|r', 510, -14, 325, 'GameFontHighlight')
     U.profilePreview:SetHeight(356)
-    -- What the profile shares besides the texts: build, raid lockouts and languages (applied at once, like the
-    -- switches of the settings page). Languages default to the language of the game client.
-    U.profileExtraShares, U.profileLanguageChecks = {}, {}
+    -- Languages of the profile, applied at once; they default to the language of the game client.
+    U.profileLanguageChecks = {}
     if Z.ProfileExtras then
-        for index, spec in ipairs({
-            { 'shareBuild', 'Share build' },
-            { 'shareRaids', 'Share raid lockouts' },
-            { 'shareLanguages', 'Share languages' },
-        }) do
-            local name = spec[1]
-            local control = checkbox(U.profilePublicFrame, spec[2], 16 + (index - 1) * 152, -290, 150, function(self)
-                Z.ProfileExtras.SetShare(name, self:GetChecked() == true)
-            end)
-            U.profileExtraShares[name] = control
-        end
+        label(U.profilePublicFrame, tr('Languages'), 16, -298, 450, 'GameFontHighlight')
         for index, code in ipairs(L.EXTRA_LANGUAGES) do
             local column, row = (index - 1) % 4, math.floor((index - 1) / 4)
             local control = checkbox(U.profilePublicFrame, Z.ProfileExtras.LANGUAGE_NAMES[code], 16 + column * 114, -320 - row * 28, 112, function(self)
@@ -71,9 +60,6 @@ function S.createProfilePage(f)
             U.profileLanguageChecks[code] = control
         end
         function U.RefreshProfileExtras()
-            for name, control in pairs(U.profileExtraShares) do
-                control:SetChecked(Z.db[name] ~= false)
-            end
             local chosen = {}
             for _, code in ipairs(Z.ProfileExtras.Languages()) do
                 chosen[code] = true

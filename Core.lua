@@ -1,7 +1,7 @@
 ZenialCommunity = ZenialCommunity or {}
 -- The TOC is the source of truth. The fallback is only used when the client
 -- cannot report metadata and must equal the TOC (test_addon_version.lua).
-local FALLBACK_VERSION = "6.18.3-alpha.1"
+local FALLBACK_VERSION = "6.18.3-alpha.2"
 local function tocVersion()
     local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
     if type(get) ~= "function" then return nil end
@@ -149,8 +149,10 @@ function L.CleanExtras(raw)
     end
     return out
 end
+-- Without a readable own character the addon only shows saved data and exchanges nothing (Main.lua).
+local function offline()return ZenialCommunity~=nil and ZenialCommunity.offlineOnly==true end
 function L.New()
-    return {consent=true,autoDiscovery=true,visible=true,shareProfessions=true,shareGuild=true,shareQuests=true,shareBuild=true,shareRaids=true,shareLanguages=true,community="",roles="",note="",professionNote="",availability="AUTO",rev=1,publicRev=1,seq=0,generation="",contacts={},peers={},blocked={},professions={},recipes={},recipeRev=1,recipeScan=0,recipeScans={},recipeStates={},recipeComplete=false,recipeCatalogs={},lfg={},interests={},sentApplications={},quest=nil,questInterests={},sentQuestApplications={},applicationAlerts={group={},quest={}},groupFollows={},groupFollowSeen={},market={},tradeStore={drafts={},paused={},templates={},rules={},alertsSeen={}},groupTemplates={},favorites={},privateNotes={},craftOrders={},craftOrderOps={},craftOrderHistory={},minimapAngle=225}
+    return {autoDiscovery=true,visible=true,shareGuild=true,shareQuests=true,community="",roles="",note="",professionNote="",availability="AUTO",rev=1,publicRev=1,seq=0,generation="",contacts={},peers={},blocked={},professions={},recipes={},recipeRev=1,recipeScan=0,recipeScans={},recipeStates={},recipeComplete=false,recipeCatalogs={},lfg={},interests={},sentApplications={},quest=nil,questInterests={},sentQuestApplications={},applicationAlerts={group={},quest={}},groupFollows={},groupFollowSeen={},market={},tradeStore={drafts={},paused={},templates={},rules={},alertsSeen={}},groupTemplates={},favorites={},privateNotes={},craftOrders={},craftOrderOps={},craftOrderHistory={},minimapAngle=225}
 end
 function L.ValidProfession(p) return type(p)=="table" and L.Int(p.id,1,100000) and L.Text(p.name,64) and L.Int(p.rank,0,10000) and L.Int(p.max,1,10000) and p.rank<=p.max end
 function L.ValidRecipe(r) return type(r)=="table" and L.Int(r.id,1,10000000) and L.Int(r.itemID or 0,0,10000000) and L.Text(r.name,96) and L.Text(r.itemName or "",96,true) and L.Text(r.profession or "",64,true) and L.Text(r.materials or "",320,true) end
@@ -235,14 +237,16 @@ function L.Load(raw)
     local d=L.New();if type(raw)~="table" then return d end
     -- Community connection, discovery, guild and quest sharing are always enabled
     -- in the normal configuration. Migrate former off switches when loading.
-    for _,k in ipairs({"visible","shareProfessions","minimapHidden"}) do if type(raw[k])=="boolean" then d[k]=raw[k] end end
-    for _,k in ipairs({"shareBuild","shareRaids","shareLanguages"}) do if type(raw[k])=="boolean" then d[k]=raw[k] end end
+    for _,k in ipairs({"visible","minimapHidden"}) do if type(raw[k])=="boolean" then d[k]=raw[k] end end
     d.languages=L.CleanLanguages(raw.languages)
     for _,k in ipairs({"community","note","professionNote","generation"}) do local max=k=="community" and 32 or (k=="generation" and 32 or 64);if L.Text(raw[k],max,true) then d[k]=raw[k] end end
     if raw.availability=="AUTO"or raw.availability=="AVAILABLE"or raw.availability=="BUSY"then d.availability=raw.availability end
     d.roles=L.Role(raw.roles)or""
     for _,k in ipairs({"rev","publicRev","seq","recipeRev","recipeScan"}) do local max=k=="recipeScan" and 4102444800 or 2147483646;if L.Int(raw[k],0,max) then d[k]=raw[k] end end
     if d.rev<1 then d.rev=1 end;if d.recipeRev<1 then d.recipeRev=1 end;if type(raw.recipeComplete)=="boolean" then d.recipeComplete=raw.recipeComplete end
+    -- Former switches of single parts (until 6.18.2): what was withheld is shared now, so other players must read it anew.
+    -- The new record no longer carries the switches, so this happens once.
+    if raw.shareProfessions==false or raw.shareBuild==false or raw.shareRaids==false or raw.shareLanguages==false then L.Touch(d);d.recipeRev=math.min(d.recipeRev+1,2147483646) end
     -- Startup acknowledgements are local character preferences, never public data.
     d.networkSetupSeen=raw.networkSetupSeen==true
     d.recipeProfessionsNormalized=raw.recipeProfessionsNormalized==true
@@ -539,10 +543,10 @@ function L.FitH2I(s)
 end
 function L.LegacySnapshot(d,me)
     local old={};local g=d.lfg[1];if g then old[1]={id=g.id,mode=g.mode,activity=g.activity,min=g.min,max=g.max,have=g.have,want="",start=g.start,expires=g.expires,note=g.note} end
-    return {kind="S",rev=d.rev,community=d.visible and d.community or "",faction=me.faction,class=d.visible and me.class or "",level=d.visible and me.level or 0,guild=d.visible and d.shareGuild and me.guild or "",guid=d.visible and me.guid or "",roles=d.visible and d.roles or "",note=d.visible and d.note or "",professionNote=d.visible and d.shareProfessions and d.professionNote or "",professions=d.visible and d.shareProfessions and d.professions or {},lfg=d.visible and old or {}}
+    return {kind="S",rev=d.rev,community=d.visible and d.community or "",faction=me.faction,class=d.visible and me.class or "",level=d.visible and me.level or 0,guild=d.visible and d.shareGuild and me.guild or "",guid=d.visible and me.guid or "",roles=d.visible and d.roles or "",note=d.visible and d.note or "",professionNote=d.visible and d.professionNote or "",professions=d.visible and d.professions or {},lfg=d.visible and old or {}}
 end
 function L.Snapshot(d,me,links)
-    return {kind="S3",rev=d.rev,generation=d.generation,community=d.visible and d.community or "",faction=me.faction,class=d.visible and me.class or "",classFile=d.visible and me.classFile or "",level=d.visible and me.level or 0,guild=d.visible and d.shareGuild and me.guild or "",guid=d.visible and me.guid or "",roles=d.visible and d.roles or "",note=d.visible and d.note or "",professionNote=d.visible and d.shareProfessions and d.professionNote or "",professions=d.visible and d.shareProfessions and d.professions or {},group=d.visible and d.lfg[1] or nil,quest=d.visible and d.quest or nil,market=d.visible and d.market or {},linkMain=d.visible and links.main or "",linkVersion=links.version or 0,linkAlts=d.visible and links.alts or {},recipeRev=d.recipeRev,recipeCount=d.visible and d.shareProfessions and #d.recipes or 0,recipeScan=d.recipeScan}
+    return {kind="S3",rev=d.rev,generation=d.generation,community=d.visible and d.community or "",faction=me.faction,class=d.visible and me.class or "",classFile=d.visible and me.classFile or "",level=d.visible and me.level or 0,guild=d.visible and d.shareGuild and me.guild or "",guid=d.visible and me.guid or "",roles=d.visible and d.roles or "",note=d.visible and d.note or "",professionNote=d.visible and d.professionNote or "",professions=d.visible and d.professions or {},group=d.visible and d.lfg[1] or nil,quest=d.visible and d.quest or nil,market=d.visible and d.market or {},linkMain=d.visible and links.main or "",linkVersion=links.version or 0,linkAlts=d.visible and links.alts or {},recipeRev=d.recipeRev,recipeCount=d.visible and #d.recipes or 0,recipeScan=d.recipeScan}
 end
 function L.ApplyRetractions(snapshot,retractions)
     for token,revision in pairs(retractions or{})do
@@ -600,7 +604,7 @@ function L.Engine(d,me,io)
         self.waitingTargets[key]=nil
     end
     function e:Queue(key,s,reliable,priority,dedupe,context)
-        if not d.consent or d.blocked[key] or not d.contacts[key] or self.blocked then return nil,"Austausch nicht verfügbar." end
+        if offline()or d.blocked[key] or not d.contacts[key] or self.blocked then return nil,"Austausch nicht verfügbar." end
         local wire=L.Encode(s);if not wire or not L.Decode(wire,io.now(),true) then return nil,"Daten sind ungültig oder zu groß." end
         if dedupe then for _,item in ipairs(self.out) do if item.dedupe==dedupe and item.part==1 then item.wire=wire;item.total=math.ceil(#wire/180);item.priority=priority or 10;return item.id end end end
         if #self.out>=64 then return nil,"Warteschlange voll." end;local id=L.NextID(d,io.now());self.serial=self.serial+1;self.out[#self.out+1]={id=id,key=key,wire=wire,total=math.ceil(#wire/180),part=1,tries=0,reliable=reliable~=false,priority=priority or 10,dedupe=dedupe,serial=self.serial,context=context or{reason=s.kind}};return id
@@ -639,7 +643,7 @@ function L.Engine(d,me,io)
     local function partCount(key) return e.partCounts[key] or 0 end
     local function choose(clock) local best,index;local pendingCount=count(e.pending);for i,item in ipairs(e.out) do if clock>=(e.waitingTargets[item.key]or 0)and(not item.reliable or e.pending[item.id] or pendingCount<8) and (not best or item.priority>best.priority or (item.priority==best.priority and item.serial<best.serial)) then best,index=item,i end end;return best,index end
     function e:Tick()
-        local now=io.now();if not d.consent then self:Stop("");return end
+        local now=io.now();if offline()then self:Stop("");return end
         for _,p in ipairs(self.out)do if d.blocked[p.key]or not d.contacts[p.key]then self:CancelPeer(p.key);break end end
         for _,p in pairs(self.pending)do if d.blocked[p.key]or not d.contacts[p.key]then self:CancelPeer(p.key)end end
         for token,p in pairs(self.parts) do if p.at+90<now then self.parts[token]=nil;self.partCounts[p.key]=math.max(0,partCount(p.key)-1) end end
@@ -670,7 +674,7 @@ function L.Engine(d,me,io)
     end
     local function groupFor(id) local g=d.lfg[1];if g and g.id==id and g.expires>io.now() then return g end end
     function e:Receive(sender,message)
-        if not d.consent or type(message)~="string" or #message>240 then return false end;local legacy=L.Identity(sender,me.realm);local scoped=L.ScopeKey(sender,me.realm,me.faction);local key=scoped and d.contacts[scoped]and scoped or legacy;if not key or d.blocked[key] or not d.contacts[key] then return false end
+        if offline()or type(message)~="string" or #message>240 then return false end;local legacy=L.Identity(sender,me.realm);local scoped=L.ScopeKey(sender,me.realm,me.faction);local key=scoped and d.contacts[scoped]and scoped or legacy;if not key or d.blocked[key] or not d.contacts[key] then return false end
         local id,index,total,chunk=message:match("^1|([%d%.]+)|(%d+)|(%d+)|(.*)$");if not id or #id>32 or #index>2 or #total>2 or #chunk>180 then return false end;index,total=tonumber(index),tonumber(total);if not L.Int(total,1,L.MAX_PARTS) or not L.Int(index,1,total) then return false end
         local token=key..":"..id;local now=io.now();if self.seen[token] then if index==total and self.seen[token].ack then self:Queue(key,{kind="A",id=id},false,100) end;return false end
         local p=self.parts[token];if not p then if count(self.parts)>=8 or partCount(key)>=2 then return false end;p={n=total,at=now,chunks={},size=0,key=key};self.parts[token]=p;self.partCounts[key]=partCount(key)+1 end
@@ -725,7 +729,7 @@ function L.Engine(d,me,io)
         elseif s.kind=="QW" then if d.questInterests[s.id] and d.questInterests[s.id][key]then local row=d.questInterests[s.id][key];if row.state~="withdrawn"then row.state="withdrawn";row.at=now;if io.finder then io.finder("quest","withdrawal_received",key,s.id,d.quest)end end;local a=d.applicationAlerts.quest[s.id] and d.applicationAlerts.quest[s.id][key];if a then a.unread=false end end
         elseif s.kind=="QS" then local sent=d.sentQuestApplications[s.id] and d.sentQuestApplications[s.id][key];if sent and L.ApplicationCanAdvance(sent.state,s.state) then sent.state=s.state;sent.at=now;if io.finder then io.finder("quest",s.state=="invited"and"invited_received"or s.state=="rejected"and"rejected_received"or"joined",key,s.id,nil)end end
         elseif s.kind:match("^H[12]") then if io.pvp then io.pvp(key,s) end
-        elseif s.kind=="RQ" then if d.visible and d.shareProfessions then self:Queue(key,{kind="RS",id=s.id,results=io.recipeSearch(s.query)},true,25)end
+        elseif s.kind=="RQ" then if d.visible then self:Queue(key,{kind="RS",id=s.id,results=io.recipeSearch(s.query)},true,25)end
         elseif s.kind=="RS" then -- answer to the removed recipe search; dropped
         elseif s.kind=="CQ"then
             local results,total={},0;if io.recipeCatalog then results,total=io.recipeCatalog(s.profession,s.offset)end

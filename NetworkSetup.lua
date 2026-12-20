@@ -153,7 +153,7 @@ function S.ConnectionRows()
     return rows
 end
 function S.UserSummary()
-    if not Z.db or not Z.db.consent then return tr("Community exchange is disabled.")end
+    if not Z.db or Z.offlineOnly then return tr("Community exchange is disabled.")end
     if not Z.db.autoDiscovery then return tr("Community member search is paused.")end
     local missing,ready=S.MissingGroup()
     if missing then return tr("Join the community to connect.")end
@@ -286,10 +286,10 @@ function S.MissingGroup()
     if #D.config.groups==0 then return{id=0,name=D.BOOTSTRAP_NAME,invite=D.BOOTSTRAP_INVITE},true end
     return nil,true
 end
--- Same conditions as the automatic prompt in S.Tick: no membership is needed without consent or discovery.
+-- Same conditions as the automatic prompt in S.Tick: no membership is needed without exchange or discovery.
 function S.NeedsJoin()
     if not D.config or not Z.db or not Z.identityReady or S.IsUnsupportedBeta()then return false end
-    if not Z.db.consent or not Z.db.autoDiscovery then return false end
+    if Z.offlineOnly or not Z.db.autoDiscovery then return false end
     local row,ready=S.MissingGroup()
     return ready==true and row~=nil
 end
@@ -352,7 +352,7 @@ function S.Tick()
         if not Z.db.betaUnsupportedNoticeSeen and now>=S.loginReadyAt then S.ShowBetaNotice()end
         return
     end
-    if not Z.db.consent or not Z.db.autoDiscovery then if S.joinFrame then S.joinFrame:Hide()end;return end
+    if Z.offlineOnly or not Z.db.autoDiscovery then if S.joinFrame then S.joinFrame:Hide()end;return end
     if Z.Companion and Z.Companion.PageShown and Z.Companion.PageShown()then return end
     local row,ready=S.MissingGroup();if not ready then return end
     if not row then if S.joinFrame then S.joinFrame:Hide()end;return end

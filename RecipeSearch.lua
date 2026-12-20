@@ -4,7 +4,7 @@ local R={}
 Z.RecipeSearch=R
 local function receiveQuery(sender,wire)
     local f=Z.Network3.Unpack(wire);if not f or#f~=3 or not L.Text(f[1],32)or not L.Text(f[2],64)or not L.Text(f[3],64)then return false end
-    if not Z.db.visible or not Z.db.shareProfessions then return false end
+    if not Z.db.visible then return false end
     local key=Z.ResolvePeerKey(sender);local target=key and Z.db.contacts[key]and Z.db.contacts[key].target;if not key or not target then return false end
     if#Z.Network3.jobs>220 then Z.Network3.QueueDirect(target,"RB",Z.Network3.Pack({f[1],10}),20);return true end
     local matches={};local q=string.lower(f[3]);local total=0

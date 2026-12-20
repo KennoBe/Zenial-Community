@@ -287,7 +287,7 @@ function S.DecodePending()
     if n>0 then S.Invalidate();if Z.MarkDirty then Z.MarkDirty('scheduled')end end
 end
 function S.Loading()return next(S.decodePending or{})~=nil end
-function S.Enabled()return S.store and Z.db.consent and Z.db.autoDiscovery and Z.db.visible and Z.identityReady and not Z.offlineOnly end
+function S.Enabled()return S.store and Z.db.autoDiscovery and Z.db.visible and Z.identityReady and not Z.offlineOnly end
 local function editable()return S.store~=nil and A.Now()>0 end
 -- A cancelled event (public, or withdrawn from publication) stays announced as a tombstone while it can still be carried
 -- on or shown: from the carry horizon before its start until its end plus the grace period.
@@ -395,7 +395,7 @@ function S.Edit(eventID,input,expectedRevision,byContent)
 end
 -- A guild or team event needs neither the public discovery switch nor the public network: the visible profile (and the guild).
 function S.EnabledFor(e)
-    if type(e)=='table'and(e.scope=='GUILD'or e.scope=='TEAM')then return S.store~=nil and Z.db.consent and Z.db.visible and Z.identityReady and not Z.offlineOnly and true or false end
+    if type(e)=='table'and(e.scope=='GUILD'or e.scope=='TEAM')then return S.store~=nil and Z.db.visible and Z.identityReady and not Z.offlineOnly and true or false end
     return S.Enabled()
 end
 -- Upcoming events announced anywhere (public network or guild): one limit for both kinds.
@@ -496,7 +496,7 @@ function S.DecodeRecord(wire)
 end
 local function currentRoute(key)
     local c=Z.db.contacts[key];local p=Z.db.peers[key];local r=c and Z.BattleNetTransport.Route(c.target)
-    if not Z.db.consent or not Z.identityReady or Z.offlineOnly or not c or not p or Z.db.blocked[key]or key==Z.me.key or not r or r.session~=p.verifiedSession or not Z.IsOnline(key)then return nil end;return r,c
+    if not Z.identityReady or Z.offlineOnly or not c or not p or Z.db.blocked[key]or key==Z.me.key or not r or r.session~=p.verifiedSession or not Z.IsOnline(key)then return nil end;return r,c
 end
 function S.Reach(owner,eventID)
     if owner==Z.me.key then return 'Organizer'end
@@ -522,7 +522,7 @@ function S.List(includeClosed)
     S.DecodePending()
     local out,seen={},{}
     for _,e in pairs(S.store and S.store.owned or{})do if e.status~='DRAFT'and(includeClosed or e.status=='OPEN'and e.endsAt>A.Now())then out[#out+1]=e;seen[token(e.ownerKey,e.id)]=true end end
-    if Z.db.consent and Z.db.autoDiscovery then
+    if not Z.offlineOnly and Z.db.autoDiscovery then
         inspected=0;for _,record in pairs(Z.ScheduledMesh and Z.ScheduledMesh.records or{})do
             inspected=inspected+1;if inspected>S.MAX_REMOTE then break end
             local e=record.scheduledWire==record.wire and record.scheduledDecoded;local owner=record.scheduledOwner
@@ -595,7 +595,7 @@ local function notify(e,code,peer,source,version)
     if Z.Notifications and Z.Notifications.store then Z.Notifications.Push('groups','scheduled','schedule:'..e.ownerKey..':'..e.id..':'..(source or code),version or e.revision,code,peer or e.ownerKey,e.id,e.activity,c and c.target or nil)end
 end
 function S.OnConnected(route)
-    if not S.store or not Z.db.consent then return end
+    if not S.store or Z.offlineOnly then return end
     if route.scheduledGroups then S.OnPeerOnline(route.name,route.session);return end
     local key=route.transport..':'..route.target..':'..route.session;if S.hellos[key]and A.Clock()-S.hellos[key]<60 then return end
     if count(S.hellos)>=512 then return end;S.hellos[key]=A.Clock()
@@ -918,17 +918,17 @@ function S.Block(key)
 end
 function S.PrivacyChanged()
     if not S.store then return end
-    if not Z.db.consent or not Z.db.visible or not Z.db.autoDiscovery then
+    if Z.offlineOnly or not Z.db.visible or not Z.db.autoDiscovery then
         local withdrawn,guildEvents={},{}
-        -- A guild event needs only consent and the visible profile (the public discovery switch is none of its business).
-        local hidden=not Z.db.consent or not Z.db.visible
+        -- A guild event needs only the visible profile (the public discovery switch is none of its business).
+        local hidden=Z.offlineOnly or not Z.db.visible
         for _,e in pairs(S.store.owned)do if e.status=='OPEN'and((e.scope~='GUILD'and e.scope~='TEAM')or hidden)then
             local wasPublic=S.Published(e);e.status='CANCELLED';e.public=false;e.places={};bump(e,true);invalidateApps(e,'PRIVACY')
             -- A guild event takes its own field: an older version knows only "withdrawn" and would announce a blank public form of it.
             -- A team event was never announced anywhere: its invited players are told directly (invalidateApps), nothing else goes out.
             if wasPublic then if e.scope=='GUILD'then e.guildWithdrawn=true;guildEvents[#guildEvents+1]=e elseif e.scope=='TEAM'then e.teamWithdrawn=true else e.withdrawn=true;withdrawn[#withdrawn+1]=e end end
         end end
-        -- Once, the guild is told that these events are off (only with consent; the public network never hears of them).
+        -- Once, the guild is told that these events are off (the public network never hears of them).
         if Z.GuildSchedule and#guildEvents>0 then Z.GuildSchedule.Withdrawn(guildEvents)end
         for _,r in pairs(S.store.following)do r.verifiedSession=nil end
         if Z.ScheduledMesh then

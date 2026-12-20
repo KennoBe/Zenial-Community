@@ -5,7 +5,7 @@ Z.BattleNetTransport=B
 local function trace(reason,...)
     if Z.Diagnostics then Z.Diagnostics.Record("bnet:"..reason,...)end
 end
-local function enabled()return Z.db and Z.db.consent and Z.identityReady and not Z.offlineOnly end
+local function enabled()return Z.db and Z.identityReady and not Z.offlineOnly end
 B.Enabled=enabled
 function B.Available()return enabled()and B.registered and Z.bnetReceiveEvent and C_BattleNet and type(C_BattleNet.SendGameData)=="function"and type(securecall)=="function"or false end
 local function key(transport,target)

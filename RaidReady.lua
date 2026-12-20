@@ -201,7 +201,7 @@ function RR.Register()
     RR.registered=r==true or r~=nil and(r==(e and e.Success or 0)or e~=nil and r==e.DuplicatePrefix)or false
     return RR.registered
 end
-local function enabled()local db=Z.db;return db and db.consent and not Z.offlineOnly end
+local function enabled()local db=Z.db;return db and not Z.offlineOnly end
 function RR.CanSend()
     if not enabled()or not RR.InRaid()then return false end
     local fn=C_ChatInfo and C_ChatInfo.SendAddonMessage

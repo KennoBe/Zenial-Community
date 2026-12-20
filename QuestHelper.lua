@@ -1,7 +1,7 @@
 -- Quest IDs are optional public statements, never proof of identity or presence.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local Q={MAX_ENTRIES=1024,MAX_IDS=256,TTL=1200};Z.QuestHelper=Q
-function Q.Sharing()return Z.db and Z.db.consent and Z.db.autoDiscovery and Z.db.visible and Z.db.shareQuests and Z.identityReady and not Z.offlineOnly or false end
+function Q.Sharing()return Z.db and Z.db.autoDiscovery and Z.db.visible and Z.db.shareQuests and Z.identityReady and not Z.offlineOnly or false end
 local function dirty()if Z.MarkDirty then Z.MarkDirty("questHelper")end end
 function Q.Initialize()
     Q.quests,Q.ids,Q.invites={},{},{};Q.sampleAt=nil;Q.scanning=false;Q.scanDue=A.Clock()+1;Q.lastPublish=-100;Q.nextRefresh=0;Q.publishedSignature=nil;Q.lastError="";Q.scanState="pending"
@@ -224,7 +224,7 @@ function Q.Tick()
     end
     if clock-Q.lastPublish<10 then return end
     if not Q.Sharing()then
-        if Q.publishedSignature~="withdrawn"and Z.db.consent and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly then
+        if Q.publishedSignature~="withdrawn"and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly then
             if Z.QuestMesh.Publish("QH",Z.Network3.Pack({"1",Z.session,A.Now(),"0",""}))then Q.publishedSignature="withdrawn";Q.lastPublish=clock end
         end
         return

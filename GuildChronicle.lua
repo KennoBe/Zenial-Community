@@ -470,7 +470,7 @@ end
 function C.OnAddon(prefix,text,channel,sender)
     if not A.Safe(prefix)or prefix~=C.PREFIX or not A.Safe(text,channel,sender)or channel~="GUILD"or type(sender)~="string"then return false end
     local db,G=Z.db,Z.GuildActivity
-    if not(db and db.consent)or Z.offlineOnly or not G or not G.Confirmed()or type(text)~="string"or#text>255 then return false end
+    if not db or Z.offlineOnly or not G or not G.Confirmed()or type(text)~="string"or#text>255 then return false end
     local id,name=L.Identity(sender);if not id or not fullName(name)or id==ownID()then return false end
     local clock=A.Clock()
     if not senderAllowed(id,clock)then C.stats.rejected=C.stats.rejected+1;return false end

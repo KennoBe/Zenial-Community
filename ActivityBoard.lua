@@ -30,7 +30,7 @@ local function build()
     if Z.db.lfg[1]then live(Z.me.key,Z.db.lfg[1])end
     if Z.db.quest then live(Z.me.key,Z.db.quest,'QUEST')end
     local inspected=0
-    if Z.db.consent then for owner,p in pairs(Z.db.peers)do
+    if not Z.offlineOnly then for owner,p in pairs(Z.db.peers)do
         inspected=inspected+1;if inspected>L.MAX_CONTACTS then break end
         if owner~=Z.me.key and Z.db.contacts[owner]and not Z.db.blocked[owner]and Z.IsOnline(owner)then
             local data=p.data

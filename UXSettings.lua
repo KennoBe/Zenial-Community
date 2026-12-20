@@ -61,7 +61,7 @@ function U.CreateSettings(helpers)
     local p = U.pages[11]
     local tabs = {
         { 'display', 'Display settings', 0, 140 },
-        { 'privacy', 'Connection and privacy', 148, 210 },
+        { 'privacy', 'Connection', 148, 210 },
         { 'tools', 'Integrations', 366, 150 },
         { 'data', 'History and categories', 524, 210 },
         { 'rivalry', 'Rivalry', 742, 114 },
@@ -139,7 +139,7 @@ function U.CreateSettings(helpers)
         U.RefreshCrossFactionSettings()
     end
 
-    -- Connection and privacy: connection summary on the left, sharing switches on the right.
+    -- Connection: connection summary on the left, the visible profile on the right.
     U.settingsPrivacyFrame = CreateFrame('Frame', nil, p)
     U.settingsPrivacyFrame:SetPoint('TOPLEFT', 0, -42)
     U.settingsPrivacyFrame:SetSize(856, 414)
@@ -183,22 +183,18 @@ function U.CreateSettings(helpers)
         U.connectionRows[index] = row
     end
     U.preferences = {}
-    for index, spec in ipairs({ { 'visible', 'Visible profile' }, { 'shareProfessions', 'Share professions and recipes' } }) do
-        local name = spec[1]
-        local control = checkbox(U.profileNetworkFrame, spec[2], 574, -36 - (index - 1) * 40, 262, function(self)
-            Z.SetPreference(name, self:GetChecked())
-            U.Refresh()
-        end)
-        control:SetChecked(Z.db[name])
-        U.preferences[name] = control
-    end
-    U.settingsVisibleNote = label(U.profileNetworkFrame, tr('When enabled, your display name, class, level, guild, roles, note, group listing, quest request, trade offers, main and alts are shared with other players. Professions and recipes are shared only when the second setting is enabled. When disabled, those details are omitted. Character name, realm, faction, online presence and PvP receiving marker remain visible.'), 578, -124, 256, 'GameFontHighlightSmall')
-    U.settingsVisibleNote:SetHeight(212)
+    U.preferences.visible = checkbox(U.profileNetworkFrame, 'Visible profile', 574, -36, 262, function(self)
+        Z.SetPreference('visible', self:GetChecked())
+        U.Refresh()
+    end)
+    U.preferences.visible:SetChecked(Z.db.visible)
+    U.settingsVisibleNote = label(U.profileNetworkFrame, tr('When enabled, your display name, class, level, guild, roles, note, professions, recipes, build, raid lockouts, languages, group listing, quest request, trade offers, main and alts are shared with other players. When disabled, those details are omitted. Character name, realm, faction, online presence and PvP receiving marker remain visible.'), 578, -84, 256, 'GameFontHighlightSmall')
+    U.settingsVisibleNote:SetHeight(252)
     U.settingsVisibleNote:SetWordWrap(true)
     if T and T.Tint then
         T.Tint(U.settingsVisibleNote, 'SetTextColor', 'dim')
     end
-    heading(U.profileNetworkFrame, 'Privacy', 578, -14, 256)
+    heading(U.profileNetworkFrame, 'Profile', 578, -14, 256)
     heading(U.profileNetworkFrame, 'Diagnostics and backups', 16, -304, 380)
     button(U.profileNetworkFrame, tr('Aktualisieren'), 16, -326, 140, function()
         U.RefreshConnectionOverview()

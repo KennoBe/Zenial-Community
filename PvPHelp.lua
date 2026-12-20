@@ -395,7 +395,7 @@ end
 function P.Tick()
     P.Expire();P.PumpJobs();if Z.PvPDeath then Z.PvPDeath.Tick()end
     local own=currentCall();if own and A.Clock()>=(P.nextDirect or 0)then P.nextDirect=A.Clock()+10;P.NotifyHelpers(own)end
-    if not Z.Network3 or not Z.db.consent or not Z.db.autoDiscovery then return end
+    if not Z.Network3 or Z.offlineOnly or not Z.db.autoDiscovery then return end
     local o=currentCall();if o and A.Clock()>=(P.nextAnnounce or 0)then announce(o)end
     local now=A.Now();for id,row in pairs(P.store.ended)do if row.expires<=now then P.store.ended[id]=nil elseif A.Clock()>=(row.next or 0)then Z.Network3.QueuePublic("PX",Z.Network3.Pack({id,row.rev}),100,"PVPCANCEL:"..id);row.next=A.Clock()+60 end end
 end

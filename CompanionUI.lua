@@ -215,7 +215,7 @@ function C.MarkIntroductionSeen()
 end
 function C.TickIntroduction()
     if Z.NetworkSetup and Z.NetworkSetup.IsUnsupportedBeta()then return end
-    if not C.introductionPending or not C.settings or not Z.db or not Z.db.consent or not Z.db.autoDiscovery or not Z.identityReady or Z.offlineOnly or A.Clock()<(C.introductionDue or 0)or A.Call(InCombatLockdown)~=false then return end
+    if not C.introductionPending or not C.settings or not Z.db or not Z.db.autoDiscovery or not Z.identityReady or Z.offlineOnly or A.Clock()<(C.introductionDue or 0)or A.Call(InCombatLockdown)~=false then return end
     local S=Z.NetworkSetup
     if S and((S.joinFrame and S.joinFrame:IsShown())or(S.frame and S.frame:IsShown()))then return end
     if Z.UI and Z.UI.frame and Z.UI.frame:IsShown()then return end

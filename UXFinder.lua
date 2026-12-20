@@ -1698,7 +1698,7 @@ local function renderCategory(snap, top, width, height)
         local partners = Q and G and G.CurrentCandidates and G.CurrentCandidates() or {}
         items[#items + 1] = { type = 'section', text = tr('Players with quests in common'), count = #partners }
         if not Q or not Q.Sharing() then
-            items[#items + 1] = { type = 'hint', text = tr('Quest sharing is disabled.') .. ' ' .. tr('Switch it on under Settings, Privacy, to see who has the same quests.') }
+            items[#items + 1] = { type = 'hint', text = tr('Quest sharing is disabled.') .. ' ' .. tr('Switch on Visible profile under Settings, Connection, to see who has the same quests.') }
         elseif #partners == 0 then
             items[#items + 1] = { type = 'hint', text = tr('Nobody online shares one of your quests right now.') }
         end

@@ -6,7 +6,7 @@ function P.Initialize()P.cache,P.queries,P.receivers={},{},{};P.sequence=0;P.nex
 local function token(r)return r.kind..':'..r.owner..':'..r.id end
 local function route(key)
     local c=Z.db.contacts[key];local p=Z.db.peers[key];local r=c and Z.BattleNetTransport.Route(c.target)
-    if not Z.db.consent or not Z.db.autoDiscovery or not Z.identityReady or Z.offlineOnly or Z.db.blocked[key]or not r or not p or p.verifiedSession~=r.session or not Z.IsOnline(key)then return end
+    if not Z.db.autoDiscovery or not Z.identityReady or Z.offlineOnly or Z.db.blocked[key]or not r or not p or p.verifiedSession~=r.session or not Z.IsOnline(key)then return end
     return r,c
 end
 local function current(kind,owner,id)

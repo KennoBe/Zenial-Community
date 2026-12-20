@@ -290,7 +290,7 @@ local function beginScan()
     D.scan=scan;D.state=scan.loading and"Group roster loading"or"Scanning group members"
 end
 function D.Tick()
-    if not D.config or not Z.db or not Z.db.consent or not Z.db.autoDiscovery then D.ownProfileEmptySince,D.ownProfileMissing=nil,false;return end
+    if not D.config or not Z.db or Z.offlineOnly or not Z.db.autoDiscovery then D.ownProfileEmptySince,D.ownProfileMissing=nil,false;return end
     checkOwnProfile()
     local clock=A.Clock();if not D.scan then if clock<(D.nextScan or 0)then return end;beginScan()end
     local s=D.scan;local processed=0

@@ -42,7 +42,7 @@ function V.OnConnected(route)
     if Z.Network3.QueueDirect(route.name,"AV",wire,5,"AV:"..key)then V.sent[key]=route.session;V.nextSend=A.Clock()+1 end
 end
 local function announce()
-    if not Z.db.consent or not Z.identityReady or Z.offlineOnly or A.Clock()<V.nextSend then return end
+    if not Z.identityReady or Z.offlineOnly or A.Clock()<V.nextSend then return end
     if A.Clock()>=V.nextPrune then
         V.nextPrune=A.Clock()+30
         for key in pairs(V.sent)do local c=Z.db.contacts[key];if not c or not Z.BattleNetTransport.Route(c.target)then V.sent[key]=nil end end
@@ -58,7 +58,7 @@ local function announce()
 end
 -- Schema, timestamp, confirmed session and direct route are all required.
 function V.Receive(sender,wire)
-    if not V.reports or not Z.db.consent or type(wire)~="string"or#wire>96 then return false end
+    if not V.reports or Z.offlineOnly or type(wire)~="string"or#wire>96 then return false end
     local f=Z.Network3.Unpack(wire);local at=f and tonumber(f[3])
     if not f or#f~=4 or f[1]~="1"or not parse(f[4])or not L.Int(at,1,4102444800)or at>A.Now()+120 or A.Now()-at>=V.TTL then return false end
     local key=Z.ResolvePeerKey(sender);local peer=key and Z.db.peers[key];local contact=key and Z.db.contacts[key]
@@ -71,7 +71,7 @@ end
 -- Two independently reachable peers must report at least the proposed release.
 -- Native game-account IDs collapse character changes; humans cannot be proven.
 function V.Target()
-    if not V.reports or not Z.db.consent or not Z.identityReady or Z.offlineOnly then return nil end
+    if not V.reports or not Z.identityReady or Z.offlineOnly then return nil end
     local bySource={}
     for key,row in pairs(V.reports)do
         local c,p=Z.db.contacts[key],Z.db.peers[key];local route=c and Z.BattleNetTransport.Route(c.target)

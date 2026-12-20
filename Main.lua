@@ -166,7 +166,7 @@ function Z.SearchOwnRecipes(query,profession)
 end
 function Z.RecipeCatalogPage(profession,offset)
     profession=L.ProfessionName(profession);offset=tonumber(offset)or 0;local all={}
-    if not Z.db.visible or not Z.db.shareProfessions or not L.Text(profession,64)or not L.Int(offset,0,L.MAX_RECIPES_PER_PROFESSION)then return {},0 end
+    if not Z.db.visible or not L.Text(profession,64)or not L.Int(offset,0,L.MAX_RECIPES_PER_PROFESSION)then return {},0 end
     for _,r in ipairs(Z.db.recipes or{})do if L.ProfessionName(r.profession or"")==profession then all[#all+1]=r end end
     table.sort(all,function(a,b)return a.name<b.name end);local page={}
     for i=offset+1,math.min(#all,offset+16)do page[#page+1]=all[i]end
@@ -427,7 +427,7 @@ function Z.OnGroupReceived(key,group)
 end
 function Z.SetPreference(name,value)
     -- Only the two switches of the settings page. Exchange, discovery, guild and quest sharing are always on (L.Load).
-    local allowed={visible=true,shareProfessions=true}
+    local allowed={visible=true}
     if not allowed[name]or type(value)~="boolean"or not Z.db then return false end
     Z.db[name]=value
     if Z.AccountPreferences then Z.AccountPreferences.Save()end
@@ -440,7 +440,7 @@ function Z.SetPreference(name,value)
     if Z.Network3 then
         -- CancelPublic also lets the mesh drop the own records assembled under the old setting.
         Z.Network3.CancelPublic()
-        if name=="visible"or name=="shareProfessions"then for i=#Z.Network3.jobs,1,-1 do local job=Z.Network3.jobs[i];if job.kind=="RR"then Z.Network3.jobBytes=math.max(0,Z.Network3.jobBytes-#job.wire);table.remove(Z.Network3.jobs,i)end end end
+        if name=="visible"then for i=#Z.Network3.jobs,1,-1 do local job=Z.Network3.jobs[i];if job.kind=="RR"then Z.Network3.jobBytes=math.max(0,Z.Network3.jobBytes-#job.wire);table.remove(Z.Network3.jobs,i)end end end
         Z.Network3.nextPresence=0;Z.Network3.nextGuild=0
     end
     L.Touch(Z.db);Z.Publish();Z.MarkDirty("settings");return true
@@ -528,7 +528,6 @@ local function loadCharacterData()
     -- Whisper requests are no part of the record the loader rebuilds; they are taken over here (WhisperInbox.lua).
     if Z.WhisperInbox then A.Guard("WhisperInbox: load",Z.WhisperInbox.Load,d,type(saved)=="table"and saved.whisperRequests or nil)end
     if Z.AccountPreferences then Z.AccountPreferences.Apply(d)end
-    if Z.offlineOnly then d.consent=false end
     L.Touch(d)
     if d.generation=="" then d.generation=tostring(A.Now()).."."..tostring(d.seq) end
     return d

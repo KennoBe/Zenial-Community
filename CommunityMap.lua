@@ -4,7 +4,7 @@ local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local C={TTL=300,MAX_POSITIONS=5000,TEMPLATE="ZenialCommunityMemberPinTemplate",DEATH_TEMPLATE="ZenialCommunityPvPDeathPinTemplate",DEATH_TTL=600,MAX_DEATH_MARKERS=500,MAX_DEATHS_PER_PLAYER=8}
 Z.CommunityMap=C
 local function tr(text,...)return Z.Locale.Format(text,...)end
-local function enabled()return Z.db and Z.db.consent and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly end
+local function enabled()return Z.db and Z.db.autoDiscovery and Z.identityReady and not Z.offlineOnly end
 function C.IsShown()return Z.uiCharacter and Z.uiCharacter.mapMembers~=false or false end
 function C.SetShown(value)
     if not Z.uiCharacter then return end

@@ -77,7 +77,7 @@ end
 -- Same gate as the public profile; the player's own switch comes last.
 function K.Sharing()
     local db=Z.db
-    return db and db.consent and db.visible and(Z.ui and Z.ui.tickerShare)~=false and true or false
+    return db and not Z.offlineOnly and db.visible and(Z.ui and Z.ui.tickerShare)~=false and true or false
 end
 -- The one place that sends ticker records: the public mesh (which keeps its own autoDiscovery gate) and the hidden
 -- channel. Accepted when either path takes it; a record that arrives over both shows once (see receiveEvent).
