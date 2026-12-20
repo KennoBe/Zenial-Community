@@ -395,7 +395,7 @@ local function goalsAndScreen(clock)
     end
     if C.uiDirty and clock>=C.uiAt then
         C.uiDirty,C.uiAt=false,clock+C.UI_GAP
-        local U=Z.UI;if U and U.OnGuildActivityChanged then pcall(U.OnGuildActivityChanged)end
+        local U=Z.UI;if U and U.OnGuildActivityChanged then A.Guard("GuildChronicle view: OnGuildActivityChanged",U.OnGuildActivityChanged)end
     end
 end
 function C.Tick()
@@ -560,13 +560,13 @@ if type(CreateFrame)=="function"then
     frame:SetScript("OnEvent",function(_,_,...)
         if not Z.db then return end
         local prefix=...
-        if A.Safe(prefix)and prefix==C.PREFIX then pcall(C.OnAddon,...)end
+        if A.Safe(prefix)and prefix==C.PREFIX then A.Guard("GuildChronicle: OnAddon",C.OnAddon,...)end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(C.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildChronicle: Tick",C.Tick)end
     end)
 end
 return C

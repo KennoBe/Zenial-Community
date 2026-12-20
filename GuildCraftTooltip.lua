@@ -94,7 +94,7 @@ function T.Add(tooltip,data)
 end
 local function safeAdd(tooltip,data)
     local ok,err=pcall(T.Add,tooltip,data)
-    if not ok then T.lastError=tostring(err)end
+    if not ok then T.lastError=tostring(err);A.ReportFault("GuildCraftTooltip: Add",err)end
 end
 
 -- Hooks: the tooltip data processor when the game has it, else the item scripts of the tooltips. Once each.
@@ -125,7 +125,7 @@ if type(CreateFrame)=="function"then
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=T.TICK_GAP then acc=0;pcall(T.Tick)end
+        if acc>=T.TICK_GAP then acc=0;A.Guard("GuildCraftTooltip: Tick",T.Tick)end
     end)
 end
 return T

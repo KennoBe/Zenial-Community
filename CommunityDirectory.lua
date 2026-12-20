@@ -330,6 +330,15 @@ function D.Tick()
         if Z.BattleNetTransport and(D.loadingScans==0 or D.loadingScans>6)then Z.BattleNetTransport.Reconcile()end
     end
 end
+-- Whether a readable, eligible member of the assigned lounges carries this character name.
+function D.Knows(name)
+    if D.nameSource~=D.candidates then
+        local names={}
+        for _,row in pairs(D.candidates or{})do local id=row.info and L.Identity(row.info.characterName);if id then names[id]=true end end
+        D.nameSource,D.names=D.candidates,names
+    end
+    local id=L.Identity(name);return id~=nil and D.names[id]==true
+end
 function D.Status()
     local joined=0;for _,row in pairs(D.groups)do if row.joined then joined=joined+1 end end
     return{state=D.state or"Group setup required",configured=D.config and#D.config.groups or 0,assigned=D.config and#D.config.assignment or 0,joined=joined,candidates=L.Count(D.candidates),scanned=D.progress or 0,total=D.total or 0,unresolved=D.unresolved or 0,mode=D.config and D.config.mode or"direct",project=D.Project(),region=D.Region(),ownProfileMissing=D.ownProfileMissing==true}

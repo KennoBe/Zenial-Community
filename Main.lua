@@ -526,7 +526,7 @@ local function loadCharacterData()
     local saved=ZenialCommunityDB.characters[Z.storageKey]
     local d=L.Load(saved)
     -- Whisper requests are no part of the record the loader rebuilds; they are taken over here (WhisperInbox.lua).
-    if Z.WhisperInbox then pcall(Z.WhisperInbox.Load,d,type(saved)=="table"and saved.whisperRequests or nil)end
+    if Z.WhisperInbox then A.Guard("WhisperInbox: load",Z.WhisperInbox.Load,d,type(saved)=="table"and saved.whisperRequests or nil)end
     if Z.AccountPreferences then Z.AccountPreferences.Apply(d)end
     if Z.offlineOnly then d.consent=false end
     L.Touch(d)
@@ -629,7 +629,6 @@ end
 SLASH_ZENIALCOMMUNITY1="/zenial"
 SlashCmdList.ZENIALCOMMUNITY=function(text)
     Z.Initialize();if not Z.db then return end
-    if Z.CrossFaction and Z.CrossFaction.HandleSubcommand and Z.CrossFaction.HandleSubcommand(text) then return end
     if Z.Deck and Z.Deck.HandleCommand(text) then return end
     text=type(text)=="string" and string.lower(text:match("^%s*(.-)%s*$") or "") or ""
     if text=="discover" or text=="finden" then Z.CommunityDirectory.RequestScan();A.DiscoveryTick(true)
@@ -725,12 +724,11 @@ register("BAG_UPDATE_DELAYED")
 register("GET_ITEM_INFO_RECEIVED")
 register("ITEM_DATA_LOAD_RESULT")
 register("ADDON_ACTION_BLOCKED");register("ADDON_ACTION_FORBIDDEN")
-register("CHAT_MSG_SAY");register("CHAT_MSG_YELL")
 register("CHAT_MSG_WHISPER");register("CHAT_MSG_WHISPER_INFORM")
 register("CHAT_MSG_LOOT")
 -- Realm ticker boss kills (RealmTicker.lua); all rare except the combat start.
 register("ENCOUNTER_END");register("BOSS_KILL");register("CHAT_MSG_COMBAT_HOSTILE_DEATH");register("PLAYER_REGEN_DISABLED")
-frame:SetScript("OnEvent",function(_,event,...)
+local function handleEvent(event,...)
     local publicLFG=PUBLIC_LFG_EVENTS[event]
     if publicLFG then
         if publicLFG=="search"then
@@ -738,38 +736,36 @@ frame:SetScript("OnEvent",function(_,event,...)
         elseif Z.db and Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnEvent,event,...)end
         return
     end
-    if Z.db and Z.Social and Z.Social.OnGuildEvent then pcall(Z.Social.OnGuildEvent,event,...)end
+    if Z.db and Z.Social and Z.Social.OnGuildEvent then A.Guard("Social: guild event",Z.Social.OnGuildEvent,event,...)end
     if event=="GUILD_ROSTER_UPDATE" then return end
     -- Contact record of the public group search: the player's own whisper to a leader, a leader joining the group.
     if(event=="CHAT_MSG_WHISPER_INFORM"or event=="GROUP_ROSTER_UPDATE")and Z.db and Z.PublicLFGContact then publicCall(Z.PublicLFGContact.OnEvent,event,...)end
     -- Whisper requests to the own open group (WhisperInbox.lua); the whisper still goes on to the presence handling below.
-    if(event=="CHAT_MSG_WHISPER"or event=="GROUP_ROSTER_UPDATE")and Z.db and Z.WhisperInbox then pcall(Z.WhisperInbox.OnEvent,event,...)end
-    if(event=="PLAYER_TARGET_CHANGED"or event=="PLAYER_REGEN_ENABLED")and Z.CrossFactionTargetBadge then pcall(Z.CrossFactionTargetBadge.Refresh)end
+    if(event=="CHAT_MSG_WHISPER"or event=="GROUP_ROSTER_UPDATE")and Z.db and Z.WhisperInbox then A.Guard("WhisperInbox",Z.WhisperInbox.OnEvent,event,...)end
+    if(event=="PLAYER_TARGET_CHANGED"or event=="PLAYER_REGEN_ENABLED")and Z.CrossFactionTargetBadge then A.Guard("CrossFactionTargetBadge",Z.CrossFactionTargetBadge.Refresh)end
     -- Realm ticker: a world boss as target is remembered for its death line; the target goes on to the handling below.
-    if event=="PLAYER_TARGET_CHANGED"and Z.db and Z.RealmTicker then pcall(Z.RealmTicker.OnTarget)end
+    if event=="PLAYER_TARGET_CHANGED"and Z.db and Z.RealmTicker then A.Guard("RealmTicker: target",Z.RealmTicker.OnTarget)end
     -- The end of combat counts for the death line of a world boss too; the event goes on to the quest helper below.
     if event=="PLAYER_REGEN_ENABLED"and Z.RealmTicker then Z.RealmTicker.OnCombat()end
     -- Presence messages (XF3-T06): greetings, pings to targets and whisper partners; a whisper event has no other consumer.
     local presence=Z.CrossFactionPresence
     if presence then
-        if event=="PLAYER_ENTERING_WORLD"or event=="GROUP_ROSTER_UPDATE"then pcall(presence.Announce)
-        elseif event=="PLAYER_TARGET_CHANGED"then pcall(presence.OnTarget)
-        elseif event=="CHAT_MSG_WHISPER"or event=="CHAT_MSG_WHISPER_INFORM"then pcall(presence.OnWhisper,event,...);return end
+        if event=="PLAYER_ENTERING_WORLD"or event=="GROUP_ROSTER_UPDATE"then A.Guard("CrossFactionPresence: announce",presence.Announce)
+        elseif event=="PLAYER_TARGET_CHANGED"then A.Guard("CrossFactionPresence: target",presence.OnTarget)
+        elseif event=="CHAT_MSG_WHISPER"or event=="CHAT_MSG_WHISPER_INFORM"then A.Guard("CrossFactionPresence: whisper",presence.OnWhisper,event,...);return end
     end
-    if event=="PLAYER_LOGIN" then if Z.LogProbe then pcall(Z.LogProbe.Register)end;Z.Initialize();if Z.CrossFaction then pcall(Z.CrossFaction.RegisterCommands)end
+    if event=="PLAYER_LOGIN" then if Z.LogProbe then A.Guard("LogProbe",Z.LogProbe.Register)end;Z.Initialize();
     elseif event:match("^QUEST_")or event=="PLAYER_REGEN_ENABLED"then if Z.db and Z.QuestHelper then Z.QuestHelper.OnEvent(event)end
         if event=="QUEST_TURNED_IN"and Z.Recap then Z.Recap.Add("quests")end
     elseif event=="BN_CHAT_MSG_ADDON"then if Z.db then local prefix,payload,_,sender=...
-        -- The presence prefix never reaches BattleNetTransport; a secret or non-string prefix goes the old way.
-        if Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then pcall(Z.CrossFactionPresence.OnBNet,prefix,payload,sender)
-        else Z.BattleNetTransport.Receive(prefix,payload,"BNET",sender)end end
+        Z.BattleNetTransport.Receive(prefix,payload,"BNET",sender)end
     elseif event:match("^BN_")or event:match("^CLUB_")or event=="INITIAL_CLUBS_LOADED"or event=="PLAYER_ENTERING_WORLD"then
         if event=="PLAYER_ENTERING_WORLD"and Z.ChannelBeacon then Z.ChannelBeacon.OnEnteringWorld()end
         if Z.db then if event=="PLAYER_ENTERING_WORLD"and Z.SocialDiary then Z.SocialDiary.OnEvent(event)end;Z.CommunityDirectory.OnEvent(event);if event=="BN_DISCONNECTED"then Z.BattleNetTransport.ResetBattleNet("disconnect")end end
         if event=="PLAYER_ENTERING_WORLD"and Z.Recap then Z.Recap.OnInstance()end
     elseif event=="PLAYER_LEVEL_UP" then
         local level=...
-        if Z.Events and A.Safe(level)and type(level)=="number"then pcall(Z.Events.Emit,"community","community.player.level_up",{level=level})end
+        if Z.Events and A.Safe(level)and type(level)=="number"then A.Guard("Events",Z.Events.Emit,"community","community.player.level_up",{level=level})end
         if Z.RealmTicker and A.Safe(level)then Z.RealmTicker.OnLevel(level)end
         if Z.Recap then Z.Recap.OnLevel(level)end
         if Z.RefreshIdentity() then Z.Publish() end
@@ -784,8 +780,8 @@ frame:SetScript("OnEvent",function(_,event,...)
         -- The presence prefix never reaches A.Receive; a secret or non-string prefix goes the old way.
         local prefix=...
         -- The hidden channel (ChannelBeacon.lua) keeps its own prefix; its lines never reach A.Receive.
-        if Z.ChannelBeacon and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.ChannelBeacon.PREFIX then pcall(Z.ChannelBeacon.OnAddon,...)
-        elseif Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then pcall(Z.CrossFactionPresence.OnAddon,...)
+        if Z.ChannelBeacon and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.ChannelBeacon.PREFIX then A.Guard("ChannelBeacon: message",Z.ChannelBeacon.OnAddon,...)
+        elseif Z.CrossFactionPresence and A.Safe(prefix)and type(prefix)=="string"and prefix==Z.CrossFactionPresence.PREFIX then A.Guard("CrossFactionPresence: message",Z.CrossFactionPresence.OnAddon,...)
         elseif Z.db then A.Receive(...) end
     elseif event=="SKILL_LINES_CHANGED"or event=="SPELLS_CHANGED"or event:match("^TRADE_SKILL_")then if Z.ProfessionScan then Z.ProfessionScan.OnEvent(event,...)end
     elseif event=="PLAYER_DEAD"or event=="PLAYER_ALIVE"or event=="PLAYER_UNGHOST"or event=="PLAYER_FLAGS_CHANGED"then if Z.PvPHelp then Z.PvPHelp.OnEvent(event,...)end
@@ -804,7 +800,7 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.db then Z.ObserveFinderGroup()end
         if Z.db and Z.SocialDiary then Z.SocialDiary.OnEvent(event)end
         if Z.LocalNetwork then Z.LocalNetwork.RefreshGroup()end
-        if Z.Attendance then pcall(Z.Attendance.OnRoster)end
+        if Z.Attendance then A.Guard("Attendance: roster",Z.Attendance.OnRoster)end
         A.DiscoveryTick(true)
     elseif event=="PLAYER_GUILD_UPDATE" then A.DiscoveryTick(true)
     elseif event=="LFG_LIST_AVAILABILITY_UPDATE"then
@@ -813,7 +809,6 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.PublicLFG then publicCall(Z.PublicLFG.Reset)end
         if Z.db and Z.GroupFinderCatalog and Z.GroupFinderCatalog.SyncExtras()then Z.MarkDirty()end
     elseif event=="ADDON_ACTION_BLOCKED"or event=="ADDON_ACTION_FORBIDDEN"then
-        if Z.CrossFaction then Z.CrossFaction.OnBlocked(event,...)end
         if Z.WhisperBox then Z.WhisperBox.OnBlocked()end
         -- Kept for the diagnosis: the last call of this addon the game refused.
         local blockedAddon,blockedCall=...
@@ -822,15 +817,29 @@ frame:SetScript("OnEvent",function(_,event,...)
         if Z.PublicLFGListing then publicCall(Z.PublicLFGListing.OnBlocked)end
     elseif event=="CHAT_MSG_LOOT"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnLoot((...))end
         -- The loot log of a running raid night (Attendance.lua).
-        if Z.Attendance then pcall(Z.Attendance.OnLoot,(...))end
+        if Z.Attendance then A.Guard("Attendance: loot",Z.Attendance.OnLoot,(...))end
     elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnEncounter(event,...)end
         -- Dungeon runs and dungeon bosses of the monthly recap (Recap.lua).
         if Z.Recap then Z.Recap.OnEncounter(event,...)end
-        if Z.Attendance then pcall(Z.Attendance.OnEncounter,event,...)end
+        if Z.Attendance then A.Guard("Attendance: encounter",Z.Attendance.OnEncounter,event,...)end
     elseif event=="CHAT_MSG_COMBAT_HOSTILE_DEATH"then if Z.db and Z.RealmTicker then Z.RealmTicker.OnHostileDeath((...))end
     elseif event=="PLAYER_REGEN_DISABLED"then if Z.RealmTicker then Z.RealmTicker.OnCombat()end
-    elseif event=="CHAT_MSG_SAY"or event=="CHAT_MSG_YELL"then if Z.CrossFaction then pcall(Z.CrossFaction.OnChat,event,...)end
     elseif Z.UI and Z.UI.frame and Z.UI.frame:IsShown() then Z.UI.Refresh() end
+end
+-- Joining a raid or a battleground fires one roster event after another. The first one is handled at once, all that
+-- follow within half a second together afterwards (see the OnUpdate step below).
+local ROSTER_GAP=.5
+local rosterNext,rosterPending=0,false
+local function handleRoster()
+    rosterPending=false;rosterNext=A.Clock()+ROSTER_GAP
+    A.ShareGroupMembers(true)
+    A.Guard("group roster",handleEvent,"GROUP_ROSTER_UPDATE")
+    A.ShareGroupMembers(false)
+end
+frame:SetScript("OnEvent",function(_,event,...)
+    if event~="GROUP_ROSTER_UPDATE"then handleEvent(event,...)
+    elseif rosterPending or A.Clock()<rosterNext then rosterPending=true
+    else handleRoster()end
 end)
 local elapsed,refresh,timed=0,0,0
 
@@ -849,11 +858,7 @@ local function guardedStep(name,fn)
     local ok,err=pcall(fn)
     if ok then if fault then fault.retryAt=0 end;return end
     fault=fault or{};stepFaults[name]=fault;fault.retryAt=A.Clock()+5
-    if fault.reported then return end
-    fault.reported=true
-    if Z.Diagnostics then pcall(Z.Diagnostics.Record,"tick:error",name,tostring(err):sub(1,160))end
-    local handler=type(geterrorhandler)=="function"and geterrorhandler()
-    if type(handler)=="function"then pcall(handler,"ZENIAL Community, "..name..": "..tostring(err))end
+    A.ReportFault(name,err)
 end
 local quarterSteps={
     {"CommunityDirectory",function()Z.CommunityDirectory.Tick()end},
@@ -896,24 +901,31 @@ local quarterSteps={
     {"UINotices",function()if Z.UI and Z.UI.TickNotices then Z.UI.TickNotices(A.Clock())end end},
 }
 local function tickQuarterSecond()
+    if rosterPending and A.Clock()>=rosterNext then handleRoster()end
     for _,step in ipairs(quarterSteps)do guardedStep(step[1],step[2])end
 end
 
 -- Every 1 s: time-dependent UI state.
+local secondSteps={
+    {"Social",function()if Z.Social and Z.Social.GuildTick then Z.Social.GuildTick()end end},
+    {"UITimed",function()if Z.UI and Z.UI.RefreshTimed then Z.UI.RefreshTimed(A.Clock())end end},
+    {"RaidNight",function()if Z.UI and Z.UI.TickRaidNight then Z.UI.TickRaidNight(A.Clock())end end},
+    {"CrossFaction",function()if Z.CrossFaction then Z.CrossFaction.Tick()end end},
+    {"ChannelBeacon",function()if Z.ChannelBeacon then Z.ChannelBeacon.Tick()end end},
+}
 local function tickSecond()
-    if Z.Social and Z.Social.GuildTick then Z.Social.GuildTick()end
-    if Z.UI and Z.UI.RefreshTimed then Z.UI.RefreshTimed(A.Clock())end
-    if Z.UI and Z.UI.TickRaidNight then pcall(Z.UI.TickRaidNight,A.Clock())end
-    if Z.CrossFaction then pcall(function()Z.CrossFaction.Tick()end)end
-    if Z.ChannelBeacon then pcall(Z.ChannelBeacon.Tick)end
+    for _,step in ipairs(secondSteps)do guardedStep(step[1],step[2])end
 end
 
 -- Every 5 s: identity, location and expiry housekeeping.
+local fiveSecondSteps={
+    {"Identity",function()if Z.RefreshIdentity()then Z.Publish()end end},
+    {"Location",function()Z.RefreshLocation(false)end},
+    {"FinderExpiry",function()if Z.ExpireFinder(A.Now())then Z.Publish()end end},
+    {"PvPHelpExpiry",function()if Z.PvPHelp then Z.PvPHelp.Expire()end end},
+}
 local function tickFiveSeconds()
-    if Z.RefreshIdentity()then Z.Publish()end
-    Z.RefreshLocation(false)
-    if Z.ExpireFinder(A.Now())then Z.Publish()end
-    if Z.PvPHelp then Z.PvPHelp.Expire()end
+    for _,step in ipairs(fiveSecondSteps)do guardedStep(step[1],step[2])end
 end
 
 local startupReported=false

@@ -201,11 +201,6 @@ function W.Capture(text, sender, _, _, _, flag, _, _, _, _, _, guid)
     if id == me or blocked[id] or (peerKey and blocked[peerKey]) or groupKeys()[id] then
         return false
     end
-    -- Messages of the addon itself (cross-faction chat lines) are no requests.
-    local codec = Z.CrossFactionCodec
-    if codec and type(text) == 'string' and (codec.DecodeLine(text) ~= nil or codec.IsLegacyLine(text)) then
-        return false
-    end
     local message = cleanText(text)
     if not message then
         return false

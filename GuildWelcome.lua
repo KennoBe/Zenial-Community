@@ -193,7 +193,7 @@ if type(CreateFrame)=="function"then
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(W.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildWelcome: Tick",W.Tick)end
     end)
 end
 return W

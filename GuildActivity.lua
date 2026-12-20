@@ -33,7 +33,7 @@ local function currentGuild()
 end
 function G.Changed()
     G.rev=G.rev+1
-    local U=Z.UI;if U and U.OnGuildActivityChanged then pcall(U.OnGuildActivityChanged)end
+    local U=Z.UI;if U and U.OnGuildActivityChanged then A.Guard("GuildActivity view: OnGuildActivityChanged",U.OnGuildActivityChanged)end
 end
 function G.Revision()return G.rev+(G.news and G.news.rev or 0)end
 
@@ -214,7 +214,7 @@ local function milestone(g,list,e)
     if count>=G.FIRST_MAX then return end
     g.first[e.v]=e.t
     list[#list+1]={k="S",v=e.v,i=e.i,t=e.t,l=e.t,r=0,rp={},p={},u=false,x=0}
-    if ownReported(e)and Z.GuildChronicle then pcall(Z.GuildChronicle.OnFirstKill,e)end
+    if ownReported(e)and Z.GuildChronicle then A.Guard("GuildChronicle: OnFirstKill",Z.GuildChronicle.OnFirstKill,e)end
 end
 function G.Ingest(g,reporter,ev,now)
     if not G.WINDOW[ev.k]or not reporter or not reporter.key then return nil end
@@ -449,7 +449,7 @@ function G.OnEncounter(event,...)
     local names,unknown,more=G.Participants()
     -- The guild progress counts a kill once for the own character (GuildProgress.lua).
     local function progress(result,raid)
-        if(result=="new"or result=="merged")and Z.GuildProgress then pcall(Z.GuildProgress.OnBoss,raid,#names-1+more)end
+        if(result=="new"or result=="merged")and Z.GuildProgress then A.Guard("GuildProgress: OnBoss",Z.GuildProgress.OnBoss,raid,#names-1+more)end
     end
     if kind=="party"or kind=="raid"then
         if not L.Int(instance,1,G.ID_MAX)then return false end
@@ -466,8 +466,8 @@ end
 function G.OnLevel(level)
     if not A.Safe(level)or not L.Int(level,2,100)or not currentGuild()then return false end
     G.Record("U",level,0,nil,false)
-    if Z.GuildProgress then pcall(Z.GuildProgress.OnLevel,level)end
-    if Z.GuildChronicle then pcall(Z.GuildChronicle.OnLevel,level)end
+    if Z.GuildProgress then A.Guard("GuildProgress: OnLevel",Z.GuildProgress.OnLevel,level)end
+    if Z.GuildChronicle then A.Guard("GuildChronicle: OnLevel",Z.GuildChronicle.OnLevel,level)end
     return true
 end
 -- PLAYER_ENTERING_WORLD (isInitialLogin, isReloadingUi) and ZONE_CHANGED_NEW_AREA: one battleground visit per stay.
@@ -637,7 +637,7 @@ end
 -- A guild change drops the news of the former guild until the new one is read.
 function G.OnGuildNews()
     if not G.ReadNews()then return end
-    local U=Z.UI;if U and U.OnGuildActivityChanged then pcall(U.OnGuildActivityChanged)end
+    local U=Z.UI;if U and U.OnGuildActivityChanged then A.Guard("GuildActivity view: OnGuildActivityChanged",U.OnGuildActivityChanged)end
 end
 
 -- View model ---------------------------------------------------------------------------------------------------------
@@ -723,18 +723,18 @@ if type(CreateFrame)=="function"then
         if event=="CHAT_MSG_ADDON"then
             -- Only a message of our own prefix goes any further (the prefix is checked before anything else is touched).
             local prefix=...
-            if A.Safe(prefix)and prefix==G.PREFIX then pcall(G.OnAddon,...)end
-        elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then pcall(G.OnEncounter,event,...)
-        elseif event=="PLAYER_LEVEL_UP"then pcall(G.OnLevel,(...))
-        elseif event=="GUILD_NEWS_UPDATE"then pcall(G.OnGuildNews)
-        elseif event=="PLAYER_ENTERING_WORLD"then G.Register();local _,reload=...;pcall(G.OnInstance,reload)
-        elseif event=="ZONE_CHANGED_NEW_AREA"then pcall(G.OnInstance,false)end
+            if A.Safe(prefix)and prefix==G.PREFIX then A.Guard("GuildActivity: OnAddon",G.OnAddon,...)end
+        elseif event=="ENCOUNTER_END"or event=="BOSS_KILL"then A.Guard("GuildActivity: OnEncounter",G.OnEncounter,event,...)
+        elseif event=="PLAYER_LEVEL_UP"then A.Guard("GuildActivity: OnLevel",G.OnLevel,(...))
+        elseif event=="GUILD_NEWS_UPDATE"then A.Guard("GuildActivity: OnGuildNews",G.OnGuildNews)
+        elseif event=="PLAYER_ENTERING_WORLD"then G.Register();local _,reload=...;A.Guard("GuildActivity: OnInstance",G.OnInstance,reload)
+        elseif event=="ZONE_CHANGED_NEW_AREA"then A.Guard("GuildActivity: OnInstance",G.OnInstance,false)end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(G.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildActivity: Tick",G.Tick)end
     end)
 end
 return G

@@ -173,7 +173,7 @@ function RR.Demand()
     local first=clock>=demandUntil
     if first then nextScan=0 end
     demandUntil=clock+RR.DEMAND
-    if first then pcall(RR.Scan)end
+    if first then A.Guard("RaidReady: Scan",RR.Scan)end
 end
 local function demanded()return A.Clock()<demandUntil end
 
@@ -360,7 +360,7 @@ function RR.Tick()
     if sendPending then
         if not RR.CanSend()then sendPending=nil elseif RR.Send(sendPending)then sendPending=nil end
     end
-    if demanded()then pcall(RR.Scan)end
+    if demanded()then A.Guard("RaidReady: Scan",RR.Scan)end
 end
 function RR.OnUnitAura(unit)
     if not demanded()or not A.Safe(unit)or type(unit)~="string"then return end
@@ -378,17 +378,17 @@ if type(CreateFrame)=="function"then
         if not Z.db then return end
         if event=="CHAT_MSG_ADDON"then
             local prefix=...
-            if A.Safe(prefix)and prefix==RR.PREFIX then pcall(RR.OnAddon,...)end
-        elseif event=="UNIT_AURA"then pcall(RR.OnUnitAura,...)
-        elseif event=="READY_CHECK"then pcall(RR.OnReadyCheck)
-        elseif event=="UPDATE_INVENTORY_DURABILITY"then pcall(RR.OnDurability)
+            if A.Safe(prefix)and prefix==RR.PREFIX then A.Guard("RaidReady: OnAddon",RR.OnAddon,...)end
+        elseif event=="UNIT_AURA"then A.Guard("RaidReady: OnUnitAura",RR.OnUnitAura,...)
+        elseif event=="READY_CHECK"then A.Guard("RaidReady: OnReadyCheck",RR.OnReadyCheck)
+        elseif event=="UPDATE_INVENTORY_DURABILITY"then A.Guard("RaidReady: OnDurability",RR.OnDurability)
         elseif event=="GROUP_ROSTER_UPDATE"then rosterDirty=true end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(RR.Tick)end
+        if acc>=1 then acc=0;A.Guard("RaidReady: Tick",RR.Tick)end
     end)
 end
 return RR

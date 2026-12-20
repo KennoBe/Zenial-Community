@@ -485,13 +485,13 @@ if type(CreateFrame)=="function"then
     frame:SetScript("OnEvent",function(_,_,...)
         if not Z.db then return end
         local prefix=...
-        if A.Safe(prefix)and prefix==GS.PREFIX then pcall(GS.OnAddon,...)end
+        if A.Safe(prefix)and prefix==GS.PREFIX then A.Guard("GuildSchedule: OnAddon",GS.OnAddon,...)end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(GS.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildSchedule: Tick",GS.Tick)end
     end)
 end
 return GS

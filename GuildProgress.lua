@@ -47,7 +47,7 @@ P.Reset()
 
 local function changed()
     P.rev=P.rev+1
-    local U=Z.UI;if U and U.OnGuildProgressChanged then pcall(U.OnGuildProgressChanged)end
+    local U=Z.UI;if U and U.OnGuildProgressChanged then A.Guard("GuildProgress view: OnGuildProgressChanged",U.OnGuildProgressChanged)end
 end
 local function fullName(v)return L.Text(v,49)and L.Identity(v)and v:find(" ",1,true)and not v:find("[,;:|]")and true or false end
 local function whole(v,min,max)
@@ -205,8 +205,8 @@ local function noticeLevel(g)
     if not before or P.newGuild and(not P.joined or A.Clock()<P.joined+P.HELLO_GAP)then g.level=level;return end
     if not P.joined or A.Clock()<P.joined+120 then return end
     g.level=level
-    local U=Z.UI;if U and U.OnGuildLevelUp then pcall(U.OnGuildLevelUp,level)end
-    if Z.GuildChronicle then pcall(Z.GuildChronicle.OnGuildLevel,level)end
+    local U=Z.UI;if U and U.OnGuildLevelUp then A.Guard("GuildProgress view: OnGuildLevelUp",U.OnGuildLevelUp,level)end
+    if Z.GuildChronicle then A.Guard("GuildChronicle: OnGuildLevel",Z.GuildChronicle.OnGuildLevel,level)end
 end
 -- list = kinds counted at once, xp = experience before the doubling for guild members in the group.
 local function count(list,xp,together)
@@ -574,14 +574,14 @@ if type(CreateFrame)=="function"then
         if not Z.db then return end
         if event=="CHAT_MSG_ADDON"then
             local prefix=...
-            if A.Safe(prefix)and prefix==P.PREFIX then pcall(P.OnAddon,...)end
-        else pcall(P.OnBattlefield)end
+            if A.Safe(prefix)and prefix==P.PREFIX then A.Guard("GuildProgress: OnAddon",P.OnAddon,...)end
+        else A.Guard("GuildProgress: OnBattlefield",P.OnBattlefield)end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(P.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildProgress: Tick",P.Tick)end
     end)
 end
 return P

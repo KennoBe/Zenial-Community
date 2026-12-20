@@ -202,12 +202,12 @@ if type(CreateFrame)=="function"then
     local frame=CreateFrame("Frame");C.frame=frame
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","SPELL_UPDATE_COOLDOWN","BAG_UPDATE_COOLDOWN"})do pcall(frame.RegisterEvent,frame,event)end
     pcall(frame.RegisterUnitEvent or frame.RegisterEvent,frame,"UNIT_SPELLCAST_SUCCEEDED","player")
-    frame:SetScript("OnEvent",function(_,event,...)pcall(C.OnEvent,event,...)end)
+    frame:SetScript("OnEvent",function(_,event,...)A.Guard("GuildCooldowns: OnEvent",C.OnEvent,event,...)end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(C.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildCooldowns: Tick",C.Tick)end
     end)
 end
 return C

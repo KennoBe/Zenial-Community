@@ -265,7 +265,7 @@ local function flush()
     if not GS.notify then return end
     GS.notify=false
     if Z.MarkDirty then Z.MarkDirty("guildRoster")end
-    local U=Z.UI;if U and U.OnGuildStatusChanged then pcall(U.OnGuildStatusChanged)end
+    local U=Z.UI;if U and U.OnGuildStatusChanged then A.Guard("GuildStatus view: OnGuildStatusChanged",U.OnGuildStatusChanged)end
     for _,fn in ipairs(GS.listeners)do pcall(fn)end
 end
 
@@ -749,13 +749,13 @@ if type(CreateFrame)=="function"then
     frame:SetScript("OnEvent",function(_,_,...)
         if not Z.db then return end
         local prefix=...
-        if A.Safe(prefix)and prefix==GS.PREFIX then pcall(GS.OnAddon,...)end
+        if A.Safe(prefix)and prefix==GS.PREFIX then A.Guard("GuildStatus: OnAddon",GS.OnAddon,...)end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(GS.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildStatus: Tick",GS.Tick)end
     end)
 end
 return GS

@@ -8,6 +8,9 @@ if scheduled then Z.ScheduledMesh=M elseif optional then Z.QuestMesh=M else Z.Co
 local function queueData(route,_,payload,private,dedupe,priority,...)
     return B.QueueData(route,protocol,payload,private,dedupe,optional and 5 or priority,...)
 end
+-- Whether the other side exchanges this kind of data at all is settled once per connection. The few bytes go before the
+-- public records: behind them a busy lounge never answered, and the question was repeated without end.
+local function queueGreeting(route,payload,dedupe)return B.QueueData(route,protocol,payload,false,dedupe,90)end
 local PUBLIC=scheduled and{SE=true}or optional and{QH=true}or{P=true,B=true,RX=true,PC=true,PU=true,PX=true,MP=true,PD=true,GN=true,TE=true,TG=true}
 local TRANSIENT={MP=true,PD=true,GN=true,TE=true,TG=true} -- optional short-lived kinds: never inventoried, never durable, own batch frames
 local function enabled()return B.Enabled()and Z.db.autoDiscovery end
@@ -23,6 +26,11 @@ local function recordHash(value)
     -- collision suppressing another origin's state. These are not signatures.
     return string.format("%010d%010d",tonumber(hash(value)),tonumber(hash(value:reverse())))
 end
+-- New names one neighbour may introduce within ten minutes. Contacts, names that already hold a record and members of
+-- the own lounges do not count, so that only invented or unreadable names are slowed down.
+M.NEW_ORIGINS,M.NEW_ORIGIN_WINDOW=300,600
+-- An optional kind that waited this long goes before the more urgent ones (see optionalKind).
+local OPTIONAL_WAIT=30
 local function family(kind)return(kind=="PC"or kind=="PU"or kind=="PX")and"PV"or kind end
 -- Living records one origin may hold per kind. The id of these kinds is free to choose, so without a limit one sender
 -- could fill the store of every participant. Normal use stays far below: PD at most 8 death markers per origin;
@@ -120,10 +128,10 @@ local function persist()
 end
 function M.Initialize()
     if optional and Z.QuestHelper and Z.QuestHelper.quests then Z.QuestHelper.publishedSignature=nil;Z.QuestHelper.nextRefresh=0 end
-    M.records,M.durable,M.index,M.keys,M.pending,M.assemblies,M.byOrigin,M.sync,M.ignored={},{},{},{},{},{},{},{},{}
+    M.records,M.durable,M.index,M.keys,M.pending,M.assemblies,M.byOrigin,M.sync,M.ignored={},{},{},{},{},{},{},{},{};M.intake={}
     M.groupCount,M.refused,M.refusedCount={},{},0
     M.bytes,M.pendingBytes,M.assemblyBytes=0,0,0;M.pendingCount=0;M.nextBatch=A.Clock()+2;M.nextSync=A.Clock()+10;M.nextExpire=0;M.groupTurns={};M.cursors={};M.replay={}
-    M.stats={published=0,received=0,forwarded=0,duplicates=0,rejected=0,dropped=0,reconciled=0}
+    M.stats={published=0,received=0,forwarded=0,duplicates=0,rejected=0,dropped=0,reconciled=0,quota=0}
     M.region=D.Region()
     M.scope=tostring(M.region or 0)..":"..tostring(D.Project()or 0)..":"..tostring(D.OwnWorld())..":"..Z.me.faction
     local raw=not optional and not scheduled and M.region and D.config.stores[M.scope]or nil
@@ -196,7 +204,9 @@ local function enqueue(id,source)
         M.pending[discard]=nil;M.pendingCount=M.pendingCount-1;M.pendingBytes=M.pendingBytes-#lowest.row.wire;M.stats.dropped=M.stats.dropped+1
     end
     if M.pendingCount>=M.MAX_PENDING or M.pendingBytes+#row.wire>M.MAX_PENDING_BYTES then M.stats.dropped=M.stats.dropped+1;return false end
-    M.pending[id]={row=row,source=source,sent={},parts={},priority=priority};M.pendingCount=M.pendingCount+1;M.pendingBytes=M.pendingBytes+#row.wire;return true
+    -- The waiting time goes on when a newer version replaces one that nobody got yet.
+    local waiting=old and next(old.sent)==nil and old.queuedAt or A.Clock()
+    M.pending[id]={row=row,source=source,sent={},parts={},priority=priority,queuedAt=waiting};M.pendingCount=M.pendingCount+1;M.pendingBytes=M.pendingBytes+#row.wire;return true
 end
 local function removePending(id)
     local p=M.pending[id];if p then M.pendingBytes=M.pendingBytes-#p.row.wire;M.pendingCount=M.pendingCount-1;M.pending[id]=nil end
@@ -233,11 +243,21 @@ function M.Accept(row,source,own)
     local key=L.ScopeKey(row.origin,Z.me.realm,Z.me.faction)
     if key==Z.me.key and not own then return false end
     if key and Z.db.blocked[key]then if L.Count(M.ignored)<M.MAX_RECORDS then M.ignored[recordHash(token(row))]=key end;return false end
+    local intake
+    if not own and source and not optional and not scheduled and not M.byOrigin[L.Identity(row.origin)]and not(key and Z.db.contacts[key])and not D.Knows(row.origin)then
+        local clock=A.Clock();intake=M.intake[source]
+        if not intake or clock-intake.at>=M.NEW_ORIGIN_WINDOW then intake={at=clock,count=0};M.intake[source]=intake end
+        if intake.count>=M.NEW_ORIGINS then M.stats.quota=M.stats.quota+1;return false,"quota"end
+    end
     local id=token(row);local old=M.records[id]
     -- A stored record that has outlived its lifetime no longer outranks a valid one: it only waits for the next
     -- prune. (Needed when confirmed participants carry on a scheduled event after its organizer's last own
     -- announcement has run out; their records rank below every real session of the organizer.)
-    if not newer(row,old)and not(old and A.Now()-old.at>lifetime(old))then M.stats.duplicates=M.stats.duplicates+1;return true end
+    if not newer(row,old)and not(old and A.Now()-old.at>lifetime(old))then
+        -- A neighbour that hands in the waiting version itself does not need it any more.
+        local p=source and M.pending[id];if p and p.row.session==row.session and p.row.seq==row.seq then p.sent[source]=true end
+        M.stats.duplicates=M.stats.duplicates+1;return true
+    end
     local limit=not old and(not own or row.kind=="PD")and ORIGIN_LIMIT[family(row.kind)]
     if limit then
         local live,now,kind=0,A.Now(),family(row.kind)
@@ -256,6 +276,7 @@ function M.Accept(row,source,own)
         if not(SOFT[row.kind]and(not peer or not peer.cap30 or not Z.Network3.IsOnline(key)))then M.stats.rejected=M.stats.rejected+1;return false end
     end
     if not old then
+        if intake then intake.count=intake.count+1 end
         M.keys[#M.keys+1]=id;local h=recordHash(id);M.index[h]=M.index[h]or{};M.index[h][id]=true
         local origin=L.Identity(row.origin);M.byOrigin[origin]=M.byOrigin[origin]or{};M.byOrigin[origin][id]=true
         if group then M.groupCount[group]=(M.groupCount[group]or 0)+1 end
@@ -294,18 +315,18 @@ function M.Publish(kind,wire)
     end
     if M.Accept(row,nil,true)then M.stats.published=M.stats.published+1;return"mesh."..row.seq end
 end
--- (Re)starts the direct PD delivery for one neighbour; any earlier state of that route is replaced.
+-- (Re)starts the direct delivery of death markers and the newest positions for one neighbour; any earlier state of that route is replaced.
 function M.ReplayTo(route)
     if M.replay and route and route.transport=="BNET"then M.replay[route.target]={due=A.Clock()+3,round=1}end
 end
 function M.OnConnected(route)
     if not enabled()then return end
     if scheduled then
-        if route.transport=="BNET"then queueData(route,protocol,"H1",false,"scheduled-hello:"..route.target,5)end
+        if route.transport=="BNET"then queueGreeting(route,"H1","scheduled-hello:"..route.target)end
         return
     end
     if optional then
-        if route.transport=="BNET"then queueData(route,protocol,"H1",false,"quest-hello:"..route.target,5)end
+        if route.transport=="BNET"then queueGreeting(route,"H1","quest-hello:"..route.target)end
         return
     end
     M.ReplayTo(route)
@@ -332,9 +353,13 @@ local function unbatch(payload)
     end
     return frames
 end
+-- The same page is asked for again after 8, 16, 32 and 64 seconds, then no more: the regular inventory covers the rest.
+local SYNC_TRIES=5
 function M.RequestSync(route,cursor)
+    local old=M.sync[route.target];local tries=old and old.cursor==cursor and not old.missing and old.tries+1 or 1
+    if tries>SYNC_TRIES then M.sync[route.target]=nil;return false end
     if not queueData(route,protocol,batch({Z.Network3.Pack({"S",cursor})}),false,"pull:"..route.target,12)then return false end
-    M.sync[route.target]={cursor=cursor,at=A.Clock()};return true
+    M.sync[route.target]={cursor=cursor,at=A.Clock(),tries=tries};return true
 end
 local function haveVersion(h,version)
     if M.ignored[h]then if Z.db.blocked[M.ignored[h]]then return true else M.ignored[h]=nil end end
@@ -367,14 +392,14 @@ function M.Receive(route,payload)
     if not enabled()or route.transport~="BNET"or type(payload)~="string"or#payload>3796 then return false end
     if scheduled and(payload=="H1"or payload=="A1")then
         local first=not route.scheduledGroups;route.scheduledGroups=true;M.poolUntil=0
-        if payload=="H1"then queueData(route,protocol,"A1",false,"scheduled-ack:"..route.target,5)end
+        if payload=="H1"then queueGreeting(route,"A1","scheduled-ack:"..route.target)end
         if first then if L.Count(M.sync)<4 then M.RequestSync(route,1)end;if Z.ScheduledGroups then Z.ScheduledGroups.OnPeerOnline(route.name,route.session,true)end end
         return true
     end
     if scheduled and not route.scheduledGroups then return false end
     if optional and(payload=="H1"or payload=="A1")then
         local first=not route.questHelper;route.questHelper=true;M.poolUntil=0
-        if payload=="H1"then queueData(route,protocol,"A1",false,"quest-ack:"..route.target,5)end
+        if payload=="H1"then queueGreeting(route,"A1","quest-ack:"..route.target)end
         if first and L.Count(M.sync)<4 then M.RequestSync(route,1)end
         return true
     end
@@ -415,16 +440,17 @@ function M.Receive(route,payload)
             local complete=true;for i=1,total do if not p.chunks[i]then complete=false;break end end
             if complete then
                 M.assemblies[assemblyKey]=nil;M.assemblyBytes=M.assemblyBytes-p.size;row.wire=table.concat(p.chunks)
-                local accepted=M.Accept(row,route.target,false)
+                local accepted,reason=M.Accept(row,route.target,false)
                 -- A record refused here counts as dealt with for the running comparison, or it would be requested again forever.
                 if not accepted then
                     local h=recordHash(token(row));for _,s in pairs(M.sync)do if s.missing then s.missing[h]=nil end end
                     -- Remember the refused version (at most 1024, for the lifetime of the record).
                     local now=A.Now();local at=L.Int(row.at,1,now)and row.at or now
+                    local untilAt=reason=="quota"and now+60 or at+lifetime(row) -- a name over the limit may try again soon
                     if not M.refused[h]and M.refusedCount>=1024 then for k,v in pairs(M.refused)do if now>=v.untilAt then M.refused[k]=nil;M.refusedCount=M.refusedCount-1 end end end
                     if M.refused[h]or M.refusedCount<1024 then
                         if not M.refused[h]then M.refusedCount=M.refusedCount+1 end
-                        M.refused[h]={session=row.session,seq=row.seq,at=at,untilAt=at+lifetime(row)}
+                        M.refused[h]={session=row.session,seq=row.seq,at=at,untilAt=untilAt}
                     end
                 end
                 if accepted and row.kind=="P"then
@@ -468,19 +494,26 @@ function M.Receive(route,payload)
     end
     return true
 end
-local function flush(group,list)
-    if#list==0 then return end
-    M.groupTurns[group]=(M.groupTurns[group]or 0)+1;local route=list[(M.groupTurns[group]-1)%#list+1];local frames,selected,size={},{},0
-    local ordered={};for id,p in pairs(M.pending)do ordered[#ordered+1]={id=id,p=p}end
-    table.sort(ordered,function(a,b)return a.p.priority>b.p.priority or a.p.priority==b.p.priority and a.p.row.at<b.p.row.at end)
-    local priority=10;local optionalBatch
-    -- Older clients reject unknown records and stop reading their frame. Keep
-    -- optional positions in separate frames, outside their inventory sync too.
+-- The optional kind whose turn it is for this neighbour: the most urgent one, unless another kind waited too long.
+local function optionalKind(ordered,route)
+    local kind,oldest;local clock=A.Clock()
+    for _,entry in ipairs(ordered)do local p=entry.p
+        if TRANSIENT[p.row.kind]and p.source~=route.target and not p.sent[route.target]then
+            kind=kind or p.row.kind
+            if clock-p.queuedAt>=OPTIONAL_WAIT and(not oldest or p.queuedAt<oldest.queuedAt)then oldest=p end
+        end
+    end
+    return oldest and oldest.row.kind or kind
+end
+-- One batch of waiting records for one neighbour. optionalBatch: "" for the established records, else one optional kind.
+-- Space left beside the established records is filled with positions, which every version with this mesh can read.
+local function sendBatch(route,ordered,optionalBatch)
+    local frames,selected,size={},{},0;local priority=10
     for _,entry in ipairs(ordered)do local id,p=entry.id,entry.p
-        local optional=TRANSIENT[p.row.kind]and p.row.kind or""
-        if p.source~=route.target and not p.sent[route.target]and(optionalBatch==nil or optionalBatch==optional)then
+        local kind=TRANSIENT[p.row.kind]and p.row.kind or""
+        if(kind==optionalBatch or kind=="MP"and optionalBatch==""and#frames>0)and p.source~=route.target and not p.sent[route.target]then
             local part=(p.parts[route.target]or 0)+1;p.frames=p.frames or{};local frame=p.frames[part]or recordFrame(p.row,part);p.frames[part]=frame;local bytes=#frame+#tostring(#frame)+1
-            if size+bytes<=3700 then optionalBatch=optional;frames[#frames+1]=frame;selected[#selected+1]={id=id,p=p,part=part};size=size+bytes;priority=math.max(priority,p.priority)end
+            if size+bytes<=3700 then frames[#frames+1]=frame;selected[#selected+1]={id=id,p=p,part=part};size=size+bytes;priority=math.max(priority,p.priority)end
             if#frames>=24 then break end
         end
     end
@@ -496,6 +529,18 @@ local function flush(group,list)
     if#frames==0 or not queueData(route,protocol,batch(frames),false,nil,priority,result)then return end
     M.stats.forwarded=M.stats.forwarded+#frames
     for _,entry in ipairs(selected)do local p=entry.p;p.parts[route.target]=entry.part;if entry.part>=math.ceil(#p.row.wire/M.CHUNK)then p.sent[route.target]=true end end
+end
+local function flush(group,list)
+    if#list==0 then return end
+    M.groupTurns[group]=(M.groupTurns[group]or 0)+1;local route=list[(M.groupTurns[group]-1)%#list+1]
+    local ordered={};for id,p in pairs(M.pending)do ordered[#ordered+1]={id=id,p=p}end
+    table.sort(ordered,function(a,b)return a.p.priority>b.p.priority or a.p.priority==b.p.priority and a.p.row.at<b.p.row.at end)
+    sendBatch(route,ordered,"")
+    -- Older clients reject unknown records and stop reading their frame. Optional kinds therefore travel in frames of
+    -- their own (positions also in free space above), outside the inventory sync too. They get one batch in every turn:
+    -- behind the presence of a lounge with a hundred members online they were never sent (measured 2026-12-20).
+    local kind=not optional and not scheduled and optionalKind(ordered,route)
+    if kind then sendBatch(route,ordered,kind)end
 end
 function M.Tick()
     local region=D.Region()
@@ -514,12 +559,13 @@ function M.Tick()
             for h,version in pairs(s.missing or{})do if not haveVersion(h,version)then complete=false;break end end
             if complete then
                 if s.next==0 then M.sync[id]=nil else M.RequestSync(route,s.next)end
-            elseif clock-s.at>=8 then M.RequestSync(route,s.cursor)end
+            elseif clock-s.at>=8*2^((s.tries or 1)-1)then M.RequestSync(route,s.cursor)end
         end
     end
     if clock>=M.nextExpire then
         M.nextExpire=clock+10
         for id,p in pairs(M.assemblies)do if clock-p.at>45 then M.assemblies[id]=nil;M.assemblyBytes=M.assemblyBytes-p.size end end
+        for id,row in pairs(M.intake)do if clock-row.at>=M.NEW_ORIGIN_WINDOW then M.intake[id]=nil end end
         local now=A.Now();compact(function(_,row)return now-row.at>lifetime(row)end)
     end
     -- Late join: PD markers are never inventoried (older clients cannot read them). Each (re)connected neighbour instead gets the
@@ -546,6 +592,18 @@ function M.Tick()
                     end
                 end
                 send()
+                if r.round==1 then
+                    -- One batch with the newest positions: short-lived kinds are not part of the inventory, and the next
+                    -- position of a member comes only after one to two minutes.
+                    local newest={};for _,row in pairs(M.records)do if row.kind=="MP"and now-row.at<=lifetime(row)then newest[#newest+1]=row end end
+                    table.sort(newest,function(x,y)if x.at~=y.at then return x.at>y.at end;return x.origin<y.origin end)
+                    for i=1,math.min(#newest,24)do
+                        local frame=recordFrame(newest[i],1);local bytes=#frame+#tostring(#frame)+1
+                        if size+bytes>3700 then break end
+                        frames[#frames+1]=frame;size=size+bytes
+                    end
+                    if#frames>0 then queueData(route,protocol,batch(frames),false,"mp-replay:"..target,15)end
+                end
                 if r.round>=2 then M.replay[target]=nil else r.round=r.round+1;r.due=clock+12 end
             end
         end end

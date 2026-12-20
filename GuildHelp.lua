@@ -461,7 +461,7 @@ local function help(c,seekerID,seekerName,nonce)
         if met and A.Now()-met.at<=H.MET_TTL then
             if c.daily[seekerID]~=today()then
                 c.daily[seekerID]=today()
-                local P=Z.GuildProgress;if P and P.OnHelp then pcall(P.OnHelp)end
+                local P=Z.GuildProgress;if P and P.OnHelp then A.Guard("GuildHelp: OnHelp",P.OnHelp)end
             end
             local U=Z.UI;if U and U.GuildHelpCard then H.pendingCards[#H.pendingCards+1]={kind="thanks",name=seekerName}end
         end
@@ -517,11 +517,11 @@ local function expire(c)
 end
 local function showCards()
     local U=Z.UI;if not(U and U.GuildHelpCard)then H.pendingCards={};return end
-    if U.GuildHelpCardsTick then pcall(U.GuildHelpCardsTick)end
+    if U.GuildHelpCardsTick then A.Guard("GuildHelp view: GuildHelpCardsTick",U.GuildHelpCardsTick)end
     local list=H.pendingCards;if#list==0 then return end
     if A.Call(InCombatLockdown)==true then return end
     H.pendingCards={}
-    for _,card in ipairs(list)do pcall(U.GuildHelpCard,card)end
+    for _,card in ipairs(list)do A.Guard("GuildHelp view: GuildHelpCard",U.GuildHelpCard,card)end
 end
 function H.Tick()
     local G=Z.GuildActivity;if not Z.db or not G then return false end
@@ -532,7 +532,7 @@ function H.Tick()
     end
     if H.uiDirty and clock>=H.uiAt then
         H.uiDirty,H.uiAt=false,clock+H.UI_GAP
-        local U=Z.UI;if U and U.OnGuildHelpChanged then pcall(U.OnGuildHelpChanged)end
+        local U=Z.UI;if U and U.OnGuildHelpChanged then A.Guard("GuildHelp view: OnGuildHelpChanged",U.OnGuildHelpChanged)end
     end
     showCards()
     if not G.CanShare()or not H.Register()then return false end
@@ -871,7 +871,7 @@ function H.OpenOrder(craftID,helperID)
         recipe={id=craft.recipe,itemID=craft.item,name=(D.RecipeName(craft.recipe,craft.item,nil)),itemName=type(item)=="table"and type(item.name)=="string"and item.name or"",profession="",materials=""}
     end
     local peer=contact and Z.db.peers[contact]
-    if U and U.Create then pcall(U.Create)end
+    if U and U.Create then A.Guard("GuildHelp view: Create",U.Create)end
     if contact and recipe and L.ValidRecipe(recipe)and peer and peer.cap30 and Z.IsOnline(contact)and U and U.OpenCraftOrderForm then
         if U.frame and not U.frame:IsShown()then U.frame:Show()end
         if U.Navigate then U.Navigate("craft","search")end
@@ -895,13 +895,13 @@ if type(CreateFrame)=="function"then
         if not Z.db then return end
         if event=="GROUP_ROSTER_UPDATE"then H.groupDirty=true;return end
         local prefix=...
-        if A.Safe(prefix)and prefix==H.PREFIX then pcall(H.OnAddon,...)end
+        if A.Safe(prefix)and prefix==H.PREFIX then A.Guard("GuildHelp: OnAddon",H.OnAddon,...)end
     end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(H.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildHelp: Tick",H.Tick)end
     end)
 end
 return H

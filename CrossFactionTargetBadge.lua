@@ -70,9 +70,6 @@ end
 function T.TooltipLines(status,now)
     local lines={Z.T('ZENIAL Community detected')}
     if type(status)~='table'then return lines end
-    if status.xfChat==true and type(status.proto)=='number'then
-        lines[#lines+1]=Z.T('Cross-faction chat: supported (protocol %d)',status.proto)
-    end
     if status.verified==false then
         lines[#lines+1]=Z.T('Not confirmed in this session yet')
     elseif CONTACT_SOURCES[status.source]and type(status.lastSeen)=='number'and type(now)=='number'then

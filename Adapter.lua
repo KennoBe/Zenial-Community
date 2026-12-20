@@ -10,6 +10,22 @@ function A.Safe(...)
     end
     return true
 end
+-- A call into a module that must not stop its caller. The first error of each name goes to the diagnosis and to the
+-- error handler of the client once, so that it is not lost. Returns whether the call went through.
+local faults={}
+function A.ReportFault(name,err)
+    if faults[name]then return end
+    faults[name]=true
+    local Z=ZenialCommunity
+    if Z.Diagnostics then pcall(Z.Diagnostics.Record,"tick:error",name,tostring(err):sub(1,160))end
+    local handler=type(geterrorhandler)=="function"and geterrorhandler()
+    if type(handler)=="function"then pcall(handler,"ZENIAL Community, "..name..": "..tostring(err))end
+end
+function A.Guard(name,fn,...)
+    local ok,err=pcall(fn,...)
+    if not ok then A.ReportFault(name,err)end
+    return ok
+end
 -- Battle.net game account data as a plain table. Since Forever 1.60.1 Live-Update 2 some fields (realm name and ID,
 -- the appear-offline flag) raise an error when they are read. Every field is read on its own; an unreadable or
 -- secret one becomes nil, so no caller can fail on a field the client withholds.
@@ -403,11 +419,18 @@ function A.GroupState()
     return {total=math.max(1,total),tank=counts.TANK,healer=counts.HEALER,dd=counts.DAMAGER,canInvite=A.Call(UnitIsGroupLeader,"player")==true or total==0}
 end
 function A.GroupRoles() local s=A.GroupState(); local out={}; if s.tank>0 then out[#out+1]="TANK="..s.tank end; if s.healer>0 then out[#out+1]="HEALER="..s.healer end; if s.dd>0 then out[#out+1]="DAMAGER="..s.dd end; return #out>0 and table.concat(out,";") or (s.total>1 and "UNASSIGNED" or "SOLO") end
-function A.GroupMembers()
+-- While one roster change is handled, all readers share one look at the group (see Main.lua).
+local sharing,sharedMembers=false,nil
+function A.ShareGroupMembers(on)sharing,sharedMembers=on==true,nil end
+local function readGroupMembers()
     local out={};local total=A.Call(GetNumGroupMembers)or 0;if total<2 then return out end;local units={}
     if A.Call(IsInRaid)==true then for i=1,total do units[#units+1]="raid"..i end else for i=1,total-1 do units[#units+1]="party"..i end end
     for _,unit in ipairs(units)do local key,full,realm=A.UnitIdentity(unit);if key then local faction=A.Call(UnitFactionGroup,unit)or(ZenialCommunity.me and ZenialCommunity.me.faction);out[L.ScopeKey(full,realm,faction)or key]=full end end
     return out
+end
+function A.GroupMembers()
+    if not sharing then return readGroupMembers()end
+    sharedMembers=sharedMembers or readGroupMembers();return sharedMembers
 end
 function A.Invite(target)
     if not L.Text(target,113) then return false,"Ungültiger Charakter." end

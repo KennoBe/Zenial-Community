@@ -94,7 +94,7 @@ function U.CreateSettings(helpers)
         U.frame:SetPoint('CENTER')
     end)
 
-    -- Cross-faction: account-wide switches (ZenialCommunityDB.crossFaction), appended below the appearance group.
+    -- Icons for detected ZENIAL players: account-wide switches (ZenialCommunityDB.crossFaction), below the appearance group.
     -- Without Z.CrossFaction the section is simply absent.
     if Z.CrossFaction then
         local function note(text, y)
@@ -121,28 +121,18 @@ function U.CreateSettings(helpers)
             U.crossFactionOptions[name] = control
             return control
         end
-        heading(U.profileDisplayFrame, 'Cross-faction', 16, -128, 400)
-        option('enabled', 'Enable cross-faction chat (/z, /zy)', -148)
-        note('Messages sent with /z are visible to everyone nearby as coded words. Only players with ZENIAL Community can read them.', -176)
-        option('chatIcons', 'Show ZENIAL icons in chat', -208)
-        option('targetIcon', 'Show ZENIAL icon on target', -236)
-        note('No icon does not mean a player has no ZENIAL addon. It only means no signal has been received yet.', -264)
-        -- Only offered once the Battle.net signal is released; evaluated whenever the view is shown.
-        option('bnetDiscovery', 'Detect ZENIAL players through Battle.net', -296)
+        heading(U.profileDisplayFrame, 'ZENIAL players', 16, -128, 400)
+        option('chatIcons', 'Show ZENIAL icons in chat', -148)
+        option('targetIcon', 'Show ZENIAL icon on target', -176)
+        note('No icon does not mean a player has no ZENIAL addon. It only means no signal has been received yet.', -204)
         function U.RefreshCrossFactionSettings()
             local XF = Z.CrossFaction
             if not (XF and XF.Settings) then
                 return
             end
             local values = XF.Settings()
-            local presence = Z.CrossFactionPresence
-            local unlocked = type(presence) == 'table' and presence.BNET_UNLOCKED == true
             for name, control in pairs(U.crossFactionOptions) do
                 control:SetChecked(values[name] == true)
-                if name == 'bnetDiscovery' then
-                    control:SetShown(unlocked)
-                    control.text:SetShown(unlocked)
-                end
             end
         end
         U.profileDisplayFrame:HookScript('OnShow', U.RefreshCrossFactionSettings)

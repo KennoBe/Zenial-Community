@@ -442,12 +442,12 @@ end
 if type(CreateFrame)=="function"then
     local frame=CreateFrame("Frame");R.frame=frame
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","QUEST_TURNED_IN","UPDATE_FACTION"})do pcall(frame.RegisterEvent,frame,event)end
-    frame:SetScript("OnEvent",function(_,event)pcall(R.OnEvent,event)end)
+    frame:SetScript("OnEvent",function(_,event)A.Guard("GuildAttune: OnEvent",R.OnEvent,event)end)
     local acc=0
     frame:SetScript("OnUpdate",function(_,dt)
         if type(dt)~="number"or not Z.db then return end
         acc=acc+dt
-        if acc>=1 then acc=0;pcall(R.Tick)end
+        if acc>=1 then acc=0;A.Guard("GuildAttune: Tick",R.Tick)end
     end)
 end
 return R
