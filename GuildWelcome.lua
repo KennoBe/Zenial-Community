@@ -1,6 +1,6 @@
 -- Guild welcome: a card for members who joined the own guild. After every change of the complete guild list it compares
 -- the members with the ones known per guild (ZenialCommunityDB.guildWelcome). The first run only remembers, an
--- incomplete list changes nothing, members who left are forgotten, the own character never counts. A member is known by
+-- incomplete list changes nothing, members who left are forgotten, own characters are remembered but never shown. A member is known by
 -- the GUID of the roster (without one by the identity); a member that only gained its GUID or got a new name is not new.
 -- The cards wait for the end of combat and for the first seconds after the login. The click on a card sends the greeting
 -- to the guild chat (A.SendGuild); when the game refuses, the guild chat opens with it (ZENIAL Chat or the own box) and
@@ -62,13 +62,19 @@ function W.Update()
     local g,key=guild(info.guild);if not g then return false end
     W.seenRev,W.seenGuild=info.revision,info.guild
     if W.key~=key then W.key,W.pending=key,{}end
+    -- Own characters (the current one and every one of the account Community knows) are remembered like any member but
+    -- never get a card: else the character just logged out of came up as new on the next one (his report, 2026-12-20).
     local me=L.Identity(Z.me and Z.me.target);local myGuid=A.Call(UnitGUID,"player")
+    local own={};if me then own[me]=true end
+    for _,c in pairs(Z.account and type(Z.account.characters)=="table"and Z.account.characters or{})do
+        local id=type(c)=="table"and L.Identity(c.target);if id then own[id]=true end
+    end
     local present,order={},{}
     for _,m in ipairs(info.members)do
         local id=m.id or(L.Identity(m.name))
         local ident=m.guid or id
-        if ident and id and id~=me and not(m.guid and m.guid==myGuid)and not present[ident]then
-            present[ident]=id;order[#order+1]={key=ident,id=id,member=m}
+        if ident and id and not present[ident]then
+            present[ident]=id;order[#order+1]={key=ident,id=id,member=m,own=own[id]==true or(m.guid~=nil and m.guid==myGuid)}
         end
     end
     local byId={};for k,id in pairs(g.m)do byId[id]=k end
@@ -79,7 +85,7 @@ function W.Update()
         if not was then
             local old=byId[row.id]
             -- Only the kind of the identification changed (identity to GUID or back): the same member.
-            if old and old~=row.key and not present[old]then was=true else queue[#queue+1]=row end
+            if old and old~=row.key and not present[old]then was=true elseif not row.own then queue[#queue+1]=row end
         end
         if count<W.MEMBER_MAX then fresh[row.key]=row.id;count=count+1 end
     end
