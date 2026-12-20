@@ -539,6 +539,20 @@ function A.Whisper(target,text)
     local ok,opened=pcall(box.Open,target,text)
     return ok and opened==true
 end
+-- text (optional): put into ZENIAL Chat's guild conversation or ZENIAL's own box for the guild chat. Nothing is sent; the
+-- player presses Enter. The game blocked a greeting sent straight from a click on a card (2026-12-20).
+function A.GuildChat(text)
+    if text~=nil and not(A.Safe(text)and L.Text(text,255))then text=nil end
+    local chat=_G.ZenialChat
+    if type(chat)=="table"and type(chat.OpenGuild)=="function"then
+        local ok,inChat=pcall(chat.OpenGuild,text)
+        if ok and inChat==true then return true end
+    end
+    local box=Z.WhisperBox
+    if type(box)~="table"or type(box.OpenGuild)~="function"then return false end
+    local ok,opened=pcall(box.OpenGuild,text)
+    return ok and opened==true
+end
 function A.PlayApplicationSound()
     local id=SOUNDKIT and (SOUNDKIT.TELL_MESSAGE or SOUNDKIT.READY_CHECK)
     if not id or not C_Sound or type(C_Sound.PlaySound)~="function" then return false end

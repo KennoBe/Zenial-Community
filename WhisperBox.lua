@@ -1,5 +1,6 @@
 -- ZENIAL's own whisper box. Every whisper button of Community opens it (Adapter A.Whisper); the player sends with
--- Enter or the button. Blizzard's chat line is never written from here.
+-- Enter or the button. Blizzard's chat line is never written from here. The same box writes to the guild chat
+-- (Adapter A.GuildChat, guild welcome): the game blocked a greeting sent straight from a card click (2026-12-20).
 --
 -- Why not the chat line: chat type, recipient and sticky type of the chat line are frame attributes
 -- (ChatFrameEditBox.lua). A value an addon writes there stays tainted, Blizzard copies it into the sticky type and
@@ -33,6 +34,7 @@ local function status(text, colorKey)
     if text and Z.Theme and Z.Theme.Font then Z.Theme.Font(f.status, 'caption', colorKey or 'dim') end
 end
 local function lockedHint()
+    if B.kind == 'GUILD' then status(tr('The game blocks addon messages here, type /g in the chat.'), 'warning');return end
     status(tr('The game blocks addon whispers here, type /w %s in the chat.', B.target or ''), 'warning')
 end
 
@@ -74,14 +76,13 @@ local function build()
     return f
 end
 
--- Opens the box for target with text in it. Nothing is sent. Returns true when the box is shown.
-function B.Open(target, text)
-    if not A.Safe(target) or not L.Identity(target) then return false end
+-- Shows the box with title and text. Nothing is sent.
+local function show(kind, target, title, text)
     if text ~= nil and not (A.Safe(text) and L.Text(text, B.MAX)) then text = nil end
     local f = build()
     if not f then return false end
-    B.target = target
-    f.title:SetText(tr('Whisper · %s', target))
+    B.kind, B.target = kind, target
+    f.title:SetText(title)
     f.edit:SetText(text or '')
     status('')
     if B.Locked() then lockedHint() end
@@ -93,6 +94,16 @@ function B.Open(target, text)
     if current == nil or current == f.edit then f.edit:SetFocus() end
     return true
 end
+-- Opens the box for target with text in it. Nothing is sent. Returns true when the box is shown.
+function B.Open(target, text)
+    if not A.Safe(target) or not L.Identity(target) then return false end
+    return show('WHISPER', target, tr('Whisper · %s', target), text)
+end
+-- Opens the box for the own guild chat with text in it. Nothing is sent. Returns true when the box is shown.
+function B.OpenGuild(text)
+    if not A.Call(IsInGuild) then return false end
+    return show('GUILD', nil, tr('Guild chat'), text)
+end
 
 function B.Close()
     local f = B.frame
@@ -100,14 +111,14 @@ function B.Close()
     f.edit:ClearFocus()
     f.edit:SetText('')
     f:Hide()
-    B.target = nil
+    B.target, B.kind = nil, nil
 end
 
--- Sends the text of the box as a whisper. Only from the player's Enter or click. The box closes after sending;
--- a refused send keeps the box and the text.
+-- Sends the text of the box as a whisper or to the guild chat. Only from the player's Enter or click. The box closes
+-- after sending; a refused send keeps the box and the text.
 function B.Send()
-    local f, target = B.frame, B.target
-    if not f or not f:IsShown() or not target then return false end
+    local f, target, guild = B.frame, B.target, B.kind == 'GUILD'
+    if not f or not f:IsShown() or not (target or guild) then return false end
     local text = f.edit:GetText()
     if not A.Safe(text) or type(text) ~= 'string' then return false end
     text = text:match('^%s*(.-)%s*$') or ''
@@ -115,13 +126,14 @@ function B.Send()
     if B.Locked() then lockedHint(); return false end
     local api = C_ChatInfo
     local send = type(api) == 'table' and api.SendChatMessage or SendChatMessage
-    if type(send) ~= 'function' then status(tr('The whisper could not be sent.'), 'dangerText'); return false end
+    if type(send) ~= 'function' then status(tr(guild and 'The message could not be sent.' or 'The whisper could not be sent.'), 'dangerText'); return false end
     B.blocked = false
     B.sending = true
-    local ok = pcall(send, text, 'WHISPER', nil, target)
+    local ok
+    if guild then ok = pcall(send, text, 'GUILD') else ok = pcall(send, text, 'WHISPER', nil, target) end
     B.sending = false
     if B.blocked then lockedHint(); return false end
-    if not ok then status(tr('The whisper could not be sent.'), 'dangerText'); return false end
+    if not ok then status(tr(guild and 'The message could not be sent.' or 'The whisper could not be sent.'), 'dangerText'); return false end
     B.Close()
     return true
 end
