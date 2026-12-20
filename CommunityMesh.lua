@@ -130,7 +130,7 @@ function M.Initialize()
     if optional and Z.QuestHelper and Z.QuestHelper.quests then Z.QuestHelper.publishedSignature=nil;Z.QuestHelper.nextRefresh=0 end
     M.records,M.durable,M.index,M.keys,M.pending,M.assemblies,M.byOrigin,M.sync,M.ignored={},{},{},{},{},{},{},{},{};M.intake={}
     M.groupCount,M.refused,M.refusedCount,M.want,M.wantAt,M.nextWant={},{},0,{},{},0
-    M.bytes,M.pendingBytes,M.assemblyBytes=0,0,0;M.pendingCount=0;M.nextBatch=A.Clock()+2;M.nextSync=A.Clock()+10;M.nextExpire=0;M.groupTurns={};M.cursors={};M.replay={}
+    M.bytes,M.pendingBytes,M.assemblyBytes=0,0,0;M.pendingCount=0;M.nextBatch=A.Clock()+2;M.nextSync=A.Clock()+10;M.nextExpire=0;M.groupTurns={};M.cursors={};M.replay={};M.replies={};M.presenceGen=(M.presenceGen or 0)+1;if M.presenceDirty then M.presenceDirty={}end
     M.stats={published=0,received=0,forwarded=0,duplicates=0,rejected=0,dropped=0,reconciled=0,quota=0,short=0}
     M.region=D.Region()
     M.scope=tostring(M.region or 0)..":"..tostring(D.Project()or 0)..":"..tostring(D.OwnWorld())..":"..Z.me.faction
@@ -247,10 +247,15 @@ end
 -- Removes one record from every structure that references it (except M.keys).
 local function drop(id,row)
     M.records[id]=nil;M.durable[id]=nil;M.bytes=M.bytes-#row.wire;removePending(id)
+    if row.kind=="P"and M.presenceDirty then M.presenceDirty[id]=true end
     local g=KIND_GROUP[row.kind];if g and M.groupCount[g]then M.groupCount[g]=math.max(0,M.groupCount[g]-1)end
     local h=recordHash(id);local set=M.index[h];if set then set[id]=nil;if not next(set)then M.index[h]=nil end end
     local origin=L.Identity(row.origin);set=M.byOrigin[origin];if set then set[id]=nil;if not next(set)then M.byOrigin[origin]=nil end end
 end
+-- The local network keeps a prepared list of the presences (LocalNetwork buildOffer). It sets M.presenceDirty to a table and
+-- takes the ids of changed presences from it; after anything else than Accept or drop touched M.records (reset, a test
+-- writing rows directly) it calls for a new list with M.InvalidatePresence.
+function M.InvalidatePresence()M.presenceGen=(M.presenceGen or 0)+1 end
 -- Single ordered pass with a write pointer; table.remove per hit is quadratic.
 local function compact(remove)
     local keys,w=M.keys or{},0
@@ -315,6 +320,7 @@ function M.Accept(row,source,own)
         if group then M.groupCount[group]=(M.groupCount[group]or 0)+1 end
     end
     M.records[id]=row;M.bytes=M.bytes-(old and#old.wire or 0)+#row.wire;M.durable[id]=durable(row)and row or nil
+    if row.kind=="P"and M.presenceDirty then M.presenceDirty[id]=true end
     if not own then if TRANSIENT[row.kind]then apply(row)end;M.stats.received=M.stats.received+1 end
     enqueue(id,source,old~=nil and old.session==row.session and old.wire==row.wire);persist();return true
 end
@@ -402,24 +408,54 @@ local function haveVersion(h,version)
     if refused then if A.Now()>=refused.untilAt then M.refused[h]=nil;M.refusedCount=M.refusedCount-1 elseif not newer(version,refused)then return true end end
     return false
 end
+-- One open answer per neighbour (M.replies): a new request replaces it. At most two batches of it wait in the transport
+-- queue (keys reply:<target>:1 and :2); Tick adds the next one as soon as one has left. Records are read when their
+-- batch is built, so one that expired meanwhile is skipped. A refused batch is tried again every 2 s, six times at most.
+local REPLY_SLOTS,REPLY_TRIES,REPLY_AGE=2,6,120
+local function replyBatch(a)
+    local frames,size={},0
+    while a.i<=#a.ids do
+        local row=M.records[a.ids[a.i]]
+        if a.part>1 and row~=a.row then row=nil end -- replaced between two batches: its other parts would not fit
+        if not row or TRANSIENT[row.kind]or a.part>math.ceil(#row.wire/M.CHUNK)then a.i=a.i+1;a.part=1
+        else
+            a.row=row;local frame=recordFrame(row,a.part);local bytes=#frame+#tostring(#frame)+1
+            if bytes<=3700 then
+                if size+bytes>3700 then break end
+                frames[#frames+1]=frame;size=size+bytes
+            end
+            a.part=a.part+1
+        end
+    end
+    return frames
+end
+local function pumpReply(target)
+    local a=M.replies[target];if not a then return end
+    local route=B.routes["BNET:"..target];local clock=A.Clock()
+    if a.i>#a.ids and not next(a.busy)then M.replies[target]=nil;return end
+    -- The route table is renewed at every handshake; only another session of the neighbour ends the answer.
+    if not route or route.session~=a.session or not enabled()or clock-a.at>REPLY_AGE then M.replies[target]=nil;return end
+    a.route=route
+    while a.i<=#a.ids and clock>=a.retryAt do
+        local slot;for s=1,REPLY_SLOTS do if not a.busy[s]then slot=s;break end end
+        if not slot then return end
+        local i,part,row=a.i,a.part,a.row
+        local frames=replyBatch(a);if#frames==0 then break end
+        a.busy[slot]=true
+        local function done(status)if status~="superseded"then a.busy[slot]=nil end end
+        if not queueData(route,protocol,batch(frames),false,"reply:"..target..":"..slot,20,done)then
+            -- Not taken: the same batch is built again later from the saved position.
+            a.busy[slot]=nil;a.i,a.part,a.row=i,part,row;a.fails=a.fails+1;a.retryAt=clock+2
+            if a.fails>=REPLY_TRIES then M.replies[target]=nil end
+            return
+        end
+        a.fails=0
+    end
+end
 local function replyRecords(route,requested)
-    -- One open answer per neighbour: the key only counts the batches of the current answer, a new request replaces
-    -- the batches of the previous one instead of queueing more.
-    local frames,size,batches={},0,0
-    local function send()
-        if#frames==0 then return true end
-        batches=batches+1
-        local ok=queueData(route,protocol,batch(frames),false,"reply:"..route.target..":"..batches,20)
-        frames,size={},0;return ok
-    end
-    for _,id in ipairs(requested)do local row=M.records[id]
-        if not TRANSIENT[row.kind]then for part=1,math.ceil(#row.wire/M.CHUNK)do
-            local frame=recordFrame(row,part);local bytes=#frame+#tostring(#frame)+1
-            if size+bytes>3700 and not send()then return end
-            if bytes<=3700 then frames[#frames+1]=frame;size=size+bytes end
-        end end
-    end
-    send()
+    local list={};for _,id in ipairs(requested)do list[#list+1]=id end
+    M.replies[route.target]={route=route,session=route.session,ids=list,i=1,part=1,busy={},fails=0,retryAt=0,at=A.Clock()}
+    pumpReply(route.target)
 end
 local function copyRow(row,kind,seq,at,wire)
     return{origin=row.origin,session=row.session,seq=seq,at=at,kind=kind,wire=wire,realm=row.realm,region=row.region,project=row.project}
@@ -693,6 +729,7 @@ function M.Tick()
             elseif clock-s.at>=8*2^((s.tries or 1)-1)then M.RequestSync(route,s.cursor)end
         end
     end
+    for target in pairs(M.replies)do pumpReply(target)end
     if clock>=M.nextWant then M.nextWant=clock+1;for target in pairs(M.want)do pumpWanted(target)end end
     if clock>=M.nextExpire then
         M.nextExpire=clock+10
@@ -776,6 +813,7 @@ function M.CancelPeer(target)
     local identity=L.Identity(target)
     compact(function(id,row)if L.Identity(row.origin)~=identity then return false end;M.ignored[recordHash(id)]=L.ScopeKey(target,Z.me.realm,Z.me.faction);return true end)
     for id,p in pairs(M.assemblies or{})do if L.Identity(p.row.origin)==identity then M.assemblies[id]=nil;M.assemblyBytes=M.assemblyBytes-p.size end end
+    for id,a in pairs(M.replies or{})do if L.Identity(a.route.name)==identity then M.replies[id]=nil end end
 end
 function M.ConfirmSession(target,session)
     local origin=L.Identity(target);if not origin then return end
@@ -786,6 +824,7 @@ function M.ConfirmSession(target,session)
     for id,p in pairs(M.assemblies or{})do if L.Identity(p.row.origin)==origin and p.row.session~=session then M.assemblies[id]=nil;M.assemblyBytes=M.assemblyBytes-p.size end end
 end
 function M.PrivacyChanged()
+    if M.replies then M.replies={}end
     if M.records then local me=L.Identity(Z.me.target);compact(function(_,row)return L.Identity(row.origin)==me end)end
     -- compact also removed the pending relays of those own records; relays of other origins stay queued.
 end

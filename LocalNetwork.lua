@@ -620,7 +620,58 @@ local function fieldsOf(wire)
 end
 -- Hidden profiles (visible=false) publish an empty class and level 0; a gateway never passes them on.
 local function hidden(values)return values[1]==""and tonumber(values[2])==0 end
+-- The presences of the public mesh are prepared once (parsed, everything checked that does not depend on the asking
+-- client or on the time) and kept newest first; CommunityMesh names the presences that changed since the last call
+-- (M.presenceDirty). A call then costs one pass over the list without parsing or sorting.
+local function presenceBefore(a,b)if a.at~=b.at then return a.at>b.at end;if a.id~=b.id then return a.id<b.id end;return a.rid<b.rid end
+local function presenceEntry(rid,row)
+    if row.kind~="P"then return nil end
+    local f,values=fieldsOf(row.wire);if not f or f[3]~=row.session then return nil end
+    local origin,session,at,realm=row.origin,row.session,row.at,row.realm
+    local id=L.Identity(origin)
+    if not id or not L.Int(at,1,4102444800)or hidden(values)or not clean(origin)or not clean(session)or not clean(realm)then return nil end
+    for i=1,12 do if not clean(values[i])then return nil end end
+    return{rid=rid,row=row,id=id,origin=origin,session=session,at=at,realm=realm,hop=1,values=values,sig=session..SEP..table.concat(values,SEP)}
+end
+local function presenceIndex(list,e)
+    local lo,hi=1,#list+1
+    while lo<hi do local mid=math.floor((lo+hi)/2);if presenceBefore(list[mid],e)then lo=mid+1 else hi=mid end end
+    return lo
+end
+local function preparedPresences(M)
+    local p,dirty=LN.presences,M.presenceDirty
+    if not p or p.M~=M or p.gen~=M.presenceGen or not dirty then
+        p={M=M,gen=M.presenceGen,list={},byRid={}};LN.presences=p;M.presenceDirty={}
+        for rid,row in pairs(M.records)do local e=presenceEntry(rid,row);if e then p.byRid[rid]=e;p.list[#p.list+1]=e end end
+        table.sort(p.list,presenceBefore)
+    elseif next(dirty)then
+        local ids={};for rid in pairs(dirty)do ids[#ids+1]=rid end;M.presenceDirty={}
+        if#ids>48 then
+            for _,rid in ipairs(ids)do local row=M.records[rid];p.byRid[rid]=row and presenceEntry(rid,row)or nil end
+            local list={};for _,e in pairs(p.byRid)do list[#list+1]=e end;table.sort(list,presenceBefore);p.list=list
+        else
+            local list=p.list
+            for _,rid in ipairs(ids)do
+                local old,row=p.byRid[rid],M.records[rid]
+                if not(old and old.row==row)then
+                    if old then
+                        local i=presenceIndex(list,old)
+                        if list[i]~=old then for k=1,#list do if list[k]==old then i=k;break end end end
+                        table.remove(list,i)
+                    end
+                    local new=row and presenceEntry(rid,row);p.byRid[rid]=new
+                    if new then table.insert(list,presenceIndex(list,new),new)end
+                end
+            end
+        end
+    end
+    local sig=tostring(Z.me.realm)..":"..tostring(Z.me.faction)
+    if p.keySig~=sig then p.keySig=sig;for _,e in ipairs(p.list)do e.key=nil end end
+    return p.list
+end
 local function buildOffer(requester,keep)
+    -- offer first holds only the small sources (direct peers, relayed entries) with the same checks as ever; the
+    -- prepared mesh presences are merged in below, where a mesh entry wins a tie as it was added first before.
     local offer={};local now=A.Now();local own=me()
     local function add(origin,session,at,realm,hop,values)
         local id=L.Identity(origin)
@@ -631,12 +682,6 @@ local function buildOffer(requester,keep)
         local old=offer[id];if old and(old.at>at or old.at==at and old.hop<=hop)then return end
         offer[id]={id=id,origin=origin,session=session,at=at,realm=realm,hop=hop,values=values,sig=session..SEP..table.concat(values,SEP)}
     end
-    local M=Z.CommunityMesh
-    if LN.MeshActive()and M and M.records then
-        for _,row in pairs(M.records)do if row.kind=="P"then
-            local f,values=fieldsOf(row.wire);if f and f[3]==row.session then add(row.origin,row.session,row.at,row.realm,1,values)end
-        end end
-    end
     for id,d in pairs(LN.direct)do
         local r=route(id);local f,values=fieldsOf(d.wire)
         if f and r and r.session==d.session then add(d.name,d.session,d.at,f[4],1,values)end
@@ -645,12 +690,34 @@ local function buildOffer(requester,keep)
     if not LN.MeshActive()and gw and gw.synced then
         for _,e in pairs(gw.entries)do if e.hop<GW.MAX_HOP then add(e.origin,e.session,e.at,e.realm,e.hop+1,e.values)end end
     end
+    local valid={};local picked={};local M=Z.CommunityMesh
+    if LN.MeshActive()and M and M.records then
+        local list=preparedPresences(M);local blocked=Z.db.blocked;local rest=0
+        for i=1,#list do local e=list[i]
+            if e.at<=now+120 then
+                if now-e.at>LN.TTL then break end
+                local id=e.id
+                if id~=requester and id~=own then
+                    local key=e.key;if key==nil then key=L.ScopeKey(e.origin,Z.me.realm,Z.me.faction)or false;e.key=key end
+                    local x=offer[id]
+                    if key and not blocked[key]and not(x and x.at>e.at)then
+                        offer[id]=nil;valid[id]=true
+                        -- Below the bound only the newest are needed; entries a client holds are always candidates.
+                        if keep and keep[id]then picked[#picked+1]={id=id,origin=e.origin,session=e.session,at=e.at,realm=e.realm,hop=1,values=e.values,sig=e.sig}
+                        elseif rest<GW.MAX_ENTRIES then rest=rest+1;picked[#picked+1]={id=id,origin=e.origin,session=e.session,at=e.at,realm=e.realm,hop=1,values=e.values,sig=e.sig}end
+                    end
+                end
+            end
+        end
+    end
+    for id,rec in pairs(offer)do valid[id]=true;picked[#picked+1]=rec end
     -- Above the bound, entries a client already holds stay first so the selection does not churn.
-    local valid={};local list={};for id,rec in pairs(offer)do valid[id]=true;list[#list+1]=rec end
+    local list=picked
     table.sort(list,function(a,b)
         local x,y=keep and keep[a.id]and 1 or 0,keep and keep[b.id]and 1 or 0
         if x~=y then return x>y end;if a.at~=b.at then return a.at>b.at end;return a.id<b.id end)
-    for i=#list,GW.MAX_ENTRIES+1,-1 do offer[list[i].id]=nil;list[i]=nil end
+    for i=#list,GW.MAX_ENTRIES+1,-1 do list[i]=nil end
+    offer={};for _,rec in ipairs(list)do offer[rec.id]=rec end
     LN.offerSize=#list
     return offer,list,valid
 end
