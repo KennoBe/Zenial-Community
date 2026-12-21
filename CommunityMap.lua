@@ -123,6 +123,28 @@ function C.Project(row,mapID)
     if type(point.GetXY)=="function"then x,y=A.Call(point.GetXY,point)else x,y=point.x,point.y end
     if validPoint(x,y)then row.projectMap,row.projectX,row.projectY=mapID,x,y;return x,y end
 end
+-- OpenMap stitches all zones into one map: the map underneath (mapID) is only the zone or continent the view sits on,
+-- the view shows its neighbours too. Through OpenMap's public API (OpenMapAPI, major 1) a point of another zone lands
+-- on that canvas outside 0..1, where OpenMap draws the neighbouring art. Not cached: the result follows the view.
+local function openMap()
+    local api=rawget(_G,'OpenMapAPI')
+    if type(api)=='table'and api.major==1 and type(api.IsStitched)=='function'and A.Call(api.IsStitched)==true then return api end
+end
+local function stitched(row,mapID)
+    local api=openMap()
+    if not api or type(api.WorldFromMap)~='function'or type(api.MapFromWorld)~='function'then return nil end
+    local u,v=A.Call(api.WorldFromMap,row.mapID,row.x/10000,row.y/10000)
+    if not A.Safe(u,v)or type(u)~='number'or type(v)~='number'then return nil end
+    local x,y=A.Call(api.MapFromWorld,mapID,u,v)
+    if not A.Safe(x,y)or type(x)~='number'or type(y)~='number'or x~=x or y~=y or math.abs(x)>50 or math.abs(y)>50 then return nil end
+    return x,y
+end
+local blizzardProject=C.Project
+function C.Project(row,mapID)
+    local x,y=blizzardProject(row,mapID)
+    if x then return x,y end
+    return stitched(row,mapID)
+end
 -- The group is read again only after GROUP_ROSTER_UPDATE or entering the world (own frame, set up in C.Initialize), not
 -- on every refresh of the open map. A read with fewer readable names or GUIDs than members (roster still loading) is
 -- not kept. Size and raid state are checked too: Main.lua can refresh the map before this frame saw the same event.
@@ -308,6 +330,19 @@ end
 -- native base only when the actual map and its provider APIs are available.
 ZenialCommunityMemberPinMixin={}
 local pinMethods={}
+-- On OpenMap's stitched map its art reaches up to OpenMapAPI.ArtTopLevel(); a pin at the group members' level lies under
+-- it and cannot be seen. Lifted just over the art, out of combat only (frame levels on the map canvas, as OpenMap does).
+local function lift(pin)
+    local api=openMap()
+    if not api or type(api.ArtTopLevel)~='function'or A.Call(InCombatLockdown)~=false then return end
+    local top=A.Call(api.ArtTopLevel);local level=A.Call(pin.GetFrameLevel,pin)
+    if A.Safe(top,level)and type(top)=='number'and type(level)=='number'and level<=top then A.Call(pin.SetFrameLevel,pin,top+2)end
+end
+C.LiftPin=lift
+function pinMethods:ApplyFrameLevel()
+    if MapCanvasPinMixin and MapCanvasPinMixin.ApplyFrameLevel then MapCanvasPinMixin.ApplyFrameLevel(self)end
+    lift(self)
+end
 function pinMethods:CheckMouseButtonPassthrough()
     -- This template accepts mouse motion for tooltips, never clicks. All
     -- clicks already reach the map, so there is no passthrough state to set.
@@ -368,6 +403,7 @@ function pinMethods:OnMouseLeave()if GameTooltip then GameTooltip:Hide()end end
 ZenialCommunityPvPDeathPinMixin={}
 local deathMethods={}
 deathMethods.CheckMouseButtonPassthrough=pinMethods.CheckMouseButtonPassthrough
+deathMethods.ApplyFrameLevel=pinMethods.ApplyFrameLevel
 function deathMethods:OnLoad()
     self:SetScalingLimits(1,1,1);self:SetSize(20,20)
     self.icon=self:CreateTexture(nil,"ARTWORK");self.icon:SetAllPoints()
@@ -421,7 +457,7 @@ function C.TryAttach()
                 if row.pvpDeath then pin.row=row;if old.x~=row.x or old.y~=row.y then pin:OnAcquired(row)end
                 elseif old.x~=row.x or old.y~=row.y or old.at~=row.at or old.classFile~=row.classFile or old.note~=row.note or old.closed~=row.closed then pin:OnAcquired(row)else pin.row=row end
             else pin=owner:AcquirePin(row.pvpDeath and C.DEATH_TEMPLATE or C.TEMPLATE,row)end
-            keep[row.key]=pin
+            keep[row.key]=pin;lift(pin)
         end
         for key,pin in pairs(self.pins)do if not keep[key]and pin.row and pin.row.key==key then owner:RemovePin(pin)end end
         self.pins=keep
