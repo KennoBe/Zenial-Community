@@ -208,6 +208,7 @@ function Q.PrivacyChanged()
 end
 function Q.Tick()
     if not Q.quests then return end
+    if Z.QuestShare then Z.QuestShare.Tick()end
     local clock=A.Clock()
     -- The group is only read to clear open invitations; without one nothing needs it.
     if next(Q.invites)then
