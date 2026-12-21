@@ -16,13 +16,13 @@ local function mapOf(key)
     if at and L.Int(at.mapID,1,100000)and A.Now()-(at.at or 0)<=300 then return at.mapID end
     return 0
 end
-local function entries()
+local function entries(wanted)
     local out={}
     if not S.Ready()then return out end
     Q.VisitMatches(function(m)
         local quests=copyIDs(m.quests);table.sort(quests)
         out[#out+1]={key=m.key,name=m.target,classFile=m.classFile,level=m.level,status=m.status,free=m.free==true,inGroup=m.inGroup==true,mapID=mapOf(m.key),quests=quests}
-    end)
+    end,wanted)
     table.sort(out,function(a,b)
         if a.free~=b.free then return a.free end
         if #a.quests~=#b.quests then return#a.quests>#b.quests end
@@ -32,6 +32,15 @@ local function entries()
     return out
 end
 function S.Matches()return entries()end
+-- Partners whose shared log holds one of these quests, whether or not the quest is in the own log. Same shape as Matches.
+S.MAX_WANTED=60
+function S.Holders(questIDs)
+    if type(questIDs)~="table"then return{}end
+    local wanted={}
+    for i=1,math.min(#questIDs,S.MAX_WANTED)do local id=questIDs[i];if L.Int(id,1,10000000)then wanted[id]=true end end
+    if not next(wanted)then return{}end
+    return entries(wanted)
+end
 function S.Suggestions(maxMembers)
     local out={}
     if not S.Ready()then return out end
@@ -53,9 +62,9 @@ function S.Invite(key,questID)
     if type(key)~="string"or not validQuest(questID)or not S.Ready()then return false,"Quest data unavailable."end
     return Q.Invite(key,questID)
 end
--- Opens ZENIAL Chat's conversation or Community's own whisper box for a current match; nothing is sent.
+-- Opens ZENIAL Chat's conversation or Community's own whisper box for a partner with a fresh shared log; nothing is sent.
 function S.Whisper(key)
-    if type(key)~="string"or not S.Ready()or not Q.MatchMember(key)then return false end
+    if type(key)~="string"or not S.Ready()or not Z.db.contacts[key]or not Q.Record(key)then return false end
     local contact=Z.db.contacts[key];return contact~=nil and A.Whisper(contact.target)==true
 end
 -- Opens the shared quests page, with the quest selected when it is in the own log.

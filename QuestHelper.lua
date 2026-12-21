@@ -161,10 +161,11 @@ function Q.Record(key)
     row.questRecord=record -- Immutable record; replacement/session expiry drops this cache.
     return record
 end
-local function matchEntry(key,contact,members)
+-- wanted (set of quest IDs): the quests to look for, the own log when missing.
+local function matchEntry(key,contact,members,wanted)
     local record=Q.Record(key);if not record then return nil end
     local presence=Z.db.peers[key].presence;local common,shared=0,{}
-    for questID in pairs(Q.ids)do if record.ids[questID]then common=common+1;shared[#shared+1]=questID end end
+    for questID in pairs(wanted or Q.ids)do if record.ids[questID]then common=common+1;shared[#shared+1]=questID end end
     local status=members[key]and"Your group"or presence.availability=="GROUP"and"In group"or presence.availability=="AFK"and"AFK"or presence.availability=="BUSY"and"Busy"or"Available"
     if common>0 then return{key=key,target=contact.target,classFile=presence.classFile,level=presence.level,common=common,status=status,free=status=="Available",quests=shared,inGroup=members[key]~=nil,availability=presence.availability}end
 end
@@ -175,10 +176,10 @@ function Q.MatchMember(key)
 end
 -- Visit validated overlaps without sorting the entire community. The visitor
 -- owns each ephemeral entry; QuestHelper remains the authority for its data.
-function Q.VisitMatches(visitor)
+function Q.VisitMatches(visitor,wanted)
     if not Q.sampleAt or A.Now()-Q.sampleAt>Q.TTL then return end
     local members=A.GroupMembers()
-    for key,contact in pairs(Z.db.contacts)do local entry=matchEntry(key,contact,members);if entry then visitor(entry)end end
+    for key,contact in pairs(Z.db.contacts)do local entry=matchEntry(key,contact,members,wanted);if entry then visitor(entry)end end
 end
 function Q.AllMatches()
     local result,entries={},{};Q.VisitMatches(function(entry)entries[#entries+1]=entry end)
