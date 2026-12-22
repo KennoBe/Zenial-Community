@@ -368,6 +368,7 @@ function P.RecordDeath(death)
     if P.RuleMet()and not P.notified and P.CanCall()then P.notified=true;if Z.OnPvpHelpEligible then Z.OnPvpHelpEligible()end end
     -- The map marker is independent of the unlock rule and of CanCall().
     if Z.CommunityMap and Z.CommunityMap.PublishDeath then Z.CommunityMap.PublishDeath(d)end
+    if Z.Bounty and d.killer then Z.Bounty.Add(d.killer,Z.me.key,d.at,d.mapID)end
     refresh();return true
 end
 function P.OnEvent(event,unit)

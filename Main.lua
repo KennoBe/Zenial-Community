@@ -569,6 +569,7 @@ local function initializeGameplayModules(d)
     Z.ExpireFinder(A.Now())
     if Z.PvPHelp then Z.PvPHelp.Initialize(ZenialCommunityDB,Z.storageKey)end
     if Z.Rivalry then Z.Rivalry.Initialize()end
+    if Z.Bounty then Z.Bounty.Initialize(ZenialCommunityDB)end
     if Z.RealmTicker then Z.RealmTicker.Initialize()end
     if Z.Recap then Z.Recap.Initialize(ZenialCommunityDB,Z.storageKey)end
     if Z.ChannelBeacon then Z.ChannelBeacon.Initialize()end

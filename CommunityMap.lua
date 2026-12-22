@@ -90,7 +90,9 @@ function C.ReceiveDeath(sender,wire,context)
     if own>=C.MAX_DEATHS_PER_PLAYER then if row.at<=oldestAt then return false end;C.deathMarkers[oldest]=nil
     elseif L.Count(C.deathMarkers)>=C.MAX_DEATH_MARKERS then return false end
     row.key,row.victim,row.target,row.pvpDeath=token,key,sender,true
-    C.deathMarkers[token]=row;C.deathReceived=(C.deathReceived or 0)+1;C.refreshSoon();return true
+    C.deathMarkers[token]=row;C.deathReceived=(C.deathReceived or 0)+1;C.refreshSoon()
+    if Z.Bounty and row.killerFirst then Z.Bounty.Add(row.attackers[1],key,row.at,row.mapID)end
+    return true
 end
 -- Publishes one PD marker per confirmed PvP death, under the same gates as the member position (community network and
 -- shared location enabled). It does not depend on the help unlock rule. The position is rounded like member positions.

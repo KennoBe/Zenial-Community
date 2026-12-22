@@ -83,6 +83,11 @@ local function resolve(guid,eventName)
         name=text(name,64);realm=text(realm,48)
         if name then out.name=realm and name.."-"..realm or name end
     end
+    -- The recap may carry the first name only. The surname stands where Retail returns the realm.
+    local first,second=text(name,64),text(realm,48)
+    if eventName and first==eventName and second and not eventName:find("[ %-]")and second~=public(A.Call(GetRealmName))then
+        out.name=first.." "..second
+    end
     out.classFile=type(classFile)=="string"and #classFile<=16 and classFile:match("^[A-Z_]+$")and classFile or nil
     out.race=text(raceName,24)
     -- Language-neutral race token; only the private rivalry history keeps it (PvPHelp copies known fields only).
