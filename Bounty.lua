@@ -6,7 +6,7 @@
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 -- KILLS within DAYS days on at least MEMBERS different members put a bounty on a player. The second number keeps one
 -- member alone (a feud, a false report) from naming anybody.
-local B={DAYS=7,KILLS=3,MEMBERS=2,MAX_PLAYERS=1000,MAX_KILLS=30,PRUNE_SECONDS=3600,revision=0}
+local B={DAYS=30,KILLS=3,MEMBERS=2,MAX_PLAYERS=3000,MAX_KILLS=100,PRUNE_SECONDS=3600,revision=0}
 Z.Bounty=B
 local DAY=86400
 
