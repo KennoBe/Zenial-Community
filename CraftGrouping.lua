@@ -8,17 +8,18 @@ Z.CraftGrouping=G
 
 -- ===== Skill data =====
 local parsed={}
--- {min,yellow,grey,slot,itemID,recipeItem,recipeRank} of a crafting spell, or nil. Parsed per profession on first use.
--- itemID: the item it creates (0 = enchantment); recipeItem/recipeRank: the recipe item that teaches it and its skill (0 = trainer).
+-- {min,yellow,grey,slot,itemID,recipeItem,recipeRank,materials} of a crafting spell, or nil. Parsed per profession on first use.
+-- itemID: the item it creates (0 = enchantment); recipeItem/recipeRank: the recipe item that teaches it and its skill (0 = trainer);
+-- materials: "item:amount,item:amount", the form of the shared recipe lists.
 function G.Info(professionID,spellID)
     local list=parsed[professionID]
     if not list then
         list={}
         local text=Z.CraftRecipeData and Z.CraftRecipeData[professionID]
         if type(text)=="string"then
-            for spell,min,yellow,grey,slot,item,recipe,rank in text:gmatch("(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),(%d+)")do
+            for spell,min,yellow,grey,slot,item,recipe,rank,need in text:gmatch("(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),?([%d: ]*)")do
                 list[tonumber(spell)]={min=tonumber(min),yellow=tonumber(yellow),grey=tonumber(grey),slot=tonumber(slot),
-                    itemID=tonumber(item),recipeItem=tonumber(recipe),recipeRank=tonumber(rank)}
+                    itemID=tonumber(item),recipeItem=tonumber(recipe),recipeRank=tonumber(rank),materials=(need:gsub(" ",","))}
             end
         end
         parsed[professionID]=list
@@ -197,6 +198,27 @@ local function sortRows(list,mode)
     for i,w in ipairs(wrapped)do list[i]=w.row end
     return list
 end
+
+-- Tree of the group column: { {key,label,count,children={ {key,label,count}, ... }}, ... }. Armour types and enchantments hold their
+-- slots; every other group stands alone. The key of a parent matches all groups below it (G.InGroup).
+function G.Tree(groups)
+    local out,byKey={},{}
+    for _,g in ipairs(groups)do
+        local d=g.desc
+        local parent=d.enchant and"E"or d.classID==4 and d.sub>=1 and d.sub<=4 and"4:"..d.sub or nil
+        if parent then
+            local node=byKey[parent]
+            if not node then
+                node={key=parent,label=d.enchant and Z.T("Enchantments")or subClassName(4,d.sub)or"?",count=0,children={}}
+                byKey[parent]=node;out[#out+1]=node
+            end
+            node.count=node.count+#g.rows
+            node.children[#node.children+1]={key=g.key,label=d.slot and slotName(d.slot)or Z.T("Other"),count=#g.rows}
+        else out[#out+1]={key=g.key,label=g.label,count=#g.rows}end
+    end
+    return out
+end
+function G.InGroup(key,selected)return key==selected or key:sub(1,#selected+1)==selected..":"end
 
 local built=setmetatable({},{__mode="k"})
 -- Groups of a recipe list: { {key,label,order,rows}, ... } ordered by group, rows ordered by `mode` ("skill" | "level" | "name").

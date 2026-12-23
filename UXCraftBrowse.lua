@@ -19,12 +19,13 @@ local GAP, GUTTER = 12, 18 -- gap between tiles; room of the scroll bar inside a
 local TILE_MIN, TILE_HEIGHT, ICON = 280, 112, 64
 local ROW_HEIGHT, MIN_QUERY, DIM = 44, 2, 0.45
 local SEARCH_TOP, SEARCH_DELAY = 34, 0.25
--- Grouped recipe lists: header rows, columns on the right (level, difficulty dot, skill), second control row.
-local HEADER_HEIGHT, SORT_ROW, SORT_X = 28, 32, 84
--- The game data hold no learn rank, only where a recipe turns yellow: no skill figure, the dot shows the colour.
-local SKILL_W, LEVEL_W, DOT = 0, 60, 8
-local RIGHT_W = 8 + SKILL_W + 6 + DOT + 6 + LEVEL_W + 6
+-- Grouped recipe lists: header rows, the group column on the left, the caption row (a click sorts) and the columns of a row.
+local HEADER_HEIGHT, SIDE_W, SIDE_ROW, CAPTIONS = 28, 190, 27, 24
+local LEVEL_W, SKILL_W, DOT, MAT, MAT_PITCH, MAT_MAX = 60, 100, 8, 22, 28, 8
+local NAME_MIN = 200 -- least width of the names
 local DIFFICULTY = { orange = { 1, 0.5, 0.25 }, yellow = { 1, 1, 0 }, green = { 0.25, 0.75, 0.25 }, grey = { 0.5, 0.5, 0.5 } }
+-- Colours of the skill figures: from where a recipe is orange, yellow, green and grey.
+local SKILL_COLORS = { 'ff8040', 'ffff00', '40bf40', '999999' }
 local G = Z.CraftGrouping
 local BACK_TOP, HEAD_TOP, HEAD_HEIGHT, SWITCH_HEIGHT, CRAFTER_BAR = 0, 32, 64, 26, 24
 
@@ -229,12 +230,17 @@ local function recipeItem(entry, professions, withProfession, guildOnly)
         end
         info = info .. ' · ' .. table.concat(names, ', ')
     end
+    local data = G.Info(entry.professionID, entry.id)
+    if data then
+        info = info .. ' · ' .. (data.recipeItem > 0 and tr('Recipe') or tr('Trainer'))
+    end
     return {
         text = entry.name or '',
         subtitle = info,
         icon = S.itemIcon(entry.itemID) or (p and p.icon and { file = p.icon }) or nil,
         entry = entry,
-        craft = { itemID = entry.itemID or 0, spellID = entry.id, info = G.Info(entry.professionID, entry.id), rank = ownRank(p) },
+        craft = { itemID = entry.itemID or 0, spellID = entry.id, info = data, rank = ownRank(p),
+            materials = entry.materials },
         click = function()
             B.ShowRecipe(entry.professionID, entry.id)
         end,
@@ -289,7 +295,7 @@ local function toggleGroup(scope, key)
     B.collapseRev = B.collapseRev + 1
     B.Refresh()
 end
-local function headerItem(scope, key, text, count, indent, captions)
+local function headerItem(scope, key, text, count, indent)
     local closed = isCollapsed(scope, key)
     return {
         header = true,
@@ -297,7 +303,6 @@ local function headerItem(scope, key, text, count, indent, captions)
         display = (closed and '+ ' or '- ') .. text .. ' (' .. count .. ')',
         height = HEADER_HEIGHT,
         indent = indent,
-        captions = captions,
         groupKey = key,
         click = function()
             toggleGroup(scope, key)
@@ -306,17 +311,61 @@ local function headerItem(scope, key, text, count, indent, captions)
 end
 
 -- Recipes of one profession as header rows and recipe rows. A list that has only the group "other" gets no header.
-local function addGroups(out, rows, scope, keyPrefix, professions, withProfession, guildOnly, indent)
+-- `selected` (key of the group column) limits the list to that group.
+local function addGroups(out, rows, scope, keyPrefix, professions, withProfession, guildOnly, indent, selected)
     local groups = G.Build(rows, B.state.sort)
     local plain = #groups == 1 and groups[1].key == 'other'
     for _, g in ipairs(groups) do
         local key = keyPrefix .. g.key
-        if not plain then
-            out[#out + 1] = headerItem(scope, key, g.label, #g.rows, indent, true)
+        if not selected or G.InGroup(g.key, selected) then
+            if not plain then
+                out[#out + 1] = headerItem(scope, key, g.label, #g.rows, indent)
+            end
+            if plain or not isCollapsed(scope, key) then
+                for _, entry in ipairs(g.rows) do
+                    out[#out + 1] = recipeItem(entry, professions, withProfession, guildOnly)
+                end
+            end
         end
-        if plain or not isCollapsed(scope, key) then
-            for _, entry in ipairs(g.rows) do
-                out[#out + 1] = recipeItem(entry, professions, withProfession, guildOnly)
+    end
+end
+
+-- Rows of the group column: "all", then the nodes; the slots of a type show while the type or one of them is selected.
+local function sideItems(nodes, total, selected, choose)
+    local out = {}
+    local function add(key, text, count, indent)
+        out[#out + 1] = {
+            text = text .. ' (' .. count .. ')',
+            height = SIDE_ROW,
+            indent = indent,
+            noWrap = true,
+            selected = key == selected,
+            sideKey = key,
+            click = function()
+                choose(key)
+            end,
+        }
+    end
+    add(nil, tr('All'), total, 0)
+    for _, node in ipairs(nodes) do
+        add(node.key, node.label, node.count, 0)
+        if node.children and selected and G.InGroup(selected, node.key) then
+            for _, child in ipairs(node.children) do
+                add(child.key, child.label, child.count, 14)
+            end
+        end
+    end
+    return out
+end
+-- The selected group as long as the list has it; otherwise the whole list shows (a search never hides its hits).
+local function presentGroup(nodes, selected)
+    for _, node in ipairs(selected and nodes or {}) do
+        if node.key == selected then
+            return selected
+        end
+        for _, child in ipairs(node.children or {}) do
+            if child.key == selected then
+                return selected
             end
         end
     end
@@ -394,6 +443,43 @@ local function createBack(parent, onClick)
     return button
 end
 
+-- Caption row over a recipe list. Name, skill and level sort the list; the active one is gold.
+local CAPTION_KEYS = { 'name', 'materials', 'skill', 'level' }
+local function createCaptions(parent)
+    local bar = CreateFrame('Frame', nil, parent)
+    bar:SetHeight(CAPTIONS)
+    bar.cells = {}
+    local texts = { name = tr('Name'), materials = tr('Materials'), skill = tr('Skill'), level = tr('Req. level') }
+    for _, key in ipairs(CAPTION_KEYS) do
+        local cell = CreateFrame('Button', nil, bar)
+        cell:SetHeight(CAPTIONS)
+        cell.text = K.Text(cell, texts[key], 'caption', 'textSoft')
+        cell.text:SetAllPoints(cell)
+        cell.text:SetJustifyH((key == 'skill' or key == 'level') and 'RIGHT' or 'LEFT')
+        if key == 'name' or key == 'skill' or key == 'level' then
+            cell:SetScript('OnClick', function()
+                B.SetSort(key)
+            end)
+        end
+        if key == 'skill' then
+            cell:SetScript('OnEnter', function(self)
+                if GameTooltip and GameTooltip.SetOwner then
+                    GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                    GameTooltip:SetText(tr('Skill at which the recipe is orange, yellow, green and grey.'))
+                    GameTooltip:Show()
+                end
+            end)
+            cell:SetScript('OnLeave', function()
+                if GameTooltip and GameTooltip.Hide then
+                    GameTooltip:Hide()
+                end
+            end)
+        end
+        bar.cells[key] = cell
+    end
+    return bar
+end
+
 function B.Create(parent)
     B.frame = parent
     parent.zenialOwnLayout = true
@@ -411,8 +497,12 @@ function B.Create(parent)
     B.grid = createScroll(B.l1)
     B.grid:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
     B.hits = createList(B.l1)
-    B.hits:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
     B.hits:Hide()
+    B.hitsSide = createList(B.l1)
+    B.hitsSide:SetPoint('TOPLEFT', 0, -SEARCH_TOP)
+    B.hitsSide:Hide()
+    B.hitsCaptions = createCaptions(B.l1)
+    B.hitsCaptions:Hide()
     B.empty = K.EmptyState(B.l1, { width = 320, icon = 'search', title = '', hint = '' })
     B.empty:Hide()
     -- Level 2: way back, head card, switch, then the recipe pane or the member pane.
@@ -442,7 +532,8 @@ function B.Create(parent)
     B.search2:SetScript('OnTextChanged', function(self)
         self.hint:SetShown((self:GetText() or '') == '')
         S.Debounce('craftBrowseSearch2', function()
-            B.SetQuery2(self:GetText())
+            self.shownQuery = self:GetText() or ''
+            B.SetQuery2(self.shownQuery)
         end, SEARCH_DELAY)
     end)
     B.filter = K.Segmented(B.recipePane, {
@@ -472,15 +563,6 @@ function B.Create(parent)
             end)
         end
     end
-    B.sortLabel = K.Text(B.recipePane, tr('Sort:'), 'caption', 'textSoft')
-    B.sort = K.Segmented(B.recipePane, {
-        { key = 'skill', label = tr('Skill') },
-        { key = 'level', label = tr('Req. level') },
-        { key = 'name', label = tr('Name') },
-    }, function(key)
-        B.SetSort(key)
-    end)
-    B.sort:SetSegmentWidth(90)
     B.crafterBar = CreateFrame('Frame', nil, B.recipePane)
     B.crafterBar:SetHeight(CRAFTER_BAR)
     B.crafterBar.text = K.Text(B.crafterBar, '', 'caption', 'goldText')
@@ -490,6 +572,8 @@ function B.Create(parent)
     end, tr('Close'))
     B.crafterBar:Hide()
     B.recipeList = createList(B.recipePane)
+    B.side = createList(B.recipePane)
+    B.captions = createCaptions(B.recipePane)
     B.memberPane = CreateFrame('Frame', nil, B.l2)
     B.memberList = createList(B.memberPane)
     B.memberList:SetPoint('TOPLEFT', 0, 0)
@@ -571,23 +655,66 @@ function B.ShowTip(row)
     end
 end
 
+-- Places of the columns in a list `width` wide, from the right edge: level, skill with the difficulty dot,
+-- materials (as many icons as fit). The rest belongs to the name.
+local function columnsFor(width)
+    local c = {}
+    c.level = 8
+    c.skill = c.level + LEVEL_W + 10
+    c.dot = c.skill + SKILL_W + 6
+    local used = c.dot + DOT + 12
+    c.slots = math.max(0, math.min(MAT_MAX, math.floor((width - 46 - used - NAME_MIN) / MAT_PITCH)))
+    c.materials = used
+    c.right = used + c.slots * MAT_PITCH + 8
+    return c
+end
+
+local function placeCaptions(bar, width)
+    local c, cells = columnsFor(width), bar.cells
+    local function put(cell, right, cellWidth)
+        cell:ClearAllPoints()
+        cell:SetPoint('TOPRIGHT', bar, 'TOPLEFT', width - right, 0)
+        cell:SetWidth(cellWidth)
+    end
+    bar:SetWidth(width)
+    put(cells.level, c.level, LEVEL_W)
+    put(cells.skill, c.skill, SKILL_W)
+    cells.materials:SetShown(c.slots > 1)
+    put(cells.materials, c.materials, math.max(1, c.slots * MAT_PITCH))
+    put(cells.name, c.right, math.max(40, width - 46 - c.right))
+    for key, cell in pairs(cells) do
+        T.Tint(cell.text, 'SetTextColor', key == B.state.sort and 'goldText' or 'textSoft')
+    end
+end
+
+local ingredients = {}
+local function ingredientsOf(text)
+    if not text or text == '' then
+        return {}
+    end
+    if not ingredients[text] then
+        ingredients[text] = Z.MaterialPlanner.ParseIngredients(text) or {}
+    end
+    return ingredients[text]
+end
+
 local function extras(row)
     local x = row.zenialCraft
     if x then
         return x
     end
-    x = {}
-    x.skill = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    x.skill:SetSize(SKILL_W, 14)
-    x.skill:SetJustifyH('RIGHT')
-    x.skill:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -5)
-    x.level = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    x.level:SetSize(LEVEL_W, 14)
-    x.level:SetJustifyH('RIGHT')
-    x.level:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -(8 + SKILL_W + 6 + DOT + 6), -5)
+    x = { materials = {} }
+    local function cell(width, justify)
+        local fs = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        fs:SetSize(width, 14)
+        fs:SetJustifyH(justify)
+        fs:SetWordWrap(false)
+        return fs
+    end
+    x.level, x.skill = cell(LEVEL_W, 'RIGHT'), cell(SKILL_W, 'RIGHT')
     x.dot = row:CreateTexture(nil, 'OVERLAY')
     x.dot:SetSize(DOT, DOT)
-    x.dot:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -(8 + SKILL_W + 6), -8)
+    x.more = cell(MAT_PITCH, 'LEFT')
     row.zenialCraft = x
     if row.HookScript then
         row:HookScript('OnEnter', function(self)
@@ -602,33 +729,133 @@ local function extras(row)
     return x
 end
 
+-- Icon of one ingredient: its item tooltip on hover, a click opens the recipe like the row.
+local function materialIcon(row, index)
+    local x = row.zenialCraft
+    local button = x.materials[index]
+    if button then
+        return button
+    end
+    button = CreateFrame('Button', nil, row)
+    button:SetSize(MAT, MAT)
+    button.icon = button:CreateTexture(nil, 'ARTWORK')
+    button.icon:SetAllPoints(button)
+    button.count = button:CreateFontString(nil, 'OVERLAY', 'NumberFontNormalSmall')
+    button.count:SetSize(MAT_PITCH, 12)
+    button.count:SetJustifyH('RIGHT')
+    button.count:SetPoint('BOTTOMRIGHT', 3, -2)
+    button:SetScript('OnEnter', function(self)
+        if GameTooltip and GameTooltip.SetOwner and GameTooltip.SetHyperlink then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            if pcall(GameTooltip.SetHyperlink, GameTooltip, 'item:' .. self.itemID) then
+                GameTooltip:Show()
+                B.tipMaterial = self
+            end
+        end
+    end)
+    button:SetScript('OnLeave', function(self)
+        B.HideMaterialTip(self)
+    end)
+    button:SetScript('OnClick', function()
+        local click = row.zenialItem and row.zenialItem.click
+        if click then
+            click()
+        end
+    end)
+    x.materials[index] = button
+    return button
+end
+function B.HideMaterialTip(button)
+    if B.tipMaterial == button then
+        B.tipMaterial = nil
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end
+end
+
+local function paintMaterials(row, x, craft, columns)
+    local list = craft and ingredientsOf(craft.materials) or {}
+    local slots = columns and columns.slots or 0
+    -- Without room for all of them the last place says how many are missing.
+    local count = #list <= slots and #list or math.max(0, slots - 1)
+    for index = 1, count do
+        local button, need = materialIcon(row, index), list[index]
+        if button.itemID ~= need.itemID then
+            B.HideMaterialTip(button)
+        end
+        button.itemID = need.itemID
+        local icon = S.itemIcon(need.itemID)
+        button.icon:SetTexture(icon and icon.file or 'Interface\\Icons\\INV_Misc_QuestionMark')
+        button.count:SetText(need.perCraft > 1 and tostring(need.perCraft) or '')
+        button:ClearAllPoints()
+        button:SetPoint('LEFT', row, 'RIGHT', -(columns.materials + (slots - index + 1) * MAT_PITCH), 0)
+        button:Show()
+    end
+    for index = count + 1, #x.materials do
+        B.HideMaterialTip(x.materials[index])
+        x.materials[index]:Hide()
+    end
+    x.more:SetShown(slots > 0 and #list > count)
+    if slots > 0 and #list > count then
+        x.more:SetText('+' .. (#list - count))
+        x.more:ClearAllPoints()
+        x.more:SetPoint('LEFT', row, 'RIGHT', -(columns.materials + MAT_PITCH), 0)
+    end
+end
+
+local function skillText(info)
+    if not info or info.grey <= 0 then
+        return ''
+    end
+    local figures = { info.recipeRank, info.yellow, math.floor((info.yellow + info.grey) / 2), info.grey }
+    local out = {}
+    for index, value in ipairs(figures) do
+        -- Without a recipe item the game data hold no skill for learning it.
+        if value > 0 then
+            out[#out + 1] = '|cff' .. SKILL_COLORS[index] .. value .. '|r'
+        end
+    end
+    return table.concat(out, ' ')
+end
+
 local function paintRow(row, view)
     local item = row.zenialItem
     local craft = item and item.craft
+    if not craft and not row.zenialCraft then
+        return
+    end
     local x = extras(row)
-    local columns = craft ~= nil or (item ~= nil and item.captions == true)
-    x.skill:Hide()
-    x.level:SetShown(columns)
+    local columns = craft and columnsFor(view.width) or nil
+    x.level:SetShown(columns ~= nil)
+    x.skill:SetShown(columns ~= nil)
     x.dot:Hide()
+    paintMaterials(row, x, craft, columns)
     if not columns then
         return
     end
-    local left = (item.icon ~= nil and (item.header and 30 or 46) or 8) + (item.indent or 0)
-    row.text:SetWidth(math.max(40, view.width - left - RIGHT_W))
-    if not craft then
-        x.level:SetText(tr('Req. level'))
-        x.skill:SetTextColor(0.6, 0.6, 0.6)
-        x.level:SetTextColor(0.6, 0.6, 0.6)
-        return
+    local function put(region, right)
+        region:ClearAllPoints()
+        region:SetPoint('RIGHT', row, 'RIGHT', -right, 0)
+    end
+    put(x.level, columns.level)
+    put(x.skill, columns.skill)
+    put(x.dot, columns.dot)
+    local left = (item.icon ~= nil and 46 or 8) + (item.indent or 0)
+    local nameWidth = math.max(40, view.width - left - columns.right)
+    row.text:SetWidth(nameWidth)
+    row.text:SetWordWrap(false)
+    if row.subtitle then
+        row.subtitle:SetWidth(nameWidth)
     end
     local data = G.ItemData(craft.itemID)
     local color = data and G.QualityColor(data.quality)
     if color then
         row.text:SetText(color .. (item.text or '') .. '|r')
     end
-    x.level:SetText(data and data.minLevel > 0 and tr('Req. level %d', data.minLevel) or '')
-    x.level:SetTextColor(0.8, 0.8, 0.8)
+    x.level:SetText(data and data.minLevel > 0 and tostring(data.minLevel) or '')
     local info = craft.info
+    x.skill:SetText(skillText(info))
     local c = DIFFICULTY[G.Difficulty(info, craft.rank) or '']
     if c then
         x.dot:SetColorTexture(c[1], c[2], c[3], 1)
@@ -705,6 +932,22 @@ local function groupStamp()
     return B.state.sort .. '|' .. B.collapseRev .. (B.state.sort == 'level' and '|' .. G.itemRev or '')
 end
 
+-- Group column left, captions and list right of it. Returns the place and the width of the list.
+local function placeSide(side, captions, nodes, total, selected, stamp, width, top, height, choose)
+    local x = SIDE_W + GAP
+    side:ClearAllPoints()
+    side:SetPoint('TOPLEFT', 0, -top)
+    side:Show()
+    showList(side, SIDE_W, height, stamp .. '|' .. (selected or ''), function()
+        return sideItems(nodes, total, selected, choose)
+    end)
+    captions:ClearAllPoints()
+    captions:SetPoint('TOPLEFT', x, -top)
+    captions:Show()
+    placeCaptions(captions, math.max(1, width - x - GUTTER))
+    return x, width - x
+end
+
 local function renderLevel1(width, height)
     local D = dir()
     local inner = math.max(1, width - GUTTER)
@@ -716,25 +959,41 @@ local function renderLevel1(width, height)
     local isSearch = searching()
     B.hits:SetShown(isSearch)
     B.grid:SetShown(not isSearch)
+    B.hitsSide:SetShown(isSearch)
+    B.hitsCaptions:SetShown(isSearch)
     if isSearch then
         local professions = professionMap()
-        local items = showList(B.hits, width, gridHeight, D.Revision() .. '|' .. B.state.query .. '|' .. groupStamp(), function()
-            -- Search hits: first by profession, in it by kind.
-            local out, byProfession, order = {}, {}, {}
-            for _, entry in ipairs(D.Search(B.state.query, { catalog = true })) do
-                local list = byProfession[entry.professionID]
-                if not list then
-                    list = {}
-                    byProfession[entry.professionID] = list
-                    order[#order + 1] = entry.professionID
-                end
-                list[#list + 1] = entry
+        -- Search hits: first by profession, in it by kind. The column on the left holds the professions.
+        local byProfession, nodes, total = {}, {}, 0
+        for _, entry in ipairs(D.Search(B.state.query, { catalog = true })) do
+            local list = byProfession[entry.professionID]
+            if not list then
+                list = {}
+                byProfession[entry.professionID] = list
+                local p = professions[entry.professionID]
+                nodes[#nodes + 1] = { key = 'P' .. entry.professionID, id = entry.professionID, label = p and p.name or '', count = 0 }
             end
-            for _, id in ipairs(order) do
-                local key, list, p = 'P' .. id, byProfession[id], professions[id]
-                out[#out + 1] = headerItem('search', key, p and p.name or '', #list, 0, false)
-                if not isCollapsed('search', key) then
-                    addGroups(out, list, 'search', key .. ':', professions, true, false, 12)
+            list[#list + 1] = entry
+            total = total + 1
+        end
+        for _, node in ipairs(nodes) do
+            node.count = #byProfession[node.id]
+        end
+        local selected = presentGroup(nodes, B.state.hitGroup)
+        local stamp = D.Revision() .. '|' .. B.state.query
+        local x, listWidth = placeSide(B.hitsSide, B.hitsCaptions, nodes, total, selected, stamp, width, SEARCH_TOP, gridHeight, B.SetHitGroup)
+        B.hits:ClearAllPoints()
+        B.hits:SetPoint('TOPLEFT', x, -(SEARCH_TOP + CAPTIONS))
+        local key = stamp .. '|' .. groupStamp() .. '|' .. (selected or '')
+        local items = showList(B.hits, listWidth, math.max(60, gridHeight - CAPTIONS), key, function()
+            local out = {}
+            for _, node in ipairs(nodes) do
+                if not selected or node.key == selected then
+                    local list = byProfession[node.id]
+                    out[#out + 1] = headerItem('search', node.key, node.label, #list, 0)
+                    if not isCollapsed('search', node.key) then
+                        addGroups(out, list, 'search', node.key .. ':', professions, true, false, 12)
+                    end
                 end
             end
             return out
@@ -777,6 +1036,8 @@ local function renderLevel1(width, height)
     local none = isSearch and count == 0
     B.empty:SetShown(none)
     if none then
+        B.hitsSide:Hide()
+        B.hitsCaptions:Hide()
         B.empty:ClearAllPoints()
         B.empty:SetPoint('TOP', B.l1, 'TOP', 0, -(SEARCH_TOP + 40))
         B.empty:SetState(tr('No recipe found'), tr('Try another name.'), 'search')
@@ -829,7 +1090,10 @@ local function renderLevel2(width, height)
     end
     local emptyTitle, emptyHint
     if tab == 'recipes' then
-        if B.search2:GetText() ~= (state.query2 or '') then
+        -- Only a query that did not come from the box is written into it: a redraw while the player types must not
+        -- put the last searched text back.
+        if B.search2.shownQuery ~= (state.query2 or '') then
+            B.search2.shownQuery = state.query2 or ''
             B.search2:SetText(state.query2 or '')
         end
         -- The guild filter follows the current guild cache; outside a guild it falls back to "all".
@@ -847,33 +1111,40 @@ local function renderLevel2(width, height)
         B.filter:ClearAllPoints()
         B.filter:SetPoint('TOPLEFT', searchWidth + 12, 0)
         B.filter:Select(state.mode)
-        local listTop = SEARCH_TOP + SORT_ROW
-        B.sortLabel:ClearAllPoints()
-        B.sortLabel:SetPoint('TOPLEFT', 0, -(SEARCH_TOP + 7))
-        B.sort:ClearAllPoints()
-        B.sort:SetPoint('TOPLEFT', SORT_X, -SEARCH_TOP)
-        B.sort:Select(state.sort)
+        local listTop = SEARCH_TOP
         B.crafterBar:SetShown(state.crafter ~= nil)
         if state.crafter then
-            local barX = SORT_X + 3 * 90 + 16
             B.crafterBar:ClearAllPoints()
-            B.crafterBar:SetPoint('TOPLEFT', barX, -(SEARCH_TOP + 1))
-            B.crafterBar:SetWidth(math.max(60, width - barX))
+            B.crafterBar:SetPoint('TOPLEFT', 0, -listTop)
+            B.crafterBar:SetWidth(width)
+            listTop = listTop + CRAFTER_BAR + 4
             B.crafterBar.text:SetText(tr('Only from %s', shortName(memberName(id, state.crafter))))
             B.crafterClose:ClearAllPoints()
             B.crafterClose:SetPoint('LEFT', B.crafterBar.text, 'RIGHT', 6, 0)
         end
-        B.recipeList:ClearAllPoints()
-        B.recipeList:SetPoint('TOPLEFT', 0, -listTop)
         local professions = professionMap()
-        local key = table.concat({ revision, id, state.mode, state.query2 or '', state.crafter or '', groupStamp() }, '|')
-        local items = showList(B.recipeList, width, math.max(60, paneHeight - listTop), key, function()
+        local stamp = table.concat({ revision, id, state.mode, state.query2 or '', state.crafter or '' }, '|')
+        local listX, listWidth, listHeight, selected, rows = 0, width, math.max(60, paneHeight - listTop), nil, nil
+        if state.mode ~= 'missing' then
+            rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter, catalog = true })
+        end
+        if rows and #rows > 0 then
+            local nodes = G.Tree(G.Build(rows, state.sort))
+            selected = presentGroup(nodes, state.group)
+            listX, listWidth = placeSide(B.side, B.captions, nodes, #rows, selected, stamp, width, listTop, listHeight, B.SetGroup)
+            listTop, listHeight = listTop + CAPTIONS, math.max(60, listHeight - CAPTIONS)
+        else
+            B.side:Hide()
+            B.captions:Hide()
+        end
+        B.recipeList:ClearAllPoints()
+        B.recipeList:SetPoint('TOPLEFT', listX, -listTop)
+        local items = showList(B.recipeList, listWidth, listHeight, stamp .. '|' .. groupStamp() .. '|' .. (selected or ''), function()
             local out = {}
-            if state.mode == 'missing' then
+            if not rows then
                 return missingItems(id, state.query2)
             end
-            local rows = D.Recipes(id, { query = state.query2, mode = state.mode, crafter = state.crafter, catalog = true })
-            addGroups(out, rows, tostring(id), '', professions, false, state.mode == 'guild', 0)
+            addGroups(out, rows, tostring(id), '', professions, false, state.mode == 'guild', 0, selected)
             return out
         end)
         if #items == 0 then
@@ -949,12 +1220,31 @@ local function known(professionID)
     return false
 end
 
+-- Another selection starts at the top of its list.
+local function toTop(view)
+    view.zenialOffset = 0
+    view:SetVerticalScroll(0)
+end
+
+-- Selection in the group column (nil = all recipes): recipes of a profession, search hits.
+function B.SetGroup(key)
+    B.state.group = key
+    toTop(B.recipeList)
+    B.Refresh()
+end
+function B.SetHitGroup(key)
+    B.state.hitGroup = key
+    toTop(B.hits)
+    B.Refresh()
+end
+
 function B.SetQuery(text)
     text = type(text) == 'string' and text or ''
     if text == B.state.query then
         return
     end
     B.state.query = text
+    toTop(B.hits)
     B.Refresh()
 end
 
@@ -964,6 +1254,7 @@ function B.SetQuery2(text)
         return
     end
     B.state.query2 = text
+    toTop(B.recipeList)
     B.Refresh()
 end
 
@@ -1006,7 +1297,8 @@ function B.Open(professionID, recipeID)
     state.level, state.professionID, state.recipeID = 2, professionID, nil
     if reset then
         state.tab = dir().GATHERING[professionID] and 'members' or 'recipes'
-        state.mode, state.crafter, state.query2 = 'all', nil, ''
+        state.mode, state.crafter, state.query2, state.group = 'all', nil, '', nil
+        B.search2.shownQuery = nil -- also drops text that was typed but not searched yet
     end
     if Z.RecipeSync and Z.RecipeSync.RequestLegacy then
         Z.RecipeSync.RequestLegacy(professionID)
@@ -1022,7 +1314,8 @@ function B.ShowRecipe(professionID, recipeID)
     local state = B.state
     if state.professionID ~= professionID then
         state.tab = dir().GATHERING[professionID] and 'members' or 'recipes'
-        state.mode, state.crafter, state.query2 = 'all', nil, ''
+        state.mode, state.crafter, state.query2, state.group = 'all', nil, '', nil
+        B.search2.shownQuery = nil -- also drops text that was typed but not searched yet
     end
     state.level, state.professionID, state.recipeID = 3, professionID, recipeID
     if B.recipeView then

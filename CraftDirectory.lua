@@ -288,6 +288,11 @@ function D.Professions()
     st.list=out;return out
 end
 
+-- Ingredients from the game data, for recipes whose list came without them.
+local function catalogMaterials(professionID,id)
+    local info=Z.CraftGrouping and Z.CraftGrouping.Info(professionID,id)
+    return info and info.materials or""
+end
 local function recipeRows(st,pd)
     if pd.rows then return pd.rows end
     local rows={}
@@ -296,7 +301,7 @@ local function recipeRows(st,pd)
         local own={};for i,o in ipairs(r.ownChars)do own[i]=o.name end
         local reachable,guildN,guildOnline=requestable(st,r)
         -- guild / guildOnline: crafters of the own guild (never the own characters, those are "own").
-        r.row={id=r.id,professionID=pd.id,itemID=r.itemID,name=r.name,resolved=r.resolved,materials=r.materials,crafters=#r.holders+#r.ownChars,
+        r.row={id=r.id,professionID=pd.id,itemID=r.itemID,name=r.name,resolved=r.resolved,materials=r.materials~=""and r.materials or catalogMaterials(pd.id,r.id),crafters=#r.holders+#r.ownChars,
             online=r.resolved and reachable or 0,own=own,guild=guildN,guildOnline=r.resolved and guildOnline or 0}
         rows[#rows+1]=r
     end
@@ -319,7 +324,7 @@ local function catalogRows(st,pd)
                 local itemID=tonumber(item)
                 local name,resolved=D.RecipeName(id,itemID,nil)
                 local r={id=id,itemID=itemID,name=name,lname=lower(name),catalog=true,holders={},ownChars={}}
-                r.row={id=id,professionID=pd.id,itemID=itemID,name=name,resolved=resolved,materials="",crafters=0,online=0,own={},guild=0,guildOnline=0,nobody=true}
+                r.row={id=id,professionID=pd.id,itemID=itemID,name=name,resolved=resolved,materials=catalogMaterials(pd.id,id),crafters=0,online=0,own={},guild=0,guildOnline=0,nobody=true}
                 rows[#rows+1]=r
             end
         end
