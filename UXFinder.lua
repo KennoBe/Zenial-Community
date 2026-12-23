@@ -814,8 +814,80 @@ local function describe(r, context)
     return d
 end
 
+-- Right click on a card: invite the player or the leader, or write to them without a prepared text. The menu belongs to
+-- the entry it was opened for. Own entries have none.
+local function cardContact(item)
+    if item.partner then
+        local m = item.partner
+        local d = describePartner(m)
+        return { key = m.key, invite = d.actions[1].click, whisper = d.actions[2].click }
+    elseif item.public then
+        return U.FinderPublic.CardContact(item.public)
+    end
+    local r = item.row
+    if not r or r.own or U.ActivityActionState(r).whisper ~= true then
+        return nil
+    end
+    return { key = r.key, invite = function()
+        U.InviteFinderSeeker(r.key)
+    end, whisper = function()
+        U.ActivityWhisper(r.key)
+    end }
+end
+local function closeCardMenu()
+    local menu = F.cardMenu
+    if menu and menu.popup:IsShown() then
+        menu.popup:Hide()
+        if U.Shared.openPopup == menu.popup then
+            U.Shared.openPopup = nil
+        end
+    end
+end
+local function openCardMenu(card)
+    local menu, state = F.cardMenu, F.cardMenuState
+    local again = menu and menu.popup:IsShown() and state.card == card
+    closeCardMenu()
+    local contact = card.zenialItem and cardContact(card.zenialItem)
+    if again or not contact then
+        return
+    end
+    if not menu then
+        menu = U.Shared.selector(F.frame, '', 0, 0, 170, {}, function(value)
+            local open = F.cardMenuState.contact
+            if value == 'INVITE' then
+                open.invite()
+            elseif value == 'WHISPER' then
+                open.whisper()
+            end
+        end, function(value)
+            return tr(value == 'INVITE' and 'Invite' or 'Whisper')
+        end)
+        menu.caption:Hide()
+        menu.button:Hide()
+        F.cardMenu = menu
+    end
+    F.cardMenuState = { card = card, contact = contact }
+    menu:SetOptions({ 'WHISPER', 'INVITE' }, nil)
+    menu.popup:ClearAllPoints()
+    menu.popup:SetPoint('TOPLEFT', card, 'BOTTOMLEFT', 48, 6)
+    menu.button:GetScript('OnClick')(menu.button)
+end
+-- After a redraw: the menu closes when its card left the screen or shows another entry.
+function F.KeepCardMenu()
+    local menu, state = F.cardMenu, F.cardMenuState
+    if not (menu and menu.popup:IsShown()) then
+        return
+    end
+    local item = state.card.zenialItem or {}
+    local shown = item.partner or item.public or item.row
+    if not state.card:IsVisible() or not shown or shown.key ~= state.contact.key then
+        closeCardMenu()
+    end
+end
+
 local function createCard(parent)
     local card = CreateFrame('Button', nil, parent)
+    card:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
     card.fill = card:CreateTexture(nil, 'BACKGROUND')
     card.fill:SetAllPoints()
     T.Tint(card.fill, 'SetColorTexture', 'panel')
@@ -902,8 +974,10 @@ local function createCard(parent)
             GameTooltip:Hide()
         end
     end)
-    card:SetScript('OnClick', function(self)
-        if self.zenialClick then
+    card:SetScript('OnClick', function(self, button)
+        if button == 'RightButton' then
+            openCardMenu(self)
+        elseif self.zenialClick then
             self.zenialClick()
         end
     end)
@@ -959,7 +1033,7 @@ local function updateCard(card, item, width, context)
             FP.Mark(d, r)
         end
     end
-    card.row, card.public = r, item.public
+    card.row, card.public, card.zenialItem = r, item.public, item
     card.zenialCommon = d.commonTitles
     card.zenialHover = d.hover
     card:SetSize(width, CARD_HEIGHT)
@@ -1402,11 +1476,12 @@ end
 function U.InviteFinderSeeker(key)
     local r = Z.ActivityBoard.Get(key)
     local contact = r and not r.own and Z.db.contacts[r.owner]
-    if not contact then
+    local target = contact and contact.target or r and not r.own and r.data and r.data.ownerTarget
+    if not target then
         U.Message(tr('This activity is no longer available.'))
         return false
     end
-    local ok, why = A.Invite(contact.target)
+    local ok, why = A.Invite(target)
     U.Message(ok and tr('Invitation submitted; awaiting response.') or tr(why))
     return ok and true or false
 end

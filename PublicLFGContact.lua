@@ -30,6 +30,8 @@ local ORDER = { 'TANK', 'HEALER', 'DAMAGER' }
 X.WORDS, X.ROLE_ORDER = TEXT, ORDER
 
 local contacts = {}
+-- Leaders the player opened an empty whisper to (X.Expect), this session only: { [identity key] = { row, at } }.
+local expected = {}
 
 local function identity(name)
     if not A.Safe(name) or type(name) ~= 'string' then
@@ -40,7 +42,7 @@ end
 
 -- Loads and cleans the record of this character: valid entries of the last day, the newest fifty.
 function X.Initialize()
-    contacts = {}
+    contacts, expected = {}, {}
     if not Z.storageKey then
         return
     end
@@ -204,6 +206,14 @@ function X.Prepare(row, text)
     return true, nil, how
 end
 
+-- The player writes to the leader in their own words: nothing is locked or remembered until the game reports the whisper.
+function X.Expect(row)
+    local key = identity(row.leader)
+    if key then
+        expected[key] = { row = row, at = A.Now() }
+    end
+end
+
 -- Names of the players in the own group, as identity keys.
 local function groupKeys()
     local out, total = {}, A.Call(GetNumGroupMembers) or 0
@@ -222,7 +232,7 @@ end
 
 -- CHAT_MSG_WHISPER_INFORM: the client reports a whisper of the player. GROUP_ROSTER_UPDATE: the group changed.
 function X.OnEvent(event, ...)
-    if #contacts == 0 then
+    if #contacts == 0 and next(expected) == nil then
         return
     end
     local changed, now = false, A.Now()
@@ -232,6 +242,14 @@ function X.OnEvent(event, ...)
         for _, entry in ipairs(contacts) do
             if key and entry.key == key and entry.state == 'OPENED' and now - entry.at <= WATCH then
                 entry.state, entry.at, changed = 'SENT', now, true
+            end
+        end
+        local own = key and expected[key]
+        if own then
+            expected[key] = nil
+            if now - own.at <= WATCH and X.State(own.row) ~= 'JOINED' then
+                record(own.row, 'SENT')
+                changed = true
             end
         end
     elseif event == 'GROUP_ROSTER_UPDATE' then

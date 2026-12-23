@@ -1271,6 +1271,22 @@ local function invite(row)
     end
     U.Message(ok and tr('Invitation sent.') or tr(why or 'Inviting is unavailable.'))
 end
+-- For the right-click menu of a card: whom it means, and how to invite and write without a prepared text. nil while the
+-- name of the leader is not known.
+function FP.CardContact(row)
+    if not displayName(row.leader) then
+        return nil
+    end
+    return { key = row.key, invite = function()
+        invite(row)
+    end, whisper = function()
+        if A.Whisper(row.leader) then
+            X.Expect(row)
+        else
+            U.Message(tr('Whisper is unavailable.'))
+        end
+    end }
+end
 
 local function tierBadge(d, fit)
     local label = fit and TIER_LABEL[fit.tier]
@@ -1700,6 +1716,7 @@ function FP.End()
     if U.WhisperDesigner and U.WhisperDesigner.KeepMenu then
         U.WhisperDesigner.KeepMenu()
     end
+    F.KeepCardMenu()
     FP.cache = nil
 end
 
