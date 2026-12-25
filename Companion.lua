@@ -299,7 +299,7 @@ local function partMessage(topic,data,row,fields,repeated)
     -- A message that cannot be encoded or is too large drops this topic only; the export goes on.
     local ok,body=pcall(P.Json,{origin='timer',uptime=A.Clock(),data=data})
     if not ok then C.sequence=C.sequence-1;C.reason='Payload could not be encoded: '..topic;return nil end
-    local lines,reason=P.Frames(C.source,C.session,C.sequence,topic,row.observedAt,body)
+    local lines,reason=P.Frames(C.source,C.session,C.sequence,topic,fields.at or row.observedAt,body)
     if not lines then C.sequence=C.sequence-1;C.reason='Payload dropped: '..topic..' ('..tostring(reason)..')';return nil end
     -- A lost change blocks all later ones until the next full message, so it is shown twice.
     if repeated and#lines>1 then for i=1,#lines do lines[#lines+1]=lines[i]end end
@@ -344,7 +344,10 @@ end
 -- v2 community like the inventory: a full community in parts of about 600 B of member rows (at most 64, else larger
 -- parts), all other fields in part 1 only; in between only the changed and removed members on top of the held one.
 -- The snapshot name comes from the stable signature. The Companion takes at most 400 members in parts.
-local COMMUNITY_PART_BYTES,COMMUNITY_MAX_PARTS=600,64
+-- A long member list takes minutes beside the other topics. Every full one goes round twice under the same snapshot name:
+-- the Companion keeps the parts it has, so the second round fills what a covered window or a lost line left out. Each part
+-- carries the time it is sent; with the time of the collection the Companion would refuse everything after ten minutes.
+local COMMUNITY_PART_BYTES,COMMUNITY_MAX_PARTS,COMMUNITY_ROUNDS=600,64,2
 local function communityParts(data,snapshot)
     local sizes,rowBytes={},T.rowBytes
     for i,row in ipairs(data.members)do sizes[i]=rowBytes[row]or#P.Json(row)end
@@ -387,11 +390,11 @@ local function communityJob()
             if prior.snapshot==snapshot then return nil end
             return partMessage('community',communityChanges(row,prior,snapshot),row,{fullAt=prior.fullAt,snapshot=snapshot},true)
         end
-        cycle={parts=communityParts(row.data,snapshot),index=1,row=row,snapshot=snapshot,fullAt=A.Clock()};C.communityParts=cycle
+        cycle={parts=communityParts(row.data,snapshot),index=1,round=1,row=row,snapshot=snapshot,fullAt=A.Clock()};C.communityParts=cycle
     end
-    local part=cycle.parts[cycle.index];local last=cycle.index==#cycle.parts
-    if last then C.communityParts=nil else cycle.index=cycle.index+1 end
-    return partMessage('community',part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
+    local part=cycle.parts[cycle.index];local ending=cycle.index==#cycle.parts;local last=ending and cycle.round==COMMUNITY_ROUNDS
+    if last then C.communityParts=nil elseif ending then cycle.index,cycle.round=1,cycle.round+1 else cycle.index=cycle.index+1 end
+    return partMessage('community',part,cycle.row,{at=A.Now(),fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
 end
 -- The envelope of an ordinary topic is the signature (the encoding of its data) between fixed keys, which the
 -- encoder writes in sorted order: data, origin, uptime. The shortcut gives the same text without encoding the data twice.
