@@ -33,12 +33,13 @@ function C.Status()
     return{state=C.state or'disabled',reason=C.reason or'',sent=C.stats and C.stats.sent or 0,automatic=C.stats and C.stats.automatic or 0,queued=C.pendingCount or 0,
         session=C.session or'',lastSend=C.lastSend or 0,transport='pixel',pixelPackets=C.Pixel and C.Pixel.packets or 0}
 end
+function C.ForgetPresence()C.communityNow=nil;C.presenceSet=nil;C.presenceAt=nil;C.presenceWanted=nil end
 function C.Stop(reason)
     if C.QuestAreas then C.QuestAreas.Reset()end
     if Z.Events then Z.Events.Reset()end
     if C.Pixel and not C.debugPixel then C.Pixel.Stop()end
     C.inventoryDirty=true;C.inventoryCollectedAt=nil;C.running=false;C.state=reason and'blocked'or'disabled';C.reason=reason or'';C.jobs={};C.latest={};C.inventoryParts=nil;C.chatChain=nil;C.due={};C.signatures={};C.finished={};C.pendingCount=0
-    C.communityParts=nil;C.v2=nil;C.digestDue=nil;C.digestPending=nil;C.questsCheckedAt=nil;C.portrait=nil
+    C.communityParts=nil;C.ForgetPresence();C.v2=nil;C.digestDue=nil;C.digestPending=nil;C.questsCheckedAt=nil;C.portrait=nil
     if C.SetActive then C.SetActive(C.debugPixel==true)end
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.positionRenewAt=0;C.positionSent=nil
     if Z.CompanionProgress then Z.CompanionProgress.Refresh()end
@@ -91,7 +92,7 @@ function C.BeginSession()
     if Z.CompanionLink then Z.CompanionLink.Begin(C.source)end
     -- The caps of the link file read at loading count for every session of this load (CompanionLinkReader.lua).
     C.v2=Z.CompanionLink~=nil and Z.CompanionLink.Caps().digest==true
-    C.communityParts=nil;C.questsCheckedAt=nil;C.digestCursor=1;C.digestPending=nil
+    C.communityParts=nil;C.ForgetPresence();C.questsCheckedAt=nil;C.digestCursor=1;C.digestPending=nil
     C.chatRows={};C.chatCounter=0;C.chatDropped=0;C.portrait=nil
     C.questPoints={}
     if C.Pixel and not C.debugPixel then C.Pixel.Stop();C.Pixel.packets=0 end
@@ -129,7 +130,7 @@ function C.SetCategory(topic,enabled)
     C.settings.categories[topic]=enabled==true;C.jobs[topic]=nil;C.latest[topic]=nil;C.signatures[topic]=nil;C.due[topic]=0;C.due.policy=0
     if Z.CompanionLink then Z.CompanionLink.Forget()end
     if topic=='inventory'then C.inventoryParts=nil;C.finished.inventory=nil;C.inventoryDirty=true end
-    if topic=='community'then C.communityParts=nil;C.finished.community=nil end
+    if topic=='community'then C.communityParts=nil;C.ForgetPresence();C.finished.community=nil end
     if topic=='position'then
         for _,related in ipairs({'map','mapcatalog'})do C.settings.categories[related]=enabled==true;C.jobs[related]=nil;C.latest[related]=nil;C.signatures[related]=nil;C.due[related]=0 end
         C.mapCatalogIDs=nil
@@ -222,14 +223,30 @@ local function communitySignature(data)
     end
     return P.Json(rest)..'|'..table.concat(order,','),members
 end
+local function onlineFirst(members)
+    local out={}
+    for _,row in ipairs(members)do if row.online then out[#out+1]=row end end
+    for _,row in ipairs(members)do if not row.online then out[#out+1]=row end end
+    return out
+end
+-- v2 community, part 0: who is online, without waiting for the full list, which takes many minutes. It goes out with the
+-- first collection, when somebody comes or goes, and otherwise about every minute.
+local PRESENCE_EVERY=55
+local function notePresence(data,members)
+    local online={};for _,row in ipairs(data.members)do if row.online then online[#online+1]=row.key end end
+    local set=table.concat(online,'\n')
+    if set~=C.presenceSet or A.Clock()-(C.presenceAt or-math.huge)>=PRESENCE_EVERY then C.presenceWanted=true end
+    C.communityNow={data=data,members=members,online=online,set=set}
+end
 function C.Queue(topic,data,force)
     -- Read times change with every collection, so with them every unchanged topic would look new (VOLATILE above).
     local fields=VOLATILE[topic]or C.v2 and VOLATILE_V2[topic];local saved
     if fields then saved={};for i,key in ipairs(fields)do saved[i]=data[key];data[key]=nil end end
     local stable=C.v2 and topic=='community'and type(data.members)=='table'
-    -- The Companion takes at most 400 members in parts and changes: the first 400 in the usual key order, marked as cut.
+    -- The Companion takes at most 400 members in parts and changes: who is online first, then the others in key order, marked as cut.
     if stable and#data.members>COMMUNITY_MAX_MEMBERS then
-        local kept=P.Array();for i=1,COMMUNITY_MAX_MEMBERS do kept[i]=data.members[i]end;data.members=kept;data.truncated=true
+        local first=onlineFirst(data.members);local kept=P.Array();for i=1,COMMUNITY_MAX_MEMBERS do kept[i]=first[i]end
+        table.sort(kept,function(a,b)return a.key<b.key end);data.members=kept;data.truncated=true
     end
     local ok,signature,members
     if stable then ok,signature,members=pcall(communitySignature,data)
@@ -243,6 +260,7 @@ function C.Queue(topic,data,force)
         if topic=='inventory'then data.items=P.Array();data.replace=true end
         signature=P.Json(data);C.reason='Export unavailable: '..topic;changed();fields=nil;stable=false;members=nil
     end
+    if topic=='community'then if stable and#data.members>0 then notePresence(data,members)else C.ForgetPresence()end end
     -- `exact`: the signature is the encoding of exactly this data (not with left-out fields, nor for policy and chat, whose data is changed or shared), so the envelope can reuse it.
     if force or C.signatures[topic]~=signature then C.latest[topic]={data=data,signature=signature,observedAt=A.Now(),members=members,exact=not fields and not stable and topic~='character'and topic~='policy'and topic~='chat'or nil};C.signatures[topic]=signature end
     return true
@@ -342,20 +360,20 @@ local function inventoryJob()
     return inventoryMessage(part,cycle.row,{fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
 end
 -- v2 community like the inventory: a full community in parts of about 600 B of member rows (at most 64, else larger
--- parts), all other fields in part 1 only; in between only the changed and removed members on top of the held one.
+-- parts), online members first, all other fields in part 1 only; in between only the changed and removed members on top of the held one.
 -- The snapshot name comes from the stable signature. The Companion takes at most 400 members in parts.
 -- A long member list takes minutes beside the other topics. Every full one goes round twice under the same snapshot name:
 -- the Companion keeps the parts it has, so the second round fills what a covered window or a lost line left out. Each part
 -- carries the time it is sent; with the time of the collection the Companion would refuse everything after ten minutes.
 local COMMUNITY_PART_BYTES,COMMUNITY_MAX_PARTS,COMMUNITY_ROUNDS=600,64,2
 local function communityParts(data,snapshot)
-    local sizes,rowBytes={},T.rowBytes
-    for i,row in ipairs(data.members)do sizes[i]=rowBytes[row]or#P.Json(row)end
+    local sizes,rowBytes,members={},T.rowBytes,onlineFirst(data.members)
+    for i,row in ipairs(members)do sizes[i]=rowBytes[row]or#P.Json(row)end
     local parts,current,size
     local limit=COMMUNITY_PART_BYTES
     repeat
         parts={};current={members=P.Array()};parts[1]=current;size=0
-        for i,row in ipairs(data.members)do
+        for i,row in ipairs(members)do
             if size>0 and size+sizes[i]>limit then current={members=P.Array()};parts[#parts+1]=current;size=0 end
             current.members[#current.members+1]=row;size=size+sizes[i]
         end
@@ -380,6 +398,28 @@ local function communityInParts(row)
     local data=row and row.data
     return row~=nil and row.members~=nil and data.available~=false and#data.members>0
 end
+-- Part 0: {part=0,online={keys},members={rows}}. While a full list is under way no change can be sent; the online members
+-- that changed since it was collected then travel here, as many as fit, each state once. The next change names them again
+-- (communityJob), because the Companion holds them on top of the full list.
+local PRESENCE_ROW_BYTES=1200
+local function presenceJob()
+    local now,cycle=C.communityNow,C.communityParts
+    C.presenceWanted=nil;C.presenceSet=now.set;C.presenceAt=A.Clock()
+    local data={part=0,online=P.Array(now.online),members=P.Array()}
+    if cycle then
+        local size=0
+        for _,row in ipairs(now.data.members)do
+            local key=row.key;local json=now.members[key]
+            if row.online and json~=(cycle.live[key]or cycle.row.members[key])and size+#json<=PRESENCE_ROW_BYTES then
+                data.members[#data.members+1]=row;size=size+#json;cycle.live[key]=json
+            end
+        end
+    end
+    -- Shown twice like every part, except a very long one: it comes again within a minute anyway.
+    local job=partMessage('community',data,{data=data},{at=A.Now(),partial=true},#now.online<=100)
+    if job then job.presence=true end
+    return job
+end
 local function communityJob()
     local cycle=C.communityParts
     if not cycle then
@@ -387,14 +427,20 @@ local function communityJob()
         local snapshot=P.Source(row.signature);local prior=C.finished.community
         if prior and(not prior.snapshot or A.Clock()-prior.fullAt>=COMMUNITY_FULL_AFTER)then prior=nil end
         if prior then
-            if prior.snapshot==snapshot then return nil end
+            if prior.snapshot==snapshot and not prior.dirty then return nil end
             return partMessage('community',communityChanges(row,prior,snapshot),row,{fullAt=prior.fullAt,snapshot=snapshot},true)
         end
-        cycle={parts=communityParts(row.data,snapshot),index=1,round=1,row=row,snapshot=snapshot,fullAt=A.Clock()};C.communityParts=cycle
+        cycle={parts=communityParts(row.data,snapshot),index=1,round=1,row=row,snapshot=snapshot,fullAt=A.Clock(),live={}};C.communityParts=cycle
     end
     local part=cycle.parts[cycle.index];local ending=cycle.index==#cycle.parts;local last=ending and cycle.round==COMMUNITY_ROUNDS
     if last then C.communityParts=nil elseif ending then cycle.index,cycle.round=1,cycle.round+1 else cycle.index=cycle.index+1 end
-    return partMessage('community',part,cycle.row,{at=A.Now(),fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
+    local job=partMessage('community',part,cycle.row,{at=A.Now(),fullAt=last and A.Clock()or cycle.fullAt,snapshot=cycle.snapshot,partial=not last},true)
+    if job and last and next(cycle.live)then
+        local members={};for key,json in pairs(cycle.row.members)do members[key]=json end
+        for key in pairs(cycle.live)do members[key]=''end
+        job.members=members;job.dirty=true
+    end
+    return job
 end
 -- The envelope of an ordinary topic is the signature (the encoding of its data) between fixed keys, which the
 -- encoder writes in sorted order: data, origin, uptime. The shortcut gives the same text without encoding the data twice.
@@ -412,6 +458,7 @@ end
 function C.Job(topic)
     if C.jobs[topic]then return C.jobs[topic]end
     if topic=='inventory'then return inventoryJob()end
+    if topic=='community'and C.presenceWanted and C.communityNow then return presenceJob()end
     if topic=='community'and(C.communityParts or communityInParts(C.latest.community))then return communityJob()end
     local row=C.latest[topic];if not row then return nil end;C.latest[topic]=nil
     C.sequence=C.sequence+1
@@ -504,6 +551,9 @@ local function choose()
         if not C.positionTurn then C.positionTurn=true;return'position'end
     end
     C.positionTurn=false
+    -- Who is online gets every other of the remaining lines until it is out.
+    C.presenceTurn=not C.presenceTurn
+    if C.presenceTurn and(C.presenceWanted or C.jobs.community and C.jobs.community.presence)then return'community'end
     -- Reserve one in four non-position lines for initial descriptions/essential
     -- atlas records. Movement keeps its half; normal topics retain a fair share.
     C.bootstrapTurn=(C.bootstrapTurn or 0)+1
@@ -518,7 +568,7 @@ local function choose()
     if C.bootstrapTurn%4==2 and(C.jobs.inventory or C.latest.inventory or C.inventoryParts)then return'inventory'end
     local order={'identity','policy','heartbeat'};for _,topic in ipairs(C.TOPICS)do if topic~='position'then order[#order+1]=topic end end
     for _=1,#order do local topic=order[C.cursor];C.cursor=C.cursor%#order+1
-        if C.jobs[topic]or C.latest[topic]or topic=='inventory'and C.inventoryParts or topic=='community'and C.communityParts then return topic end
+        if C.jobs[topic]or C.latest[topic]or topic=='inventory'and C.inventoryParts or topic=='community'and(C.communityParts or C.presenceWanted)then return topic end
     end
     return'position'
 end
@@ -637,7 +687,7 @@ function C.Tick()
         if not C.SendLine(line,'timer')then return end
         job.next=job.next+1
         if job.next>#job.lines then
-            if not job.partial then C.finished[topic]={data=job.data,sequence=job.sequence,fullAt=job.fullAt,sentAt=clock,snapshot=job.snapshot,signature=job.signature,members=job.members}end;C.jobs[topic]=nil
+            if not job.partial then C.finished[topic]={data=job.data,sequence=job.sequence,fullAt=job.fullAt,sentAt=clock,snapshot=job.snapshot,signature=job.signature,members=job.members,dirty=job.dirty}end;C.jobs[topic]=nil
             if topic=='identity'then
                 -- A receiver may start at any time. Every repeated identity is
                 -- immediately followed by a fresh consent policy, without a reply.

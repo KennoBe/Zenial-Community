@@ -164,14 +164,16 @@ T.rowBytes=setmetatable({},{__mode='k'})
 function T.community()
     local rows=P.Array();local now=A.Now();local count,bytes=0,0;local truncated=false
     local offers=P.Array();local offerBytes=0;local offersTruncated=false
-    local keys={};for key in pairs(Z.db.contacts or{})do keys[#keys+1]=key end;table.sort(keys)
+    -- Who is online comes first, so a list that is cut loses offline members only.
+    local keys,here={},{};for key in pairs(Z.db.contacts or{})do keys[#keys+1]=key;here[key]=Z.IsOnline(key)==true end
+    table.sort(keys,function(a,b)if here[a]~=here[b]then return here[a]end;return a<b end)
     for _,key in ipairs(keys)do local c=Z.db.contacts[key]
         if key~=Z.me.key and not Z.db.blocked[key]then
             local peer=Z.db.peers[key];local presence=peer and peer.presence;local pos=Z.CommunityMap.positions and Z.CommunityMap.positions[key]
             local profile=peer and peer.data;local professions=P.Array()
             for _,p in ipairs(profile and profile.professions or{})do if#professions<6 then professions[#professions+1]={id=number(p.id),name=text(p.name,64),rank=number(p.rank),max=number(p.max)}end end
             local record=Z.QuestHelper.Record(key);local quests=P.Array();if record then for id in pairs(record.ids)do quests[#quests+1]=id end;table.sort(quests)end
-            local online=Z.IsOnline(key)==true
+            local online=here[key]
             local position;if pos and peer and presence and pos.session==peer.session and pos.hasPos~=false and pos.mapID>0 and now-pos.at<300 and pos.at<=now+120 and online then
                 position={mapID=pos.mapID,x=pos.x/10000,y=pos.y/10000,at=pos.at}
             end
