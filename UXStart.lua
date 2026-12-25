@@ -71,7 +71,9 @@ function S.Figures()
     end
     local Q, G = Z.QuestHelper, Z.QuestGroups
     if Q and G and Q.Sharing and Q.Sharing() and G.CurrentCandidates then
-        out.partners = #(G.CurrentCandidates())
+        local candidates = G.CurrentCandidates()
+        out.partners = #candidates
+        out.partner = candidates[1]
     end
     return out
 end
@@ -184,7 +186,7 @@ function S.Priority(snap)
 end
 
 local TILES = {
-    { key = 'online', icon = 'members', label = 'Online / known', go = function()
+    { key = 'online', short = 'Online / known', icon = 'members', label = 'Online / known', go = function()
         -- The figure counts online members, so the list it leads to shows exactly those. The saved status filter
         -- stays as it is and comes back when the page is left.
         local status, page = U.memberStatus, U.pages[1]
@@ -206,18 +208,18 @@ local TILES = {
             U.Shared.refreshMembers()
         end
     end },
-    { key = 'groups', icon = 'activities', label = 'Open groups', go = function()
+    { key = 'groups', short = 'Groups', icon = 'activities', label = 'Open groups', go = function()
         U.Navigate('activities', 'now')
     end },
-    { key = 'seekers', icon = 'search', label = 'Players looking for a group', go = function()
+    { key = 'seekers', short = 'Players looking', icon = 'search', label = 'Players looking for a group', go = function()
         U.Navigate('activities', 'now')
     end },
-    { key = 'planned', icon = 'calendar', label = 'Planned groups', go = function()
+    { key = 'planned', short = 'Planned', icon = 'calendar', label = 'Planned groups', go = function()
         U.Navigate('planner', 'appointments')
     end },
 }
 local SMALL = {
-    { key = 'requests', icon = 'invite', label = 'Requests waiting for you', go = function()
+    { key = 'requests', short = 'Requests', icon = 'invite', label = 'Requests waiting for you', go = function()
         local row = S.RequestTarget(S.figures and S.figures.snapshot)
         if row then
             U.OpenActivity(row.key)
@@ -225,13 +227,13 @@ local SMALL = {
             U.Navigate('activities', 'now')
         end
     end },
-    { key = 'waiting', icon = 'clock', label = 'Your open requests', go = function()
+    { key = 'waiting', short = 'Own requests', icon = 'clock', label = 'Your open requests', go = function()
         U.Navigate('groups', 'outgoing')
     end },
-    { key = 'help', icon = 'quests', label = 'Quest and PvP help', go = function()
+    { key = 'help', short = 'Help Requests', icon = 'quests', label = 'Quest and PvP help', go = function()
         U.Navigate('activities', 'now')
     end },
-    { key = 'partners', icon = 'quests', label = 'Players with quests in common', go = function()
+    { key = 'partners', short = 'Quest partners', icon = 'quests', label = 'Players with quests in common', go = function()
         U.Navigate('quests', 'shared')
     end },
 }
@@ -260,6 +262,70 @@ local function size()
     return math.max(640, type(width) == 'number' and width > 0 and width or 856), math.max(360, type(height) == 'number' and height > 0 and height or 500)
 end
 
+-- One access of the status line: the caption and the figure side by side in a small clickable plate. The long name of
+-- the category stands in its tooltip.
+function S.Pill(parent, spec)
+    local pill = K.StatTile(parent, { label = tr(spec.short), value = 0, onClick = spec.go })
+    pill.spec = spec
+    if pill.icon then
+        pill.icon:Hide()
+    end
+    T.Font(pill.label, 'caption', 'textSoft')
+    pill.label:ClearAllPoints()
+    pill.label:SetPoint('LEFT', 10, 0)
+    pill.label:SetHeight(14)
+    T.Font(pill.value, 'body', 'text')
+    pill.value:ClearAllPoints()
+    pill.value:SetPoint('LEFT', pill.label, 'RIGHT', 6, 0)
+    pill.value:SetHeight(14)
+    pill:HookScript('OnEnter', function(self)
+        if GameTooltip and GameTooltip.SetOwner then
+            GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM')
+            GameTooltip:SetText(tr(spec.label))
+            GameTooltip:Show()
+        end
+    end)
+    pill:HookScript('OnLeave', function()
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end)
+    return pill
+end
+
+-- Row below the status card for the one quest partner there is: by name, with a whisper. Every other category already
+-- has its figure in the line above, so it gets no second row.
+local function factRows(figures)
+    local partner = figures.partner
+    if figures.partners ~= 1 or not partner then
+        return {}
+    end
+    return { { text = Z.T('%s · quests in common: %d', (tostring(partner.target or ''):match('^([^%-]+)')) or '', #(partner.quests or {})),
+        click = function()
+            U.Navigate('quests', 'shared')
+        end, action = tr('Whisper'), whisper = partner.target } }
+end
+
+local function factRow(index)
+    local row = S.facts[index]
+    if row then
+        return row
+    end
+    row = {}
+    row.main = T.Button(S.frame, '', 100, 28, function()
+        if row.click then
+            row.click()
+        end
+    end, 'ghost')
+    row.action = T.Button(S.frame, '', 110, 24, function()
+        if row.whisper then
+            A.Whisper(row.whisper)
+        end
+    end, 'secondary')
+    S.facts[index] = row
+    return row
+end
+
 function U.CreateStart()
     if S.frame then
         return S.frame
@@ -274,13 +340,16 @@ function U.CreateStart()
     frame.fill:SetPoint('TOPLEFT', -8, 6)
     frame.fill:SetPoint('BOTTOMRIGHT', 8, -6)
     T.Tint(frame.fill, 'SetColorTexture', 'bg')
-    S.tiles, S.small = {}, {}
+    S.tiles, S.small, S.pills = {}, {}, {}
     for index, spec in ipairs(TILES) do
-        S.tiles[index] = K.StatTile(frame, { icon = spec.icon, label = tr(spec.label), value = 0, onClick = spec.go })
+        S.tiles[index] = S.Pill(frame, spec)
+        S.pills[#S.pills + 1] = S.tiles[index]
     end
     for index, spec in ipairs(SMALL) do
-        S.small[index] = K.StatTile(frame, { icon = spec.icon, label = tr(spec.label), value = 0, onClick = spec.go })
+        S.small[index] = S.Pill(frame, spec)
+        S.pills[#S.pills + 1] = S.small[index]
     end
+    S.facts = {}
     S.scope = K.Text(frame, tr('Figures from the ZENIAL community · known = contacts without blocked players'), 'caption', 'muted')
     call(S.scope, 'SetWordWrap', false)
     S.status = K.Card(frame, 'raised')
@@ -332,52 +401,78 @@ function U.RefreshStart(layoutOnly)
     end
     local snap = figures.snapshot
     local tileWidth = math.floor((width - 3 * GAP) / 4)
-    for index, spec in ipairs(TILES) do
-        local tile, value = S.tiles[index], figures[spec.key]
-        tile:ClearAllPoints()
-        tile:SetPoint('TOPLEFT', (index - 1) * (tileWidth + GAP), 0)
-        tile:SetSize(tileWidth, 68)
-        tile:SetValue(spec.key == 'online' and value .. ' / ' .. figures.members or value, value == 0 and 'muted' or (spec.key == 'groups' and 'success' or spec.key == 'seekers' and 'accentBlue' or 'text'))
+    -- One compact line with every access: zero figures stay in it, dimmed. It wraps only when the window is narrow.
+    for _, pill in ipairs(S.pills) do
+        local spec = pill.spec
+        local value = figures[spec.key]
+        pill:SetValue(spec.key == 'online' and value .. ' / ' .. figures.members or value, value == 0 and 'muted' or (spec.key == 'groups' and 'success' or spec.key == 'seekers' and 'accentBlue' or spec.key == 'requests' and 'goldBright' or 'text'))
+        T.Tint(pill.label, 'SetTextColor', value == 0 and 'muted' or 'textSoft')
     end
-    for index, spec in ipairs(SMALL) do
-        local tile, value = S.small[index], figures[spec.key]
-        tile:ClearAllPoints()
-        tile:SetPoint('TOPLEFT', (index - 1) * (tileWidth + GAP), -80)
-        tile:SetSize(tileWidth, 60)
-        tile:SetValue(value, value == 0 and 'muted' or (spec.key == 'requests' and 'goldBright' or 'text'))
+    local pillX, pillY, pillHeight = 0, 0, 28
+    for _, pill in ipairs(S.pills) do
+        local labelWidth, valueWidth = pill.label:GetStringWidth(), pill.value:GetStringWidth()
+        local pillWidth = math.max(56, math.ceil((tonumber(labelWidth) or 0) + (tonumber(valueWidth) or 0)) + 26)
+        if pillX > 0 and pillX + pillWidth > width then
+            pillX, pillY = 0, pillY + pillHeight + 6
+        end
+        pill:ClearAllPoints()
+        pill:SetPoint('TOPLEFT', pillX, -pillY)
+        pill:SetSize(pillWidth, pillHeight)
+        pillX = pillX + pillWidth + 6
     end
     S.scope:ClearAllPoints()
-    S.scope:SetPoint('TOPLEFT', 2, -146)
+    S.scope:SetPoint('TOPLEFT', 2, -(pillY + pillHeight + 6))
     S.scope:SetWidth(width - 4)
     S.scope:SetHeight(13)
-    local y = 168
-    -- Status card, one line: what matters most for the player; with nothing at all, a way to a group.
+    local y = pillY + pillHeight + 28
+    -- Status card, one line: what matters most for the player. With nothing to show the card stays away.
     local item = S.Priority(snap)
     local busy = busiest(snap, 4)
-    local show = item ~= nil or #busy == 0
-    S.status:SetShown(show)
-    if show then
+    S.status:SetShown(item ~= nil)
+    if item then
         S.status.item = item
-        if item then
-            S.status.over:SetText(K.Upper(tr(item.over)))
-            S.status.line:SetText(item.line)
-            S.status.open:SetText(tr('Show'))
-        else
-            S.status.over:SetText(K.Upper(tr('Today')))
-            S.status.line:SetText(tr('No group yet'))
-            S.status.open:SetText(tr('Create group'))
-        end
+        S.status.over:SetText(K.Upper(tr(item.over)))
+        S.status.line:SetText(item.line)
+        S.status.open:SetText(tr('Show'))
         S.status.line:SetWidth(math.max(80, width - 170))
         S.status:ClearAllPoints()
         S.status:SetPoint('TOPLEFT', 0, -y)
         S.status:SetSize(width, 46)
         y = y + 58
     end
+    local footer = 34
+    -- What exists besides: as many rows as the height leaves after the instance tiles' least size.
+    local rows = factRows(figures)
+    local room = math.max(0, math.floor((height - y - footer - 8 - 26 - 60) / 32))
+    for index = 1, math.max(#rows, #S.facts) do
+        local spec, row = rows[index], nil
+        if spec and index <= room then
+            row = factRow(index)
+            row.click, row.whisper = spec.click, spec.whisper
+            row.main:SetText(spec.text)
+            row.main:ClearAllPoints()
+            row.main:SetPoint('TOPLEFT', 0, -y)
+            row.main:SetSize(width, 28)
+            T.AlignButtonText(row.main, 12, spec.action and 130 or 8)
+            row.main:Show()
+            row.action:SetShown(spec.action ~= nil)
+            if spec.action then
+                row.action:SetText(spec.action)
+                row.action:ClearAllPoints()
+                row.action:SetPoint('TOPRIGHT', S.frame, 'TOPLEFT', width - 6, -(y + 2))
+            end
+            y = y + 32
+        elseif S.facts[index] then
+            S.facts[index].main:Hide()
+            S.facts[index].action:Hide()
+        end
+    end
+    -- The header of the instances only stands over instances.
+    S.header:SetShown(#busy > 0)
     S.header:ClearAllPoints()
     S.header:SetPoint('TOPLEFT', 0, -y)
     S.header:SetWidth(width)
-    y = y + 26
-    local footer = 34
+    y = y + (#busy > 0 and 26 or 0)
     local tileHeight = math.min(math.floor(tileWidth * 9 / 16), math.max(60, height - y - footer - 8))
     for index = 1, 4 do
         local item = busy[index]
@@ -404,10 +499,12 @@ function U.RefreshStart(layoutOnly)
         S.empty:SetHeight(40)
         S.empty:SetText(tr('Nothing is open in the ZENIAL community right now. Create a group, or pick an instance under Dungeons and look for one.'))
     end
-    local x = 0
+    -- The ways to every category stand at the bottom; without anything open they follow the sentence, so the one
+    -- action ("Create group") sits right beside it.
+    local x, linkY = 0, #busy == 0 and (y + 44) or (height - 28)
     for _, button in ipairs(S.links) do
         button:ClearAllPoints()
-        button:SetPoint('TOPLEFT', x, -(height - 28))
+        button:SetPoint('TOPLEFT', x, -linkY)
         x = x + button.zenialWidth + 6
     end
 end

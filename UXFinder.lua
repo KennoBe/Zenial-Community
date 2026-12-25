@@ -2176,6 +2176,8 @@ function U.RefreshFinder()
     layoutTabRow(F.row, width, F.view, snap)
     local top = 40 + renderStatus(snap, width)
     local detailed = F.activity ~= nil
+    -- The detail has its own "Create group" in the head: both open the same form, so the row keeps one only.
+    F.row.create:SetShown(not detailed)
     local gridView = VIEW_KIND[F.view] ~= nil and not detailed
     local filters = gridView and F.view ~= 'pvp'
     -- Tool row: filters for the tile grids, the figures of the view on the right.
@@ -2439,7 +2441,7 @@ function U.CreateFinder()
     end
     hero.create = T.Button(hero, tr('Create group'), 160, 26, function()
         U.OpenFinderCreate(F.activity)
-    end, 'secondary')
+    end, 'primary')
     hero.search = T.Button(hero, tr('I am looking for a group'), 178, 26, function()
         local stats = F.snapshot and F.snapshot.by[F.activity]
         local own = Z.db.lfg[1]

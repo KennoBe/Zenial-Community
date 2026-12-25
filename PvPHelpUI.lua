@@ -8,6 +8,7 @@ local function sizeList(f,x,y,w,h)
     local changed=f:GetWidth()~=w or f:GetHeight()~=h
     place(f,x,y,w,h);f.width=w-24;f.height=h;f.child:SetWidth(f.width);if changed and f.zenialRender then f.zenialRender()end
 end
+local PANEL_TOP=150
 local function state(r)
     return tr(r.closed and'Completed'or r.expires<=Z.Adapter.Now()and'Expired'or not Z.IsOnline(r.key)and r.key~=Z.me.key and'Offline'or'Active')
 end
@@ -16,24 +17,27 @@ function U.LayoutPvPHelp()
     -- The help fills page 12 ("PvP Help").
     local page=U.pages[12];local width=page:GetWidth();local height=math.max(414,page:GetHeight());local col=(width-16)/2
     place(U.groupPvpFrame,0,0);U.groupPvpFrame:SetSize(width,height)
-    place(U.pvpMinePanel,0,0,col,174);U.pvpMineBase:SetSize(col,174)
-    U.pvpMineStatus:SetWidth(col-24);U.pvpMineStatus:SetHeight(90)
-    place(U.pvpStart,0,-100,math.min(230,col-24),26)
-    place(U.pvpOwnControls,0,-100,col-24,28)
+    -- Own call and the offer to help share one compact band; the list of calls gets the rest.
+    local top=PANEL_TOP
+    place(U.pvpMinePanel,0,0,col,top);U.pvpMineBase:SetSize(col,top)
+    U.pvpMineStatus:SetWidth(col-24);U.pvpMineStatus:SetHeight(70)
+    place(U.pvpStart,0,-68,math.min(230,col-24),26)
+    place(U.pvpOwnControls,0,-74,col-24,28)
     for i,b in ipairs(U.pvpOwnActionButtons)do place(b,(i-1)*(col-24)/2,0,(col-32)/2,26)end
-    place(U.pvpShowHelpers,0,-136,col-24,26)
-    place(U.pvpRules,0,-130,col-24,34)
-    place(U.pvpSignupPanel,col+16,0,col,174)
+    place(U.pvpShowHelpers,0,-104,col-24,26)
+    place(U.pvpRules,0,-98,col-24,34)
+    place(U.pvpSignupPanel,col+16,0,col,top)
     U.pvpSignupTitle:SetWidth(col-24)
-    place(U.pvpReceive,col-38,-40,24,24);place(U.pvpReceive.text,12,-38,col-60,52)
-    place(U.pvpScope.caption,12,-102,col-24,18);U.pvpScope:SetWidth(col-24);place(U.pvpScope.button,12,-123,col-24,26)
-    place(U.pvpRecentTitle,0,-188,width,20)
-    place(U.pvpCallsPanel,0,-216,width,height-216)
-    local body=height-216;sizeList(U.pvpCallList,0,0,U.pvpCallsEmpty and width or col,body)
+    place(U.pvpReceive,col-38,-36,24,24);place(U.pvpReceive.text,12,-36,col-60,32)
+    place(U.pvpScope.caption,12,-82,100,18);U.pvpScope:SetWidth(col-130);place(U.pvpScope.button,118,-77,col-130,26)
+    place(U.pvpRecentTitle,0,-(top+14),width,20)
+    place(U.pvpCallsPanel,0,-(top+42),width,height-(top+42))
+    local body=height-(top+42);sizeList(U.pvpCallList,0,0,U.pvpCallsEmpty and width or col,body)
     sizeList(U.pvpCallDetailList,col+16,0,col,math.max(60,body-72))
     local bw=(col-16)/3
-    for i,b in ipairs({U.pvpCome,U.pvpMap,U.pvpWhisper})do place(b,col+16+(i-1)*(bw+8),-body+64,bw,26)end
-    place(U.pvpWaypoint,col+16,-body+32,(col-8)/2,26);place(U.pvpBlock,col+24+(col-8)/2,-body+32,(col-8)/2,26)
+    -- "I'm coming" and "Set waypoint" come first, the rest below.
+    place(U.pvpCome,col+16,-body+64,(col-8)/2,26);place(U.pvpWaypoint,col+24+(col-8)/2,-body+64,(col-8)/2,26)
+    for i,b in ipairs({U.pvpMap,U.pvpWhisper,U.pvpBlock})do place(b,col+16+(i-1)*(bw+8),-body+32,bw,26)end
 end
 function U.RefreshPvPPage()
     if not P.store or not U.pvpUnified then return end
@@ -80,6 +84,8 @@ function U.RefreshPvPPage()
     if r then
         local c=Z.db.contacts[r.key];local active=P.IsActive(r);local own=r.key==Z.me.key
         details={{text=(c and c.target or own and Z.me.target or r.key)..' · '..state(r),height=38},{text=P.FormatLocation(r),height=48},{text=Z.ScheduleTime.Format(r.at),height=40}}
+        -- Time left only for a call that is still running; nothing is estimated.
+        if active then table.insert(details,3,{text=tr('%d min remaining',math.max(0,math.ceil((r.expires-Z.Adapter.Now())/60))),height=32})end
         if (r.note or'')~=''then details[#details+1]={text=tr('Attackers')..': '..r.note,height=60}end
         if r.killLog then for _,line in ipairs(P.KillLogLines(r.killLog,r.killTruncated))do details[#details+1]={text=line,height=24}end
         elseif r.enemy then details[#details+1]={text=tr('Targeted enemy')..': '..r.enemy.name..(r.enemy.class~=''and' · '..r.enemy.class or'')..(r.enemy.level>0 and' · '..tr('Level %d',r.enemy.level)or''),height=48}end

@@ -17,11 +17,14 @@ U.CraftBrowse = B
 
 local GAP, GUTTER = 12, 18 -- gap between tiles; room of the scroll bar inside a scroll area
 local TILE_MIN, TILE_HEIGHT, ICON = 280, 112, 64
+-- Compact tiles (smaller icon, lower): three columns where the normal tiles would give only two.
+local COMPACT_MIN, COMPACT_HEIGHT, COMPACT_ICON = 240, 92, 44
 local ROW_HEIGHT, MIN_QUERY, DIM = 44, 2, 0.45
 local SEARCH_TOP, SEARCH_DELAY = 34, 0.25
 -- Grouped recipe lists: header rows, the group column on the left, the caption row (a click sorts) and the columns of a row.
 local HEADER_HEIGHT, SIDE_W, SIDE_ROW, CAPTIONS = 28, 190, 27, 24
 local LEVEL_W, SKILL_W, DOT, MAT, MAT_PITCH, MAT_MAX = 60, 100, 8, 22, 28, 8
+local NAME_INSET = 46 -- names of recipe rows start behind the icon
 local NAME_MIN = 200 -- least width of the names
 local DIFFICULTY = { orange = { 1, 0.5, 0.25 }, yellow = { 1, 1, 0 }, green = { 0.25, 0.75, 0.25 }, grey = { 0.5, 0.5, 0.5 } }
 -- Colours of the skill figures: from where a recipe is orange, yellow, green and grey.
@@ -53,6 +56,14 @@ local function oneLine(fs, width, height)
     end
     return fs
 end
+-- Width of a caption as it would be drawn whole; the plain width of a cut text is the cut one.
+local function wholeWidth(region)
+    if not region then
+        return nil
+    end
+    return region.GetUnboundedStringWidth and region:GetUnboundedStringWidth() or region.GetStringWidth and region:GetStringWidth() or nil
+end
+
 local function edge(frame, hover)
     T.TintEdges(frame.edges, hover and 'gold' or 'edgeDeep')
 end
@@ -118,6 +129,22 @@ local function createTile(parent)
     tile.icon = tile.content:CreateTexture(nil, 'ARTWORK')
     tile.icon:SetSize(ICON, ICON)
     tile.icon:SetPoint('TOPLEFT', 14, -14)
+    tile:HookScript('OnEnter', function(self)
+        -- The characters that did not fit the line stand in the tooltip.
+        if self.ownTip and GameTooltip and GameTooltip.SetOwner then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(tr('My characters'))
+            for _, line in ipairs(self.ownTip) do
+                GameTooltip:AddLine(line, 0.8, 0.8, 0.8)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    tile:HookScript('OnLeave', function(self)
+        if self.ownTip and GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end)
     tile.name = K.Text(tile.content, '', 'heading', 'text')
     tile.lines = {}
     for i = 1, 3 do
@@ -126,35 +153,80 @@ local function createTile(parent)
     return tile
 end
 
-local function updateTile(tile, p, width)
+-- The line "You: ..." names the own characters with their skill as far as it fits (best skill first); the rest is "+n"
+-- and stands in the tooltip.
+local function ownLine(tile, own, textWidth, fs)
+    local list = {}
+    for i, o in ipairs(own) do
+        list[i] = o
+    end
+    table.sort(list, function(a, b)
+        local ra, rb = tonumber(a.rank) or 0, tonumber(b.rank) or 0
+        if ra ~= rb then
+            return ra > rb
+        end
+        return shortName(a.name) < shortName(b.name)
+    end)
+    local names = {}
+    for i, o in ipairs(list) do
+        names[i] = shortName(o.name) .. ' ' .. tostring(o.rank)
+    end
+    local function text(count)
+        return tr('You: %s', table.concat(names, ', ', 1, count)) .. (count < #names and ' +' .. (#names - count) or '')
+    end
+    local shown = 1
+    for count = 2, #names do
+        fs:SetText(text(count))
+        local wide = wholeWidth(fs)
+        if not wide or wide > textWidth then
+            break
+        end
+        shown = count
+    end
+    tile.ownTip = shown < #names and names or nil
+    local out = text(shown)
+    -- A single long name with its count loses the "You:" before it is cut.
+    fs:SetText(out)
+    local wide = wholeWidth(fs)
+    if wide and wide > textWidth then
+        out = table.concat(names, ', ', 1, shown) .. (shown < #names and ' +' .. (#names - shown) or '')
+    end
+    return out
+end
+
+local function updateTile(tile, p, width, compact)
     tile.professionID = p.id
-    tile:SetSize(width, TILE_HEIGHT)
+    tile:SetSize(width, compact and COMPACT_HEIGHT or TILE_HEIGHT)
+    local iconSize = compact and COMPACT_ICON or ICON
+    tile.icon:SetSize(iconSize, iconSize)
+    tile.icon:ClearAllPoints()
+    tile.icon:SetPoint('TOPLEFT', compact and 12 or 14, compact and -12 or -14)
     if p.icon then
         tile.icon:SetTexture(p.icon)
     end
-    local x = 14 + ICON + 12
+    local x = (compact and 12 or 14) + iconSize + (compact and 10 or 12)
     local textWidth = math.max(40, width - x - 10)
+    local top, pitch = compact and 10 or 14, compact and 16 or 18
     tile.name:ClearAllPoints()
-    tile.name:SetPoint('TOPLEFT', x, -14)
+    tile.name:SetPoint('TOPLEFT', x, -top)
     tile.name:SetText(p.name or '')
     oneLine(tile.name, textWidth, 18)
     local texts = { tr('%d members · %d online', p.members, p.online) }
     if not p.gathering and p.recipes > 0 then
         texts[#texts + 1] = tr('%d recipes known', p.recipes)
     end
+    tile.ownTip = nil
     if #p.own > 0 then
-        local names = {}
-        for i, o in ipairs(p.own) do
-            names[i] = shortName(o.name) .. ' ' .. tostring(o.rank)
-        end
-        texts[#texts + 1] = tr('You: %s', table.concat(names, ', '))
+        local fs = tile.lines[3]
+        fs:SetWidth(2000) -- measured whole, not cut
+        texts[#texts + 1] = ownLine(tile, p.own, textWidth, fs)
     end
     for i, fs in ipairs(tile.lines) do
         local text = texts[i]
         fs:SetShown(text ~= nil)
         if text then
             fs:ClearAllPoints()
-            fs:SetPoint('TOPLEFT', x, -(38 + (i - 1) * 18))
+            fs:SetPoint('TOPLEFT', x, -(top + 24 + (i - 1) * pitch))
             fs:SetText(text)
             oneLine(fs, textWidth, 14)
         end
@@ -443,6 +515,45 @@ local function createBack(parent, onClick)
     return button
 end
 
+-- Segments as wide as their own captions (the shared control gives all the same width, which cut "Nobody in guild").
+-- Returns the width of the whole control.
+local SEGMENT_PAD, SEGMENT_MIN = 24, 56
+local function fitSegments(seg)
+    local x = 0
+    for index, button in ipairs(seg.segments) do
+        local wide = wholeWidth(button.GetFontString and button:GetFontString())
+        local width = math.max(SEGMENT_MIN, wide and math.ceil(wide) + SEGMENT_PAD or seg.zenialSegmentWidth)
+        button:ClearAllPoints()
+        button:SetPoint('TOPLEFT', seg, 'TOPLEFT', x, 0)
+        button:SetSize(width, button:GetHeight())
+        x = x + width
+    end
+    seg:SetSize(x, seg:GetHeight())
+    return x
+end
+
+-- The chosen main tab carries a gold line under its caption besides the lighter fill.
+local function markSelected(seg)
+    local select = seg.Select
+    local function paintMarks(self)
+        for _, button in ipairs(self.segments) do
+            if not button.zenialMark then
+                button.zenialMark = button:CreateTexture(nil, 'OVERLAY')
+                button.zenialMark:SetPoint('BOTTOMLEFT', 1, 1)
+                button.zenialMark:SetPoint('BOTTOMRIGHT', -1, 1)
+                button.zenialMark:SetHeight(2)
+                T.Tint(button.zenialMark, 'SetColorTexture', 'gold')
+            end
+            button.zenialMark:SetShown(self.selected == button.zenialKey)
+        end
+    end
+    function seg:Select(key)
+        select(self, key)
+        paintMarks(self)
+    end
+    paintMarks(seg)
+end
+
 -- Caption row over a recipe list. Name, skill and level sort the list; the active one is gold.
 local CAPTION_KEYS = { 'name', 'materials', 'skill', 'level' }
 local function createCaptions(parent)
@@ -546,6 +657,7 @@ function B.Create(parent)
         B.SetMode(key)
     end)
     B.filter:SetSegmentWidth(110)
+    markSelected(B.switch)
     -- Without a guild the segment cannot be chosen; the reason shows on hover.
     for _, guildSegment in ipairs({ B.filter.segments[4], B.filter.segments[5] }) do
         if guildSegment.HookScript then
@@ -669,7 +781,8 @@ local function columnsFor(width)
     return c
 end
 
-local function placeCaptions(bar, width)
+-- `nameInset`: where the names of the rows begin (icon and indent), so the caption stands over them.
+local function placeCaptions(bar, width, nameInset)
     local c, cells = columnsFor(width), bar.cells
     local function put(cell, right, cellWidth)
         cell:ClearAllPoints()
@@ -682,6 +795,10 @@ local function placeCaptions(bar, width)
     cells.materials:SetShown(c.slots > 1)
     put(cells.materials, c.materials, math.max(1, c.slots * MAT_PITCH))
     put(cells.name, c.right, math.max(40, width - 46 - c.right))
+    -- The right edge of the name caption stays; its text starts where the row names start.
+    cells.name.text:ClearAllPoints()
+    cells.name.text:SetPoint('TOPLEFT', cells.name, 'TOPLEFT', nameInset or 0, 0)
+    cells.name.text:SetPoint('BOTTOMRIGHT', cells.name, 'BOTTOMRIGHT', 0, 0)
     for key, cell in pairs(cells) do
         T.Tint(cell.text, 'SetTextColor', key == B.state.sort and 'goldText' or 'textSoft')
     end
@@ -933,7 +1050,7 @@ local function groupStamp()
 end
 
 -- Group column left, captions and list right of it. Returns the place and the width of the list.
-local function placeSide(side, captions, nodes, total, selected, stamp, width, top, height, choose)
+local function placeSide(side, captions, nodes, total, selected, stamp, width, top, height, choose, nameInset)
     local x = SIDE_W + GAP
     side:ClearAllPoints()
     side:SetPoint('TOPLEFT', 0, -top)
@@ -944,7 +1061,7 @@ local function placeSide(side, captions, nodes, total, selected, stamp, width, t
     captions:ClearAllPoints()
     captions:SetPoint('TOPLEFT', x, -top)
     captions:Show()
-    placeCaptions(captions, math.max(1, width - x - GUTTER))
+    placeCaptions(captions, math.max(1, width - x - GUTTER), nameInset)
     return x, width - x
 end
 
@@ -981,7 +1098,7 @@ local function renderLevel1(width, height)
         end
         local selected = presentGroup(nodes, B.state.hitGroup)
         local stamp = D.Revision() .. '|' .. B.state.query
-        local x, listWidth = placeSide(B.hitsSide, B.hitsCaptions, nodes, total, selected, stamp, width, SEARCH_TOP, gridHeight, B.SetHitGroup)
+        local x, listWidth = placeSide(B.hitsSide, B.hitsCaptions, nodes, total, selected, stamp, width, SEARCH_TOP, gridHeight, B.SetHitGroup, NAME_INSET + 12)
         B.hits:ClearAllPoints()
         B.hits:SetPoint('TOPLEFT', x, -(SEARCH_TOP + CAPTIONS))
         local key = stamp .. '|' .. groupStamp() .. '|' .. (selected or '')
@@ -1010,6 +1127,9 @@ local function renderLevel1(width, height)
         end
         local professions = D.Professions()
         local columns = math.max(1, math.floor((inner + GAP) / (TILE_MIN + GAP)))
+        local compact = columns == 2 and inner >= 3 * COMPACT_MIN + 2 * GAP
+        columns = compact and 3 or columns
+        local tileHeight = compact and COMPACT_HEIGHT or TILE_HEIGHT
         local tileWidth = math.floor((inner - (columns - 1) * GAP) / columns)
         B.columns = columns
         for index, p in ipairs(professions) do
@@ -1020,14 +1140,14 @@ local function renderLevel1(width, height)
             end
             local column, line = (index - 1) % columns, math.floor((index - 1) / columns)
             tile:ClearAllPoints()
-            tile:SetPoint('TOPLEFT', column * (tileWidth + GAP), -line * (TILE_HEIGHT + GAP))
-            updateTile(tile, p, tileWidth)
+            tile:SetPoint('TOPLEFT', column * (tileWidth + GAP), -line * (tileHeight + GAP))
+            updateTile(tile, p, tileWidth, compact)
             tile:Show()
         end
         for index = #professions + 1, #B.tiles do
             B.tiles[index]:Hide()
         end
-        contentHeight = math.ceil(#professions / columns) * (TILE_HEIGHT + GAP)
+        contentHeight = math.ceil(#professions / columns) * (tileHeight + GAP)
         count = #professions
     end
     if not isSearch then
@@ -1107,7 +1227,8 @@ local function renderLevel2(width, height)
                 guildSegment:SetEnabled(hasGuild)
             end
         end
-        local searchWidth = math.max(120, math.min(300, width - 562))
+        local filterWidth = fitSegments(B.filter)
+        local searchWidth = math.max(120, math.min(300, width - filterWidth - 12))
         B.search2:SetWidth(searchWidth)
         B.filter:ClearAllPoints()
         B.filter:SetPoint('TOPLEFT', searchWidth + 12, 0)
@@ -1132,7 +1253,7 @@ local function renderLevel2(width, height)
         if rows and #rows > 0 then
             local nodes = G.Tree(G.Build(rows, state.sort))
             selected = presentGroup(nodes, state.group)
-            listX, listWidth = placeSide(B.side, B.captions, nodes, #rows, selected, stamp, width, listTop, listHeight, B.SetGroup)
+            listX, listWidth = placeSide(B.side, B.captions, nodes, #rows, selected, stamp, width, listTop, listHeight, B.SetGroup, NAME_INSET)
             listTop, listHeight = listTop + CAPTIONS, math.max(60, listHeight - CAPTIONS)
         else
             B.side:Hide()

@@ -424,25 +424,25 @@ local function groupDetailLines(m, g, target)
             end
         end
     end
-    if active and active ~= m and not hinted then
-        lines[#lines + 1] = fact(tr('Active'), active.target)
+    -- Main and the character played right now are told apart; the header names the selected character.
+    if active and not hinted and (active ~= m or m.online) then
+        lines[#lines + 1] = fact(tr('Active'), active ~= m and active.target or tr('This character'))
     end
     -- Own characters are never contacted. The contact line only appears when the buttons reach someone else or nobody.
     if not m.own and (not target or target ~= m) then
         lines[#lines + 1] = fact(tr('Whisper') .. ' / ' .. tr('Invite to group'), target and target.target or tr('No character online'))
     end
-    local caption = #lines + 1
+    local known = {}
     local shown = 0
     for _, c in ipairs(g.members) do
         if c ~= m then
             if shown >= 12 then
-                lines[#lines + 1] = dimText(Z.T('+%d more characters', #g.members - 1 - shown))
+                known[#known + 1] = dimText(Z.T('+%d more characters', #g.members - 1 - shown))
                 break
             end
             shown = shown + 1
             local where = c.online and locationText(c.location) or ''
-            lines[#lines + 1] = '  '
-                .. c.target
+            known[#known + 1] = c.target
                 .. ' · '
                 .. (c.data and (c.cn .. ' ' .. (type(c.data.level) == 'number' and c.data.level > 0 and c.data.level or tr('Unknown'))) or tr('Profile not received yet'))
                 .. ' · '
@@ -450,10 +450,7 @@ local function groupDetailLines(m, g, target)
                 .. (where ~= '' and ' · ' .. where or '')
         end
     end
-    if shown > 0 then
-        table.insert(lines, caption, dimText(tr('Known characters') .. ':'))
-    end
-    return lines
+    return lines, known
 end
 local function updateContactActions(m)
     local target = contactTarget(m)
@@ -489,7 +486,8 @@ local function professionLines(m, s, fact, actions)
     local rows = {}
     for _, p in ipairs(s.professions or {}) do
         local count, hasList = recipeCount(m, p)
-        local text = tr(p.name) .. (type(p.max) == 'number' and p.max > 1 and (' ' .. p.rank .. '/' .. p.max) or '')
+        local symbol = T and T.ProfessionIcon and T.ProfessionIcon(p.name)
+        local text = (symbol and ('|T' .. symbol .. ':14:14|t ') or '') .. tr(p.name) .. (type(p.max) == 'number' and p.max > 1 and (' ' .. p.rank .. '/' .. p.max) or '')
         if count > 0 then
             text = text .. ' · ' .. Z.T('%d recipes', count)
         end
@@ -506,17 +504,20 @@ local function professionLines(m, s, fact, actions)
             }
         end
     end
-    if #rows == 0 then
-        return {}
+    return rows
+end
+-- Titled block of the detail: an empty line before it, the title, then its lines. Nothing without lines.
+local function addSection(lines, title, body)
+    if #body == 0 then
+        return
     end
-    if #rows == 1 then
-        return { fact(tr('Professions') .. ':', rows[1]) }
+    if #lines > 0 then
+        lines[#lines + 1] = ''
     end
-    local lines = { dimText(tr('Professions') .. ':') }
-    for _, text in ipairs(rows) do
-        lines[#lines + 1] = '  ' .. text
+    lines[#lines + 1] = paint('goldDim', title)
+    for _, line in ipairs(body) do
+        lines[#lines + 1] = line
     end
-    return lines
 end
 -- Build, raid lockouts and languages the member shares with the profile.
 local function extrasLines(m, s, fact)
@@ -692,7 +693,10 @@ local function refreshMemberDetail()
     end
     local target = updateContactActions(m)
     local group = linkedGroupOf(m)
-    local groupLines = group and groupDetailLines(m, group, target) or {}
+    local groupLines, knownLines = {}, {}
+    if group then
+        groupLines, knownLines = groupDetailLines(m, group, target)
+    end
     if U.UpdateFavoriteStar then
         U.UpdateFavoriteStar(not m.own, Z.Social.IsFavorite(m.key))
     end
@@ -700,6 +704,7 @@ local function refreshMemberDetail()
     if not s then
         updateMemberHeader(m, nil)
         groupLines[#groupLines + 1] = dimText(tr('Profile not received yet'))
+        addSection(groupLines, tr('Known characters'), knownLines)
         U.memberDetail:SetText(table.concat(groupLines, '\n'))
         applyDetailActions(actions)
         return
@@ -709,13 +714,15 @@ local function refreshMemberDetail()
     local function fact(caption, value)
         return dimText(caption) .. ' ' .. value
     end
+    -- Blocks with a title: who (main, played now, guild), where, professions, known characters, the note, the history.
     local lines = groupLines
     if s.community and s.community ~= '' then
         lines[#lines + 1] = fact(tr('Display name') .. ':', s.community)
     end
-    local where = locationText(m.location)
-    if where ~= '' then
-        lines[#lines + 1] = fact(m.online and tr('Current location:') or (tr('Last known location') .. ':'), where)
+    -- With a linked group the main already heads the list.
+    local main = not group and (m.own and Z.PublicLinks().main or Z.ConfirmedMain(m.key))
+    if main then
+        lines[#lines + 1] = fact(tr('Main') .. ':', main)
     end
     if s.roles and s.roles ~= '' then
         lines[#lines + 1] = fact(tr('Preferred role') .. ':', roleName(s.roles))
@@ -732,32 +739,34 @@ local function refreshMemberDetail()
         end
         lines[#lines + 1] = fact(tr('Guild') .. ':', guildText)
     end
-    for _, line in ipairs(professionLines(m, s, fact, actions)) do
-        lines[#lines + 1] = line
+    local where = locationText(m.location)
+    if where ~= '' then
+        addSection(lines, m.online and tr('Current location') or tr('Last known location'), { where })
     end
+    addSection(lines, tr('Professions'), professionLines(m, s, fact, actions))
+    addSection(lines, tr('Known characters'), knownLines)
     if s.note and s.note ~= '' then
-        lines[#lines + 1] = '\n|cff' .. paletteHex('textSoft') .. s.note .. '|r'
-    end
-    -- With a linked group the main already heads the list.
-    local main = not group and (m.own and Z.PublicLinks().main or Z.ConfirmedMain(m.key))
-    if main then
-        lines[#lines + 1] = fact(tr('Main') .. ':', main)
+        addSection(lines, tr('Profile note'), { '|cff' .. paletteHex('textSoft') .. s.note .. '|r' })
     end
     -- Private, local only: what the own social diary recorded about this player.
+    local history = {}
     local met = not m.own and Z.SocialDiary and Z.SocialDiary.Get and Z.SocialDiary.Get(m.key)
     if type(met) == 'table' and type(met.count) == 'number' and met.count > 0 then
-        lines[#lines + 1] = fact(tr('Social diary') .. ':', Z.T('%d encounters', met.count)
+        history[#history + 1] = fact(tr('Encounters') .. ':', met.count
             .. (met.last and ' · ' .. tr('Last encounter') .. ' ' .. age(met.last) or ''))
     end
     for _, line in ipairs(historyLines(m, fact)) do
-        lines[#lines + 1] = line
+        history[#history + 1] = line
     end
+    addSection(lines, tr('History'), history)
+    local more = {}
     for _, line in ipairs(extrasLines(m, s, fact)) do
-        lines[#lines + 1] = line
+        more[#more + 1] = line
     end
     for _, line in ipairs(marketLines(m, s, fact, actions)) do
-        lines[#lines + 1] = line
+        more[#more + 1] = line
     end
+    addSection(lines, tr('Profile'), more)
     U.memberDetail:SetText(table.concat(lines, '\n'))
     applyDetailActions(actions)
 end

@@ -53,6 +53,8 @@ function U.RefreshMemberCategories()
         if type(footerY)=='number'then bottom=math.min(bottom,-footerY-8)end
     end
     if U.memberFilterBar then U.memberFilterBar:SetShown(not compact)end
+    -- The diary button of the filter bar is hidden in the full-width card: the footer one stands in for it there only.
+    if U.memberContactDiary then U.memberContactDiary:SetShown(compact)end
     local showCategories=U.memberKey~=nil and U.memberKey~=Z.me.key and not Z.db.blocked[U.memberKey]
     local headerHeight=U.memberCardHasMember and 82 or 12
     -- Private categories are one multi-select field: a dropdown button on the card and a popup that lists

@@ -89,7 +89,11 @@ function S.createMembersPage(f)
     U.memberProfession = selector(p, 'Profession', 125, -56, 130, { 'ALL_PROFESSIONS' }, refreshMembers)
     U.memberSort = selector(p, 'Sort', 265, -56, 175, { 'ONLINE_FIRST', 'LAST_SEEN', 'NAME', 'LEVEL_ASC', 'LEVEL_DESC' }, refreshMembers)
     U.memberSearch:SetScript('OnTextChanged', function() S.Debounce('memberSearch', refreshMembers) end)
-    U.memberDiary = button(p, tr('Social diary'), 645, -22, 195, function() U.OpenSocialDiary(nil, nil) end, 'ghost')
+    U.memberDiary = button(p, tr('Social diary'), 645, -22, 195, function()
+        -- One way in: the diary of the selected player, or the whole diary without a selection.
+        local m = U.memberKey and memberFor(U.memberKey)
+        U.OpenSocialDiary(U.memberKey, m and m.target)
+    end, 'ghost')
     if Z.Kit and T then
         for button, name in pairs({ [U.memberAdvanced] = 'filter', [U.memberDiary] = 'history' }) do
             local icon = Z.Kit.Icon(button, name, 14, 'textSoft')

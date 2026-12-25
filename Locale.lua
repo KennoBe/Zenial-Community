@@ -2439,3 +2439,11 @@ DE["Suggest addon"]="Addon empfehlen"
 
 -- Map: members inside an instance stand at its entrance 6.18.1-alpha.1
 DE["In instance: %s"]="In der Instanz: %s"
+
+-- Issue 76, second stage 6.18.8-alpha.4
+DE["%d min remaining"]="Noch %d Min."
+DE["Profile note"]="Profilnotiz"
+DE["Encounters"]="Begegnungen"
+DE["Own requests"]="Eigene Anfragen"
+DE["Quest partners"]="Questpartner"
+DE["%s · quests in common: %d"]="%s · gemeinsame Quests: %d"

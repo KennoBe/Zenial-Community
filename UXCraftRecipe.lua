@@ -19,6 +19,9 @@ local CONTROLS_TOP, LIST_TOP, FOOT = 24, 76, 20 -- inside the material pane: con
 local STACK_MIN, STACK_MAX, CRAFTER_MIN = 220, 300, 132 -- stacked panes: least material height, most when rows are few, least crafter height
 local BUTTON_FAVORITE, BUTTON_WHISPER, BUTTON_REQUEST, BUTTON_HEIGHT, BUTTON_GAP = 84, 84, 156, 26, 6
 
+-- Side by side, material rows have columns (needed, available, missing) from this pane width on; their rows are lower, a caption row stands above.
+local COLUMNS_MIN, COLUMN_W, COLUMN_PITCH, COLUMN_ROW, CAPTION = 360, 58, 62, 38, 18
+
 local B -- the browser (UXCraftBrowse.lua)
 
 local function tr(value, ...)
@@ -142,6 +145,60 @@ local function ownText(o)
         return tr('%s (last login %s)', name, S.age(o.lastSeen))
     end
     return tr('%s (offline)', name)
+end
+
+-- Figures of a material row in their own columns, from the right edge of the row: missing, available, needed.
+local COLUMN_KEYS = { 'missing', 'available', 'needed' }
+local function decorateMaterials(view)
+    for _, row in ipairs(view.rows) do
+        local item = row.zenialItem
+        local figures = item and item.columns
+        local cells = row.zenialColumns
+        if figures and row:IsShown() then
+            if not cells then
+                cells = {}
+                for _, key in ipairs(COLUMN_KEYS) do
+                    local fs = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                    fs:SetSize(COLUMN_W, 14)
+                    fs:SetJustifyH('RIGHT')
+                    fs:SetWordWrap(false)
+                    cells[key] = fs
+                end
+                row.zenialColumns = cells
+            end
+            for index, key in ipairs(COLUMN_KEYS) do
+                local fs = cells[key]
+                fs:ClearAllPoints()
+                fs:SetPoint('RIGHT', row, 'RIGHT', -(8 + (index - 1) * COLUMN_PITCH), -1)
+                fs:SetText(figures[key])
+                fs:Show()
+            end
+            T.Tint(cells.missing, 'SetTextColor', figures.short and 'dangerText' or 'text')
+            T.Tint(cells.available, 'SetTextColor', 'text')
+            T.Tint(cells.needed, 'SetTextColor', 'text')
+            row.text:SetWidth(math.max(40, view.width - 46 - 8 - #COLUMN_KEYS * COLUMN_PITCH))
+        elseif cells then
+            for _, fs in pairs(cells) do
+                fs:Hide()
+            end
+        end
+    end
+end
+
+-- Runs after every draw of the material list (also after scrolling).
+local function decorate(view)
+    if not view.zenialRender then
+        return
+    end
+    if view.columnsWrapped ~= view.zenialRender then
+        local base = view.zenialRender
+        local function wrapped()
+            base()
+            decorateMaterials(view)
+        end
+        view.zenialRender, view.columnsWrapped = wrapped, wrapped
+    end
+    decorateMaterials(view)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -342,6 +399,14 @@ function V.Create(parent, browser)
         U.SetCraftView('materials')
     end)
     V.materialList = B.createList(V.materialPane)
+    V.columnCaptions = {}
+    for key, text in pairs({ needed = tr('Required'), available = tr('Available'), missing = tr('Missing') }) do
+        local fs = K.Text(V.materialPane, text, 'caption', 'textSoft')
+        fs:SetJustifyH('RIGHT')
+        fs:SetSize(COLUMN_W, CAPTION)
+        fs:Hide()
+        V.columnCaptions[key] = fs
+    end
     V.bagState = K.Text(V.materialPane, '', 'caption', 'muted')
     V.own = K.Text(V.materialPane, '', 'caption', 'goldText')
     -- Right: the crafters.
@@ -394,10 +459,24 @@ function V:RefreshMaterials()
     for _, row in ipairs(result and result.rows or {}) do
         local summary, details = S.materialRow(row, false)
         local item = { icon = S.itemIcon(row.itemID) or S.NAV_ICONS.crafting, text = summary, tooltip = details }
+        if self.materialColumns then
+            -- The name stands alone, the figures stand in the columns (an unknown figure is a question mark, never zero).
+            item.text = summary:match('^[^\n]*')
+            item.columns = {
+                needed = tostring(row.needed),
+                available = row.allocated ~= nil and tostring(row.allocated) or '?',
+                missing = row.missing ~= nil and tostring(row.missing) or '?',
+                short = (row.missing or 0) > 0,
+            }
+        end
         if (row.missing or 0) > 0 then
             -- A missing ingredient opens its own offers; the row is a cell then, not a flat fact.
             local itemID = row.itemID
-            item.text = summary .. ' · ' .. tr('Find offers')
+            if self.materialColumns then
+                item.tooltip = details .. '\n' .. tr('Find offers')
+            else
+                item.text = summary .. ' · ' .. tr('Find offers')
+            end
             item.click = function()
                 openOffers(itemID)
             end
@@ -419,9 +498,11 @@ function V:RefreshMaterials()
     end
     local list = self.materialList
     local width, height = list.paneWidth or 100, list.paneHeight or 100
-    list:Fit(width, height, #items * MATERIAL_ROW)
+    local rowHeight = self.materialColumns and COLUMN_ROW or MATERIAL_ROW
+    list:Fit(width, height, #items * rowHeight)
     list.width, list.height = math.max(1, width - B.GUTTER), height
-    S.rows(list, weighMaterials(items), MATERIAL_ROW)
+    S.rows(list, weighMaterials(items), rowHeight)
+    decorate(list)
     local inventory = P.ReadInventory()
     self.bagState:SetText(
         not inventory.known and tr('Bag contents could not be read. Unknown is not zero.')
@@ -540,9 +621,12 @@ function V:Layout(width, height)
         materialHeight = available
         crafterX, crafterY = materialWidth + GAP, top
         crafterWidth, crafterHeight = width - crafterX, available
+        self.materialColumns = materialWidth >= COLUMNS_MIN
     else
         self.columns = 1
         materialWidth = width
+        -- Stacked panes keep the material rows with their text; the columns belong to the side-by-side layout.
+        self.materialColumns = false
         -- The materials get the height of their rows (the crafters keep room for two rows); with few rows the old half.
         local wanted = LIST_TOP + (self.materialRowCount or 0) * MATERIAL_ROW + 2 * FOOT
         materialHeight = math.max(STACK_MIN, math.min(math.max(STACK_MAX, wanted), math.floor(available * 0.5)), math.min(wanted, available - GAP - CRAFTER_MIN))
@@ -564,14 +648,22 @@ function V:Layout(width, height)
     self.offers:ClearAllPoints()
     self.offers:SetPoint('TOPLEFT', 100 + buttonWidth + BUTTON_GAP, -(CONTROLS_TOP + 14))
     local list = self.materialList
-    list.paneWidth, list.paneHeight = materialWidth, math.max(40, materialHeight - LIST_TOP - 2 * FOOT)
+    local listTop = LIST_TOP + (self.materialColumns and CAPTION or 0)
+    list.paneWidth, list.paneHeight = materialWidth, math.max(40, materialHeight - listTop - 2 * FOOT)
     list:ClearAllPoints()
-    list:SetPoint('TOPLEFT', 0, -LIST_TOP)
+    list:SetPoint('TOPLEFT', 0, -listTop)
+    -- Column captions stand over the figures, at the right edge of the rows.
+    for index, key in ipairs({ 'missing', 'available', 'needed' }) do
+        local caption = self.columnCaptions[key]
+        caption:SetShown(self.materialColumns == true)
+        caption:ClearAllPoints()
+        caption:SetPoint('TOPRIGHT', self.materialPane, 'TOPLEFT', materialWidth - B.GUTTER - 8 - (index - 1) * COLUMN_PITCH, -LIST_TOP)
+    end
     self.bagState:ClearAllPoints()
-    self.bagState:SetPoint('TOPLEFT', 0, -(LIST_TOP + list.paneHeight + 4))
+    self.bagState:SetPoint('TOPLEFT', 0, -(listTop + list.paneHeight + 4))
     oneLine(self.bagState, materialWidth, 14)
     self.own:ClearAllPoints()
-    self.own:SetPoint('TOPLEFT', 0, -(LIST_TOP + list.paneHeight + 4 + FOOT))
+    self.own:SetPoint('TOPLEFT', 0, -(listTop + list.paneHeight + 4 + FOOT))
     oneLine(self.own, materialWidth, 14)
     self.crafterPane:ClearAllPoints()
     self.crafterPane:SetPoint('TOPLEFT', crafterX, -crafterY)
