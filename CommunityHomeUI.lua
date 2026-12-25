@@ -63,7 +63,7 @@ function U.RefreshMemberCategories()
     if not popup and scroll then
         popup=CreateFrame('Frame',nil,page,BackdropTemplateMixin and'BackdropTemplate'or nil);U.memberCategoryPopup=popup
         popup:SetFrameStrata('TOOLTIP');popup:SetClampedToScreen(true);popup:EnableMouse(true)
-        if Z.Theme then Z.Theme.Panel(popup,'raised');if Z.Theme.Shadow then Z.Theme.Shadow(popup,8,.5)end end
+        if Z.Theme then Z.Theme.Panel(popup,'raised')end
         scroll:SetParent(popup);popup:Hide()
         popup:SetScript('OnHide',function(self)if U.Shared.openPopup==self then U.Shared.openPopup=nil end end)
     end
