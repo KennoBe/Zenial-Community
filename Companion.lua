@@ -2,7 +2,7 @@
 local Z,A,L=ZenialCommunity,ZenialCommunity.Adapter,ZenialCommunity.Logic
 local P,T=Z.CompanionProtocol,Z.CompanionTelemetry
 local C={};Z.Companion=C
-C.TOPICS={'position','map','inventory','quests','character','community','materials','activities','private','groups','requests','notifications','chat','player','itemdetails','mapcatalog','questareas','progress','bindings','pvp','deckslots'}
+C.TOPICS={'position','map','inventory','quests','character','community','materials','activities','private','groups','requests','notifications','chat','player','itemdetails','mapcatalog','questareas','progress','bindings','pvp','deckslots','questpath'}
 -- Seconds between two collections of a topic. Map, position, inventory and messages stay fast;
 -- quests within ten seconds; data that rarely changes is collected less often, because each
 -- collection builds and compares the whole topic.
@@ -13,7 +13,7 @@ for _,topic in ipairs({'groups','requests','notifications','chat','player'})do i
 intervals.map=5
 intervals.itemdetails=1
 intervals.mapcatalog=.5;intervals.questareas=5
-intervals.progress=5
+intervals.progress=5;intervals.questpath=2
 intervals.bindings=10;intervals.pvp=2;intervals.deckslots=10
 local heavyTopics={community=true,materials=true,activities=true,private=true}
 -- Step 2 (COMPANION-STRIP-STEP2-DESIGN.md). With a Companion that names "digest" in its link file (v2) one line every
@@ -68,6 +68,7 @@ function C.Initialize()
     s.eventTypes=type(s.eventTypes)=='table'and s.eventTypes or{}
     s.categories.map=s.categories.position -- Map texture references share the position opt-in.
     s.categories.mapcatalog=s.categories.position
+    s.categories.questpath=s.categories.quests -- The path of ZENIAL Quest shares the quest opt-in.
     s.categories.portrait=s.categories.character -- The model picture of the recap shares the character opt-in.
     s.categories.itemdetails=s.categories.inventory or s.categories.character
     s.transport='pixel' -- an old profile with the chat-log transport never starts it again
@@ -133,6 +134,7 @@ function C.SetCategory(topic,enabled)
         for _,related in ipairs({'map','mapcatalog'})do C.settings.categories[related]=enabled==true;C.jobs[related]=nil;C.latest[related]=nil;C.signatures[related]=nil;C.due[related]=0 end
         C.mapCatalogIDs=nil
     end
+    if topic=='quests'then C.settings.categories.questpath=enabled==true;C.jobs.questpath=nil;C.latest.questpath=nil;C.signatures.questpath=nil;C.due.questpath=0 end
     if topic=='character'then C.settings.categories.portrait=enabled==true;C.portrait=nil end
     if topic=='inventory'or topic=='character'then
         C.settings.categories.itemdetails=C.settings.categories.inventory or C.settings.categories.character
@@ -730,6 +732,7 @@ function C.OnEvent(event,...)
     elseif event:match('^QUEST_')then
         -- A burst of quest events must not keep pushing the topic back: an earlier due time stays.
         local soon=A.Clock()+1;C.due.quests=math.min(C.due.quests or soon,soon)
+        C.due.questpath=math.min(C.due.questpath or soon,soon)
     end
 end
 -- Game links inside a message: enough to colour the name and open its wiki page, nothing else.
