@@ -343,12 +343,23 @@ local function updateMemberHeader(m, s)
     if T and T.ClassColor and s then
         r, g, b = T.ClassColor(s.classFile, s.class)
     end
+    -- The name takes the width of the card; a longer one steps down to the next smaller font before it is cut.
+    local nameWidth = math.max(120, (type(card:GetWidth()) == 'number' and card:GetWidth() or 280) - 74 - 12)
+    card.name:SetWidth(nameWidth)
+    card.name:SetFontObject('GameFontNormalLarge')
+    card.name:SetText(m.target)
+    -- The plain width of a cut text is the cut one, so the unbounded width decides.
+    local textWidth = card.name.GetUnboundedStringWidth and card.name:GetUnboundedStringWidth() or card.name:GetStringWidth()
+    if textWidth > nameWidth then
+        card.name:SetFontObject('GameFontNormal')
+    end
+    -- A font object brings its own colour: the class colour goes on after it.
     if r then
         card.name:SetTextColor(r, g, b)
     else
         T.Tint(card.name, 'SetTextColor', 'goldBright')
     end
-    card.name:SetText(m.target)
+    card.classLine:SetWidth(nameWidth)
     local icon = T and (s and T.ClassIcon(s.classFile, s.class) or { file = T.assets.neutralIcon })
     card.portrait:SetTexCoord(0, 1, 0, 1)
     if icon then
@@ -1174,7 +1185,11 @@ function refreshMembers()
         status = 'ALL'
         U.memberStatus:SetText(status)
     end
-    if Z.uiCharacter then
+    -- The figure on Start shows the online members for one visit; only the player's own choice is saved.
+    if status ~= 'ONLINE' then
+        U.memberStatusVisit = nil
+    end
+    if Z.uiCharacter and not U.memberStatusVisit then
         Z.uiCharacter.memberStatus = status
     end
     local favoriteOnly = U.memberFavoriteFilter and U.memberFavoriteFilter:GetText() == 'FAVORITES'
@@ -1209,6 +1224,7 @@ function refreshMembers()
         count = Z.T(identities == 1 and '%d player' or '%d players', identities)
             .. ' · '
             .. Z.T(characters == 1 and '%d character' or '%d characters', characters)
+            .. (query == '' and ' · ' .. Z.T('seen in 90 days') or '')
     else
         local records = {}
         for _, m in ipairs(memberEntries()) do
@@ -1222,6 +1238,7 @@ function refreshMembers()
             items[#items + 1] = characterItem(r.member, ctx)
         end
         count = #records .. ' ' .. tr(#records == 1 and 'member' or 'members')
+            .. (query == '' and ' · ' .. tr('seen in 90 days') or '')
     end
     local filtering = ctx.filtering or status ~= 'ALL'
     U.SetEmptyHint(

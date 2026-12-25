@@ -16,7 +16,7 @@ local WIDE, GAP = 960, 12 -- width from which materials and crafters stand side 
 local HEAD_TOP, HEAD_HEIGHT = 32, 92 -- head card: name, status, learn line, hint
 local MATERIAL_ROW, CRAFTER_ROW = 48, 54
 local CONTROLS_TOP, LIST_TOP, FOOT = 24, 76, 20 -- inside the material pane: controls row, list, one-line foot
-local STACK_MIN, STACK_MAX = 220, 300
+local STACK_MIN, STACK_MAX, CRAFTER_MIN = 220, 300, 132 -- stacked panes: least material height, most when rows are few, least crafter height
 local BUTTON_FAVORITE, BUTTON_WHISPER, BUTTON_REQUEST, BUTTON_HEIGHT, BUTTON_GAP = 84, 84, 156, 26, 6
 
 local B -- the browser (UXCraftBrowse.lua)
@@ -410,6 +410,13 @@ function V:RefreshMaterials()
     if #items == 0 then
         items[1] = { text = tr(reason or result and result.reason or 'Recipe data is unavailable.') }
     end
+    -- A recipe with more rows than the pane shows asks for a taller pane (stacked layout) before the rows are set.
+    if self.materialRowCount ~= #items then
+        self.materialRowCount = #items
+        if self.layoutWidth and self.columns == 1 then
+            self:Layout(self.layoutWidth, self.layoutHeight)
+        end
+    end
     local list = self.materialList
     local width, height = list.paneWidth or 100, list.paneHeight or 100
     list:Fit(width, height, #items * MATERIAL_ROW)
@@ -504,7 +511,7 @@ function V:RefreshCrafters(professionID, recipeID)
         return string.lower(a.name) < string.lower(b.name)
     end)
     -- Recipe knowledge, reachability and stock are three states: this line names the first two, the material rows the third.
-    self.status:SetText(known == 0 and tr('Nobody known') or tr('Known by %d · %d reachable · %d offline', known, reachable, known - reachable))
+    self.status:SetText(known == 0 and tr('No crafter known') or tr('Known by %d · %d reachable · %d offline', known, reachable, known - reachable))
     self.crafterItems = items
     self.crafterHeader:SetCount(#items)
     self.crafterEmpty:SetShown(#items == 0)
@@ -523,6 +530,7 @@ end
 
 -- Places the panes: side by side from WIDE on, else the materials above the crafters.
 function V:Layout(width, height)
+    self.layoutWidth, self.layoutHeight = width, height
     local top = HEAD_TOP + HEAD_HEIGHT + 8
     local available = math.max(120, height - top)
     local materialWidth, materialHeight, crafterX, crafterY, crafterWidth, crafterHeight
@@ -535,7 +543,9 @@ function V:Layout(width, height)
     else
         self.columns = 1
         materialWidth = width
-        materialHeight = math.max(STACK_MIN, math.min(STACK_MAX, math.floor(available * 0.5)))
+        -- The materials get the height of their rows (the crafters keep room for two rows); with few rows the old half.
+        local wanted = LIST_TOP + (self.materialRowCount or 0) * MATERIAL_ROW + 2 * FOOT
+        materialHeight = math.max(STACK_MIN, math.min(math.max(STACK_MAX, wanted), math.floor(available * 0.5)), math.min(wanted, available - GAP - CRAFTER_MIN))
         crafterX, crafterY = 0, top + materialHeight + GAP
         crafterWidth, crafterHeight = width, math.max(80, height - crafterY)
     end

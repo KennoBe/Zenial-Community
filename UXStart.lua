@@ -184,8 +184,27 @@ function S.Priority(snap)
 end
 
 local TILES = {
-    { key = 'online', icon = 'members', label = 'Members online', go = function()
+    { key = 'online', icon = 'members', label = 'Online / known', go = function()
+        -- The figure counts online members, so the list it leads to shows exactly those. The saved status filter
+        -- stays as it is and comes back when the page is left.
+        local status, page = U.memberStatus, U.pages[1]
+        if status and page and status:GetText() ~= 'ONLINE' and S.figures and S.figures.online > 0 then
+            U.memberStatusVisit = true
+            status:SetText('ONLINE')
+            if not S.memberVisitHooked then
+                S.memberVisitHooked = true
+                page:HookScript('OnHide', function()
+                    if U.memberStatusVisit then
+                        U.memberStatusVisit = nil
+                        U.memberStatus:SetText('ALL')
+                    end
+                end)
+            end
+        end
         U.Navigate('members')
+        if U.Shared.refreshMembers and U.pages[1] and U.pages[1]:IsShown() then
+            U.Shared.refreshMembers()
+        end
     end },
     { key = 'groups', icon = 'activities', label = 'Open groups', go = function()
         U.Navigate('activities', 'now')
@@ -262,7 +281,7 @@ function U.CreateStart()
     for index, spec in ipairs(SMALL) do
         S.small[index] = K.StatTile(frame, { icon = spec.icon, label = tr(spec.label), value = 0, onClick = spec.go })
     end
-    S.scope = K.Text(frame, tr('Figures from the ZENIAL community'), 'caption', 'muted')
+    S.scope = K.Text(frame, tr('Figures from the ZENIAL community · known = contacts without blocked players'), 'caption', 'muted')
     call(S.scope, 'SetWordWrap', false)
     S.status = K.Card(frame, 'raised')
     K.Accent(S.status, 'gold')

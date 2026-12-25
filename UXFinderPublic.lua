@@ -829,8 +829,15 @@ function FP.LayoutBar(y, width, detailed)
     bar.filter:SetPoint('TOPLEFT', x, -1)
     local count = FP.FilterCount()
     bar.filter:SetText(count > 0 and Z.T('More filters (%d)', count) or tr('More filters'))
+    -- The caption is shown whole: the button grows with it (glyph and padding stay).
+    local caption = bar.filter.GetFontString and bar.filter:GetFontString()
+    -- The plain width of a cut text is the cut one, so the unbounded width decides.
+    local wide = caption and (caption.GetUnboundedStringWidth and caption:GetUnboundedStringWidth() or caption.GetStringWidth and caption:GetStringWidth())
+    local needed = wide and math.ceil(wide) + 42 or FILTER_BUTTON
+    local filterWidth = math.min(220, math.max(FILTER_BUTTON, needed))
+    bar.filter:SetWidth(filterWidth)
     T.SetSelected(bar.filter, FP.popup == 'FILTER')
-    x = x + FILTER_BUTTON + 6
+    x = x + filterWidth + 6
     if public then
         -- The whisper texts of the player (UXWhisperDesigner.lua); in the overview of an instance on the
         -- second line beside the assistant.

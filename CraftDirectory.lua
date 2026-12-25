@@ -331,6 +331,20 @@ local function catalogRows(st,pd)
     end
     pd.catalogRows=rows;return rows
 end
+-- Recipes of the catalogue of a profession, known ones included (the "All" list of the profession).
+function D.CatalogCount(professionID)
+    local st=state();local pd=st.professions[professionID]
+    if not pd then return 0 end
+    if pd.catalogTotal then return pd.catalogTotal end
+    local n=pd.count or 0
+    local text=Z.CraftRecipeData and Z.CraftRecipeData[professionID]
+    if type(text)=="string"then
+        for spell in text:gmatch("(%d+),%d+,%d+,%d+,%d+,%d+,%d+,%d+")do
+            if not pd.recipes[tonumber(spell)]then n=n+1 end
+        end
+    end
+    pd.catalogTotal=n;return n
+end
 local function byName(a,b)
     if a.lname~=b.lname then return a.lname<b.lname end
     return a.id<b.id

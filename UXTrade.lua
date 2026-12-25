@@ -237,6 +237,60 @@ function U.CaptureProfileDraft()
         )
     end
 end
+-- With nothing to list the two halves of the page (list and details) give way to one empty state: an empty market
+-- offers the first steps, a search without hits the way back to the full list.
+local TRADE_EMPTY = { 'tradeEmptyPrimary', 'tradeEmptySecondary' }
+function U.RefreshOfferEmpty(empty, filtered)
+    local K, T = Z.Kit, Z.Theme
+    local frame = U.tradeBrowseFrame
+    if not (frame and K and T and K.EmptyState and T.Button) then
+        return
+    end
+    -- The compact view shows one offer: never the empty state, always its details.
+    if U.compactArea == 'trade' then
+        if U.tradeEmpty then
+            U.tradeEmpty:Hide()
+            for _, name in ipairs(TRADE_EMPTY) do
+                U[name]:Hide()
+            end
+        end
+        U.offerDetail:Show()
+        U.offerWhisper:Show()
+        return
+    end
+    if not U.tradeEmpty then
+        U.tradeEmpty = K.EmptyState(frame, { icon = 'trade', width = 560 })
+        U.tradeEmpty:SetPoint('TOP', frame, 'TOP', 0, -150)
+        U.tradeEmptyPrimary = T.Button(frame, '', 200, 26, function()
+            if U.tradeEmptyFiltered then U.tradeResetButton:Click() else U.tradeMineTab:Click() end
+        end, 'primary')
+        U.tradeEmptySecondary = T.Button(frame, '', 200, 26, function()
+            U.tradeSaveSearch:Click()
+        end, 'secondary')
+        U.tradeEmptyPrimary:SetPoint('TOP', frame, 'TOP', -104, -270)
+        U.tradeEmptySecondary:SetPoint('TOP', frame, 'TOP', 104, -270)
+    end
+    U.tradeEmptyFiltered = filtered
+    U.tradeEmpty:SetShown(empty)
+    for _, name in ipairs(TRADE_EMPTY) do
+        U[name]:SetShown(empty)
+    end
+    if empty then
+        U.tradeEmpty:SetState(
+            tr(filtered and 'No offers match the filter.' or 'No active offers.'),
+            tr(filtered and 'Reset the filters, or save this search to hear about matching offers.' or 'Create an offer, or save a search to hear about new ones.'),
+            'trade'
+        )
+        U.tradeEmptyPrimary:SetText(tr(filtered and 'Reset filters' or 'Create offer'))
+        U.tradeEmptySecondary:SetText(tr('Save search'))
+    end
+    U.offerList:SetShown(not empty)
+    U.offerDetail:SetShown(not empty)
+    U.offerWhisper:SetShown(not empty)
+    if empty and U.offerManageOwn then
+        U.offerManageOwn:Hide()
+    end
+end
 local function showOffer(key, target, offer)
     local kind = tr(({ BUY = 'Wanted', SELL = 'For sale', SERVICE = 'Service' })[offer.kind])
     U.offerDetail:SetText(
@@ -393,6 +447,10 @@ local function refreshOffers()
     if U.offerCount then
         U.offerCount:SetText(priceOK and (#items .. ' ' .. tr(#items == 1 and 'offer' or 'offers')) or tr('Invalid price filter'))
     end
+    U.RefreshOfferEmpty(
+        #items == 0,
+        not priceOK or q ~= '' or kindFilter ~= 'ALL' or categoryFilter ~= 'ALL_ITEM_CATEGORIES' or minPrice ~= nil or maxPrice ~= nil
+    )
     if not U.offerKey then
         U.offerDetail:SetText(tr(#items == 0 and (q == '' and 'No active offers.' or 'No offers match the filter.') or 'Select an offer.'))
         U.offerWhisper:SetEnabled(false)

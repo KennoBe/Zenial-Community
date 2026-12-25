@@ -295,6 +295,11 @@ local function createTile(parent)
     tile.name:SetPoint('BOTTOMLEFT', 10, 23)
     call(tile.name, 'SetShadowOffset', 1, -1)
     call(tile.name, 'SetShadowColor', 0, 0, 0, 1)
+    -- Wing of an instance (Scarlet Monastery, Stratholme): its own line under the name of the instance.
+    tile.wing = K.Text(tile, '', 'caption', 'text')
+    tile.wing:SetPoint('BOTTOMLEFT', 10, 23)
+    call(tile.wing, 'SetShadowOffset', 1, -1)
+    call(tile.wing, 'SetShadowColor', 0, 0, 0, 1)
     tile.level = K.Text(tile, '', 'caption', 'textSoft')
     tile.level:SetPoint('BOTTOMLEFT', 10, 8)
     call(tile.level, 'SetShadowOffset', 1, -1)
@@ -329,9 +334,24 @@ local function updateTile(tile, e, stats, width, height)
     local fits = C.Fits(e, myLevel())
     tile.picture:Show(e, nil, not fits)
     tile.shade:SetHeight(math.floor(height * 0.62))
-    tile.name:SetText(activityName(e.id))
+    local title, wing = activityName(e.id), nil
+    if e.id:find(': ', 1, true) then
+        local main, part = title:match('^(.-):%s*(.+)$')
+        if main and part then
+            title, wing = main, part
+        end
+    end
+    tile.name:SetText(title)
+    tile.name:ClearAllPoints()
+    tile.name:SetPoint('BOTTOMLEFT', 10, wing and 37 or 23)
     oneLine(tile.name, width - 20, 16)
     T.Tint(tile.name, 'SetTextColor', fits and 'text' or 'textSoft')
+    tile.wing:SetShown(wing ~= nil)
+    if wing then
+        tile.wing:SetText(wing)
+        oneLine(tile.wing, width - 20, 14)
+        T.Tint(tile.wing, 'SetTextColor', fits and 'text' or 'textSoft')
+    end
     tile.level:SetText(levelText(e) .. (e.kind == 'RAID' and ' · ' .. Z.T('%d players', e.size) or ''))
     oneLine(tile.level, width - 20, 13)
     T.Tint(tile.level, 'SetTextColor', fits and 'goldText' or 'dim')
@@ -1179,10 +1199,23 @@ end
 -- ---------------------------------------------------------------------------------------------
 local function createStream(parent)
     local stream = createScroll(parent)
-    stream.cards, stream.headers, stream.hints = {}, {}, {}
+    stream.cards, stream.headers, stream.hints, stream.resets = {}, {}, {}, {}
     return stream
 end
 -- items: { type = 'section', text, count } | { type = 'card', row } | { type = 'hint', text }
+-- Way back from "2 of 11": the role icons of the section, and with the filter bar the level and class of the players.
+-- The group filters stay as they are.
+function F.ResetSeekerFilters(withBar)
+    local FP = U.FinderPublic
+    if withBar and FP and FP.SeekerFilterOn() then
+        local filter = FP.Filter()
+        filter.minLevel, filter.maxLevel, filter.classes = nil, nil, nil
+    end
+    if Z.db then
+        Z.db.finderSeekerRoles = nil
+    end
+    U.RefreshFinder()
+end
 -- Role filter of the "Players looking for a group" sections (_dev/addons/ZenialCommunity/SEEKER-ROLE-FILTER-DESIGN.md):
 -- one choice per character for every view, all roles on by default, the last role stays on, a row whose roles are
 -- unknown stays visible.
@@ -1313,7 +1346,7 @@ local function renderStream(stream, width, height, items, columns, context)
     local inner = math.max(1, width - GUTTER)
     local cardWidth = math.floor((inner - (columns - 1) * GAP) / columns)
     local y, column = 0, 0
-    local used = { cards = 0, headers = 0, hints = 0 }
+    local used = { cards = 0, headers = 0, hints = 0, resets = 0 }
     local function newLine()
         if column > 0 then
             y, column = y + CARD_HEIGHT + GAP, 0
@@ -1340,6 +1373,23 @@ local function renderStream(stream, width, height, items, columns, context)
             setSeekerIcons(header, item.seekerRoles == true)
             header:Show()
             y = y + (y > 0 and 6 or 0) + 26
+        elseif item.type == 'reset' then
+            newLine()
+            used.resets = used.resets + 1
+            local reset = stream.resets[used.resets]
+            if not reset then
+                reset = T.Button(stream.child, '', 260, 22, function(self)
+                    F.ResetSeekerFilters(self.zenialWithBar)
+                end, 'ghost')
+                stream.resets[used.resets] = reset
+            end
+            reset.zenialWithBar = item.withBar
+            reset:ClearAllPoints()
+            reset:SetPoint('TOPLEFT', 0, -y)
+            reset:SetWidth(math.min(260, inner))
+            reset:SetText(Z.T('%d of %d looking · Show all', item.shown, item.total))
+            reset:Show()
+            y = y + 28
         elseif item.type == 'card' then
             used.cards = used.cards + 1
             local card = stream.cards[used.cards]
@@ -1374,7 +1424,7 @@ local function renderStream(stream, width, height, items, columns, context)
         end
     end
     newLine()
-    for sort, pool in pairs({ cards = stream.cards, headers = stream.headers, hints = stream.hints }) do
+    for sort, pool in pairs({ cards = stream.cards, headers = stream.headers, hints = stream.hints, resets = stream.resets }) do
         for index = used[sort] + 1, #pool do
             pool[index]:Hide()
         end
@@ -1389,6 +1439,7 @@ local function addSection(items, text, rows, emptyText, limit, opts)
     if seekerRoles then
         local all = #rows
         local filters = opts.seekerFilters == true
+        opts = { seekerRoles = true, seekerFilters = opts.seekerFilters, all = rows }
         rows = F.FilterSeekers(rows, filters)
         if all > 0 and #rows == 0 then
             local FP = U.FinderPublic
@@ -1397,7 +1448,12 @@ local function addSection(items, text, rows, emptyText, limit, opts)
     elseif opts ~= nil and (opts.cut or 0) > 0 and #rows == 0 then
         emptyText = U.FinderPublic and U.FinderPublic.FilterEmpty() or tr('Nothing matches your filters.')
     end
+    local hidden = seekerRoles and #rows < #(opts.all or rows) and opts.all or nil
     items[#items + 1] = { type = 'section', text = text, count = #rows, seekerRoles = seekerRoles }
+    -- A filtered list says how many of the players it shows and offers the way back.
+    if hidden then
+        items[#items + 1] = { type = 'reset', shown = #rows, total = #hidden, withBar = opts.seekerFilters == true }
+    end
     if #rows == 0 then
         if emptyText then
             items[#items + 1] = { type = 'hint', text = emptyText }
@@ -1716,7 +1772,7 @@ local function renderGrid(snap, top, width, height)
         F.gridEmpty:SetState(tr('No instance matches'), tr('Change the filters or the search text.'), 'search')
     end
     local noun = kind == 'DUNGEON' and '%d dungeons' or kind == 'RAID' and '%d raids' or '%d battlegrounds'
-    F.summary:SetText(Z.T(noun, #all) .. ' · ' .. paint('success', countText('groups', groups)) .. ' · ' .. paint('accentBlue', countText('seekers', seekers)))
+    F.summary:SetText(Z.T(noun, #all) .. ' · ' .. paint('success', countText('groups', groups)) .. ' · ' .. paint('accentBlue', countText('seekers', seekers)) .. paint('muted', ' · ' .. tr('ZENIAL community')))
 end
 
 local function renderNow(snap, top, width, height)
@@ -1760,7 +1816,7 @@ local function renderNow(snap, top, width, height)
     F.stream:ClearAllPoints()
     F.stream:SetPoint('TOPLEFT', 0, -top)
     renderStream(F.stream, width, height, items, width >= 760 and 2 or 1, { named = true, thumbs = true })
-    F.summary:SetText(paint('success', countText('groups', snap.open)) .. ' · ' .. paint('accentBlue', countText('seekers', #snap.seekers)) .. ' · ' .. countText('planned', #snap.planned))
+    F.summary:SetText(paint('success', countText('groups', snap.open)) .. ' · ' .. paint('accentBlue', countText('seekers', #snap.seekers)) .. ' · ' .. countText('planned', #snap.planned) .. paint('muted', ' · ' .. tr('ZENIAL community')))
 end
 
 local function renderCategory(snap, top, width, height)
@@ -1816,7 +1872,7 @@ local function renderCategory(snap, top, width, height)
     F.stream:SetPoint('TOPLEFT', 0, -top)
     renderStream(F.stream, width, height, items, width >= 760 and 2 or 1, { named = true, thumbs = true })
     local t = snap.totals[category] or { groups = 0, seekers = 0, planned = 0 }
-    F.summary:SetText(paint('success', countText('groups', t.groups)) .. ' · ' .. paint('accentBlue', countText('seekers', t.seekers)) .. ' · ' .. countText('planned', t.planned))
+    F.summary:SetText(paint('success', countText('groups', t.groups)) .. ' · ' .. paint('accentBlue', countText('seekers', t.seekers)) .. ' · ' .. countText('planned', t.planned) .. paint('muted', ' · ' .. tr('ZENIAL community')))
 end
 
 local function renderDetail(snap, top, width, height)
@@ -2139,7 +2195,7 @@ function U.RefreshFinder()
     F.search:SetPoint('TOPLEFT', chipX + 6, -(top + 1))
     F.summary:ClearAllPoints()
     F.summary:SetPoint('TOPRIGHT', frame, 'TOPLEFT', width - 2, -(top + 6))
-    oneLine(F.summary, 330, 14)
+    oneLine(F.summary, 380, 14)
     F.summary:SetJustifyH('RIGHT')
     for _, link in ipairs(F.links) do
         link:Hide()

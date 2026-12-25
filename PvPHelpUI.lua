@@ -22,13 +22,14 @@ function U.LayoutPvPHelp()
     place(U.pvpOwnControls,0,-100,col-24,28)
     for i,b in ipairs(U.pvpOwnActionButtons)do place(b,(i-1)*(col-24)/2,0,(col-32)/2,26)end
     place(U.pvpShowHelpers,0,-136,col-24,26)
+    place(U.pvpRules,0,-130,col-24,34)
     place(U.pvpSignupPanel,col+16,0,col,174)
     U.pvpSignupTitle:SetWidth(col-24)
     place(U.pvpReceive,col-38,-40,24,24);place(U.pvpReceive.text,12,-38,col-60,52)
     place(U.pvpScope.caption,12,-102,col-24,18);U.pvpScope:SetWidth(col-24);place(U.pvpScope.button,12,-123,col-24,26)
     place(U.pvpRecentTitle,0,-188,width,20)
     place(U.pvpCallsPanel,0,-216,width,height-216)
-    local body=height-216;sizeList(U.pvpCallList,0,0,col,body)
+    local body=height-216;sizeList(U.pvpCallList,0,0,U.pvpCallsEmpty and width or col,body)
     sizeList(U.pvpCallDetailList,col+16,0,col,math.max(60,body-72))
     local bw=(col-16)/3
     for i,b in ipairs({U.pvpCome,U.pvpMap,U.pvpWhisper})do place(b,col+16+(i-1)*(bw+8),-body+64,bw,26)end
@@ -39,7 +40,8 @@ function U.RefreshPvPPage()
     U.LayoutPvPHelp();U.pvpMinePanel:Show();U.pvpCallsPanel:Show();U.pvpReceive:Show();U.pvpReceive.text:Show();H.showControl(U.pvpScope,true)
     U.pvpReceive:SetChecked(P.store.receive);U.pvpScope:SetText(P.store.scope=='zone'and'CURRENT_ZONE'or'ALL_ZONES');U.pvpScope.button:SetEnabled(P.store.receive)
     local o=P.Own();local can,why=P.CanCall()
-    U.pvpMineBase:Show();U.pvpStart:SetShown(not o);U.pvpStart:SetEnabled(can==true);U.pvpOwnControls:SetShown(o~=nil);U.pvpShowHelpers:SetShown(o~=nil)
+    U.pvpMineBase:Show();U.pvpRules:SetShown(not o);U.pvpStart:SetShown(not o);U.pvpStart:SetEnabled(can==true);U.pvpOwnControls:SetShown(o~=nil);U.pvpShowHelpers:SetShown(o~=nil)
+    U.pvpRules:SetText(tr('Possible after 2 PvP deaths in 60 minutes or 1 death by at least 2 players. Needs the PvP flag and a place of death. Then 10 minutes pause.'))
     U.pvpHeaderButton:SetText(tr(o and'PvP help active'or'PvP Help'))
     local reached=P.RecipientCounts() -- helpers the direct call was delivered to (first result)
     local broadcast=o and tr(({queued='Broadcast queued',sent='Broadcast sent',error='Broadcast failed'})[o.broadcastState]or'Waiting to broadcast')
@@ -69,6 +71,10 @@ function U.RefreshPvPPage()
     if not selected then U.pvpCallKey,U.pvpCallID=nil,nil end
     -- Calls are a clickable list (weighted rows, alarm symbol); the selected call's details are facts.
     for _,item in ipairs(items)do item.display=Z.Kit.Lines(item.text);item.icon,item.iconColor,item.iconSize,item.textInset=Z.Theme.IconSpec('pvp'),'dangerText',18,40 end
+    -- Without any help request there is nothing to pick: the list takes the whole width and the details and their buttons stay away.
+    local none=#items==0
+    if U.pvpCallsEmpty~=none then U.pvpCallsEmpty=none;U.LayoutPvPHelp()end
+    U.SetEmptyHint(U.pvpCallList,'No help requests in the last 2 hours.','pvp')
     H.rows(U.pvpCallList,items,72);U.pvpRecentTitle:SetText(tr('Help requests in the last 2 hours (%d)',#items))
     local r=U.pvpCallKey and P.GetCall(U.pvpCallKey,U.pvpCallID);local details={}
     if r then
@@ -84,7 +90,8 @@ function U.RefreshPvPPage()
         local hint=tr('Select a help request.');details={{text=hint,display=Z.Kit.Paint('muted',hint),height=40}}
         for _,b in ipairs({U.pvpCome,U.pvpMap,U.pvpWaypoint,U.pvpWhisper,U.pvpBlock})do b:SetEnabled(false)end
     end
-    for _,b in ipairs({U.pvpCome,U.pvpMap,U.pvpWaypoint,U.pvpWhisper,U.pvpBlock})do b:Show()end
+    for _,b in ipairs({U.pvpCome,U.pvpMap,U.pvpWaypoint,U.pvpWhisper,U.pvpBlock})do b:SetShown(not none)end
+    U.pvpCallDetailList:SetShown(not none)
     Z.Kit.FactRows(details,r~=nil);Z.Kit.InfoBlock(U.pvpCallDetailList)
     H.rows(U.pvpCallDetailList,details,40);U.pvpCallDetail:Hide();U.UpdateBadges()
 end
@@ -95,6 +102,8 @@ function U.CreatePvPHelpPage(helpers)
     U.pvpReceive.text:SetText(tr('I want to help. Notify me when someone needs help.'));U.pvpReceive.text:SetWordWrap(true)
     U.pvpScope.button:SetParent(U.pvpSignupPanel);U.pvpScope.caption:SetParent(U.pvpSignupPanel);U.pvpScope.popup:SetParent(U.pvpSignupPanel)
     U.pvpRecentTitle=H.label(U.groupPvpFrame,'',0,-188,856,'GameFontNormal')
+    U.pvpRules=H.label(U.pvpMineContent,'',0,-132,380,'GameFontHighlightSmall');U.pvpRules:SetWordWrap(true)
+    if Z.Theme and Z.Theme.Tint then Z.Theme.Tint(U.pvpRules,'SetTextColor','dim')end
     U.pvpCallDetailList=H.list(U.pvpCallsPanel,420,0,425,136)
     U.pvpOwnActionButtons={};for _,w in ipairs(U.layoutWidgets)do if w.parent==U.pvpOwnControls and w.kind=='button'then U.pvpOwnActionButtons[#U.pvpOwnActionButtons+1]=w.frame end end
     U.pvpHelpers=H.panel(U.frame);U.pvpHelpers:SetSize(600,330);U.pvpHelpers:ClearAllPoints();U.pvpHelpers:SetPoint('CENTER',U.frame,'CENTER',90,0);H.makeModal(U.pvpHelpers);U.pvpHelpers:Hide()

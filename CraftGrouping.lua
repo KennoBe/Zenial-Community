@@ -213,7 +213,7 @@ function G.Tree(groups)
                 byKey[parent]=node;out[#out+1]=node
             end
             node.count=node.count+#g.rows
-            node.children[#node.children+1]={key=g.key,label=d.slot and slotName(d.slot)or Z.T("Other"),count=#g.rows}
+            node.children[#node.children+1]={key=g.key,label=d.slot and slotName(d.slot)or node.label.." · "..Z.T("Other"),count=#g.rows}
         else out[#out+1]={key=g.key,label=g.label,count=#g.rows}end
     end
     return out

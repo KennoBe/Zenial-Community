@@ -140,7 +140,7 @@ local function updateTile(tile, p, width)
     oneLine(tile.name, textWidth, 18)
     local texts = { tr('%d members · %d online', p.members, p.online) }
     if not p.gathering and p.recipes > 0 then
-        texts[#texts + 1] = tr('%d recipes', p.recipes)
+        texts[#texts + 1] = tr('%d recipes known', p.recipes)
     end
     if #p.own > 0 then
         local names = {}
@@ -218,7 +218,7 @@ local function recipeItem(entry, professions, withProfession, guildOnly)
     local who = crafters == 1 and tr('1 crafter') or tr('%d crafters', crafters)
     local info = who .. ' · ' .. (reachable > 0 and tr('%d reachable', reachable) or tr('offline'))
     if entry.nobody then
-        info = tr('Nobody known')
+        info = tr('No crafter known')
     end
     if withProfession then
         info = (p and p.name or '') .. ' · ' .. info
@@ -1065,7 +1065,8 @@ local function renderLevel2(width, height)
         B.head.icon:SetTexture(p.icon)
     end
     if p and not gathering then
-        B.head.info:SetText(tr('%d recipes · lists from %d of %d members', p.recipes, p.withLists, p.members))
+        B.head.info:SetWidth(math.max(120, width - 80))
+        B.head.info:SetText(tr('%d in the catalog · %d known in the community · lists from %d of %d members', D.CatalogCount(id), p.recipes, p.withLists, p.members))
     elseif p then
         B.head.info:SetText(tr('%d members · %d online', p.members, p.online))
     end

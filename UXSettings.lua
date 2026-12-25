@@ -14,7 +14,79 @@ local function plate(frame, x, y, width, height)
     PLATES[frame] = PLATES[frame] or {}
     table.insert(PLATES[frame], { K.Plate(frame, 'surface'), x, y, width, height })
 end
+-- Integrations: every row sits below the wrapped height of the row above and every plate is as tall as its rows,
+-- so text that wraps in a narrow window or in another language never crosses a plate edge.
+function U.LayoutSettingsTools()
+    local frame, parts = U.settingsToolsFrame, U.settingsToolsParts
+    local plates = frame and PLATES[frame]
+    if not (parts and plates and plates[4] and U.settingsNavNote) then
+        return
+    end
+    local scale = frame:GetWidth() / 856
+    if not (scale > 0) then
+        scale = 1
+    end
+    local function put(widget, x, y)
+        widget:ClearAllPoints()
+        widget:SetPoint('TOPLEFT', x * scale, -y)
+    end
+    local function wrapped(text, width)
+        text:SetWidth(width * scale)
+        return math.max(12, math.ceil(text:GetStringHeight() or 12))
+    end
+    -- A checkbox row: the label wraps inside its width; the row is as tall as the label or the box.
+    local function check(box, x, y, width)
+        local caption = box.text
+        put(box, x, y)
+        put(caption, x + 27, y + 4)
+        return math.max(26, wrapped(caption, width - 27) + 8)
+    end
+    local function plate(index, top, height)
+        plates[index][3], plates[index][5] = top, height
+    end
+    -- Addon Manager and Companion: the export scope sits above the buttons that open its setting.
+    put(parts.head.addon, 16, 14)
+    put(parts.head.companion, 298, 14)
+    put(U.settingsAddon, 16, 40)
+    local summaryHeight = wrapped(U.settingsCompanionSummary, 536)
+    put(U.settingsCompanionSummary, 298, 34)
+    local buttons = 34 + summaryHeight + 8
+    put(U.settingsCompanionOpen, 298, buttons)
+    put(U.settingsDeckButton, 550, buttons)
+    local top = math.max(78, buttons + 26 + 12)
+    plate(1, 0, top)
+    plate(2, 0, top)
+    -- Navigation shortcut with its hint, then the public groups option.
+    local start = top + 12
+    local cursor = start + 10
+    cursor = cursor + check(U.homeAddonNavigationOption, 12, cursor, 520) - 2
+    put(U.settingsNavNote, 39, cursor)
+    cursor = cursor + wrapped(U.settingsNavNote, 780) + 6
+    cursor = cursor + check(U.publicGroupsOption, 12, cursor, 810)
+    plate(3, start, cursor + 4 - start)
+    -- Notifications: two columns, a row is as tall as the taller of its two options.
+    start = cursor + 4 + 12
+    put(parts.head.notifications, 16, start + 14)
+    cursor = start + 34
+    local rows = {
+        { U.groupNoticesOption, U.guildCraftTipOption },
+        { U.tickerOption, U.wishOption },
+        { U.tickerShareOption, U.guildWelcomeOption },
+    }
+    for _, pair in ipairs(rows) do
+        local left = check(pair[1], 12, cursor, 520)
+        local right = check(pair[2], 540, cursor, 300)
+        cursor = cursor + math.max(left, right)
+    end
+    put(U.settingsBellNote, 16, cursor + 4)
+    cursor = cursor + 4 + wrapped(U.settingsBellNote, 810)
+    plate(4, start, cursor + 12 - start)
+    U.settingsToolsBottom = cursor + 12
+end
 function U.LayoutSettings()
+    if U.LayoutSettingsTools then
+        U.LayoutSettingsTools()
+    end
     for frame, list in pairs(PLATES) do
         local horizontal = frame:GetWidth() / 856
         for _, spec in ipairs(list) do
@@ -209,14 +281,14 @@ function U.CreateSettings(helpers)
     plate(U.settingsToolsFrame, 282, 0, 568, 112)
     plate(U.settingsToolsFrame, 0, 124, 850, 44)
     plate(U.settingsToolsFrame, 0, 180, 850, 148)
-    heading(U.settingsToolsFrame, 'Addon Manager', 16, -14, 240)
+    local toolsHead = {}
+    toolsHead.addon = heading(U.settingsToolsFrame, 'Addon Manager', 16, -14, 240)
     U.settingsAddon = button(U.settingsToolsFrame, tr('Open Addon Manager'), 16, -40, 238, function() U.Navigate('addons') end)
     U.settingsAddon:SetEnabled((U.addonAvailableCount or 0) > 0)
-    heading(U.settingsToolsFrame, 'Companion', 298, -14, 350)
+    toolsHead.companion = heading(U.settingsToolsFrame, 'Companion', 298, -14, 350)
     U.settingsCompanionOpen = button(U.settingsToolsFrame, tr('Open Companion'), 298, -40, 240, function() Z.Companion.Show() end)
-    button(U.settingsToolsFrame, tr('Zenial Deck'), 550, -40, 284, function() if Z.DeckUI then Z.DeckUI.Show() end end)
-    U.settingsCompanionSummary = label(U.settingsToolsFrame, '', 298, -76, 536, 'GameFontHighlightSmall')
-    U.settingsCompanionSummary:SetHeight(28)
+    U.settingsDeckButton = button(U.settingsToolsFrame, tr('Zenial Deck'), 550, -40, 284, function() if Z.DeckUI then Z.DeckUI.Show() end end)
+    U.settingsCompanionSummary = label(U.settingsToolsFrame, '', 298, -34, 536, 'GameFontHighlightSmall')
     U.settingsToolsFrame:HookScript('OnShow', U.RefreshSettingsCompanionSummary)
     U.homeAddonNavigationOption = checkbox(U.settingsToolsFrame, tr('Show Addon Manager in the left navigation'), 12, -134, 520, function(self)
         U.SetAddonManagerNavigation(self:GetChecked() == true)
@@ -230,7 +302,7 @@ function U.CreateSettings(helpers)
         U.Message(tr(on and 'Public groups of the game are shown in the group finder.' or 'Public groups of the game are hidden.'))
     end)
     U.publicGroupsOption:SetChecked(not Z.ui or Z.ui.finderPublic ~= false)
-    heading(U.settingsToolsFrame, 'Notifications', 16, -194, 300)
+    toolsHead.notifications = heading(U.settingsToolsFrame, 'Notifications', 16, -194, 300)
     -- Pop-up and sound for new groups of followed instances (the bell in the head of an instance follows it).
     -- Off: the notice still goes into the bell of the window.
     U.groupNoticesOption = checkbox(U.settingsToolsFrame, tr('Show a pop-up for new groups of instances you follow'), 12, -214, 520, function(self)
@@ -275,8 +347,10 @@ function U.CreateSettings(helpers)
         end
     end)
     U.guildCraftTipOption:SetChecked(not Z.ui or Z.ui.guildCraftTip ~= false)
-    label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
-    label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 16, -326, 800, 'GameFontHighlightSmall')
+    U.settingsBellNote = label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
+    U.settingsNavNote = label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 39, -160, 780, 'GameFontHighlightSmall')
+    U.settingsToolsParts = { head = toolsHead }
+    U.LayoutSettingsTools()
 
     -- History and categories (the categories button is added by CategorySettingsUI.lua at 430, -52).
     U.settingsDataFrame = CreateFrame('Frame', nil, p)
@@ -430,7 +504,11 @@ function U.RefreshSettingsCompanionSummary()
     local status = Z.Companion.Status()
     local states = { disabled = 'Disabled', blocked = 'Export stopped', unverified = 'Export active' }
     U.settingsCompanionSummary:SetText(tr('Status: ') .. tr(states[status.state] or status.state or '') .. ' · '
-        .. tr('Account-wide export for all characters, including chat and private notes.'))
+        .. tr('Account-wide export for all characters, including chat and private notes.') .. ' '
+        .. tr('Switch it on or off on the Companion page.'))
+    if U.LayoutSettings then
+        U.LayoutSettings()
+    end
 end
 
 function U.SetSettingsView(v, skipRoute)

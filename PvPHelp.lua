@@ -147,7 +147,7 @@ function P.CallState()
     if currentCall()then return false,"active","Es läuft bereits ein Hilferuf.",cooldownUntil end
     if cooldownUntil then return false,"cooldown","Ein neuer Hilferuf ist erst nach zehn Minuten möglich.",cooldownUntil end
     if not A.IsPvpFlagged()then return false,"unflagged",Z.T("You must be flagged for PvP to request help."),cooldownUntil end
-    if not P.RuleMet()then return false,"deaths",Z.T("Another %d death(s) needed before requesting help.",math.max(1,2-P.DeathCount())),cooldownUntil end
+    if not P.RuleMet()then return false,"deaths",(2-P.DeathCount()<=1 and Z.T("Another death is needed before requesting help.")or Z.T("Another %d deaths are needed before requesting help.",2-P.DeathCount())),cooldownUntil end
     if not P.store.lastDeath then return false,"no-location","Kein Todesort gespeichert.",cooldownUntil end;return true,nil,nil,cooldownUntil
 end
 function P.CanCall()
