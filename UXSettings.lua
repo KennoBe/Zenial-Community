@@ -73,19 +73,25 @@ function U.LayoutSettingsTools()
         { U.tickerOption, U.wishOption },
         { U.tickerShareOption, U.guildWelcomeOption },
     }
-    -- The officer chat switches of the vault are a row only for a character that is surely an officer.
+    -- The vault switches of the officers are rows only for a character that is surely an officer.
     local officer = U.VaultOfficerSettings and U.VaultOfficerSettings() == true
-    for _, box in ipairs({ U.vaultChatOption, U.vaultChatReasonOption }) do
+    for _, box in ipairs({ U.vaultChatOption, U.vaultChatReasonOption, U.vaultShareOption }) do
         box:SetShown(officer)
         box.text:SetShown(officer)
     end
     if officer then
+        U.RefreshVaultSettings() -- the rule of the guild may have changed since the page was built
         rows[#rows + 1] = { U.vaultChatOption, U.vaultChatReasonOption }
+        rows[#rows + 1] = { U.vaultShareOption }
     end
     for _, pair in ipairs(rows) do
-        local left = check(pair[1], 12, cursor, 520)
-        local right = check(pair[2], 540, cursor, 300)
-        cursor = cursor + math.max(left, right)
+        if pair[2] then
+            local left = check(pair[1], 12, cursor, 520)
+            local right = check(pair[2], 540, cursor, 300)
+            cursor = cursor + math.max(left, right)
+        else
+            cursor = cursor + check(pair[1], 12, cursor, 810)
+        end
     end
     put(U.settingsBellNote, 16, cursor + 4)
     cursor = cursor + 4 + wrapped(U.settingsBellNote, 810)
@@ -379,9 +385,19 @@ function U.CreateSettings(helpers)
         end
         return role == 'officer' and certain == true
     end
-    -- Naming the reason only makes sense while the vault is reported at all.
+    -- Rule of the guild for the stock of the guild bank that officers share (GuildVaultBank.lua): only the tabs every rank may
+    -- view, or all. One value for the whole guild; the newest change of an officer wins.
+    U.vaultShareOption = checkbox(U.settingsToolsFrame, tr('Share only the guild bank tabs every rank can view'), 12, -318, 810, function(self)
+        local bank = Z.GuildVault and Z.GuildVault.Bank
+        if not (bank and bank.SetShareAll and bank.SetShareAll(self:GetChecked() ~= true)) then
+            U.RefreshVaultSettings()
+        end
+    end)
+    -- Naming the reason only makes sense while the vault is reported at all; the bank rule shows the value of the guild.
     function U.RefreshVaultSettings()
         U.vaultChatReasonOption:SetEnabled(U.vaultChatOption:GetChecked() == true)
+        local bank = Z.GuildVault and Z.GuildVault.Bank
+        U.vaultShareOption:SetChecked(not (bank and bank.ShareAll and bank.ShareAll() == true))
     end
     -- The rank may have changed since the page was built: the row and the plate follow when the page shows.
     U.settingsToolsFrame:HookScript('OnShow', function()

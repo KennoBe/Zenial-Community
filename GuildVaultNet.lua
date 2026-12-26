@@ -18,11 +18,16 @@
 --   1M|part/parts|rid:term.rev[!];..     WHISPER:  member -> officer, the own list
 --   1U|rid                               WHISPER:  officer -> member, "this request is not known here"
 --   1O|rid|term.rev / 1Y|rid|term.rev    WHISPER:  offer of the coordination / agreement
+-- Stock of the guild bank, GUILD, only between guild members, never any request data (GuildVaultBankShare.lua registers the handlers, which
+-- take the officer right from the guild list; sent only by sure officers, lowest priority 5):
+--   1J|count|tab:stamp:sum;..            GUILD:    overview of the tabs an officer holds (stamp = time of the reading in base 36, sum = checksum)
+--   1K|tab|stamp|sum|part/parts|data     GUILD:    the contents of one tab (name, icon, reader, item:quantity;..)
+--   1G|tab,tab,..                        GUILD:    any member asks for tabs he lacks or holds older; 1G| (empty) asks the officers for their overview
 -- A message that is not allowed in its channel, from a sender who is not on the guild list or lacks the right, is dropped without an answer.
 -- Delivery, commands and the own list are produced again from the stored data; nothing is lost with a queue that is dropped.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local GV=Z.GuildVault
-local N={PREFIX="ZENIALGV1",VERSION=1,MESSAGE_BYTES=240,SEND_GAP=1.5,HOURLY_MAX=300,QUEUE_MAX=200,SEND_TRIES=5,RETRY_GAP=30,ITEM_TTL=300,
+local N={PREFIX="ZENIALGV1",VERSION=1,MESSAGE_BYTES=240,SEND_GAP=1.5,HOURLY_MAX=300,BANK_RESERVE=100,QUEUE_MAX=200,PRIO_MAX=5,SEND_TRIES=5,RETRY_GAP=30,ITEM_TTL=300,
     HELLO_MIN=20,HELLO_MAX=40,HELLO_TTL=600,HELLO_REPLY_MIN=1,HELLO_REPLY_MAX=10,HELLO_GAP=60,ASK_GAP=300,REFUSE_KEEP=600,
     DELIVER_GAP=60,CMD_GAP=30,CMD_GAP_MAX=600,OP_TTL=120,OFFER_TTL=120,
     SYNC_MIN=20,SYNC_MAX=60,LIST_REPLY_MIN=3,LIST_REPLY_MAX=30,OFFER_MIN=2,OFFER_MAX=15,ANSWER_MIN=1,ANSWER_MAX=8,INDEX_MIN=900,INDEX_MAX=1500,
@@ -40,6 +45,7 @@ function N.Reset()
     N.nextSend,N.nextWork,N.nextScan,N.nextIndex,N.nextPurge,N.helloReplyAt,N.askAt=0,0,0,nil,0,0,0
     N.joined,N.officerAt,N.memberAt,N.rosterRev,N.prevOnline,N.guildKey=nil,nil,nil,nil,nil,nil
     N.scanned=false;N.jobCount=0
+    if N.Share and N.Share.Reset then N.Share.Reset()end
 end
 N.Reset()
 
@@ -133,7 +139,7 @@ end
 -- Sending ---------------------------------------------------------------------------------------------------------------------------
 local function removeSet(set)local q=N.queue;for i=#q,1,-1 do if q[i].set==set then table.remove(q,i)end end end
 -- A set (all parts of a message) replaces an older one of the same name and is queued as a whole or not at all. prio: 1 commands and
--- receipts, 2 states between officers, 3 answers and states for members and offers, 4 lists and hints. A full queue gives way to a more important set.
+-- receipts, 2 states between officers, 3 answers and states for members and offers, 4 lists and hints, 5 stock of the guild bank. A full queue gives way to a more important set.
 local function enqueue(set,texts,channel,target,prio,mark,ignoreBlock)
     if not texts or#texts==0 then return false end
     removeSet(set)
@@ -190,7 +196,12 @@ local function send(item,clock)
 end
 -- send / hold / drop for one queued item at this moment.
 local function allowed(c,item)
-    if item.channel=="GUILD"then return c.ready and"send"or"hold"end
+    if item.channel=="GUILD"then
+        -- stock of the bank is sent by sure officers only
+        local kind=item.text:sub(2,2)
+        if(kind=="J"or kind=="K")and c.ready and not c.officer then return"drop"end
+        return c.ready and"send"or"hold"
+    end
     if item.channel=="OFFICER"then return c.officer and"send"or"hold"end
     local id=identity(item.target)
     if not id or not c.m.ids[id]or not c.m.online[id]or not item.ignoreBlock and blocked(item.target)then return"drop"end
@@ -684,6 +695,11 @@ HANDLERS.Y=function(c,id,_,channel,body)
     return ok
 end
 
+-- For GuildVaultBankShare.lua: the handler table and the helpers it needs.
+N.Handlers=HANDLERS
+N.Internal={Later=later,HeardSince=heardSince,Enqueue=enqueue,Remove=removeSet,InParts=inParts,Gather=gather,Context=context,OfficerOf=officerOf,
+    Esc=esc,Unesc=unesc,Whole=whole}
+
 function N.OnAddon(prefix,text,channel,sender)
     if not A.Safe(prefix)or prefix~=N.PREFIX or not A.Safe(text,channel,sender)or type(text)~="string"or type(channel)~="string"or type(sender)~="string"or#text>N.MESSAGE_BYTES then return false end
     if not Z.db or Z.offlineOnly then return false end
@@ -884,6 +900,7 @@ function N.Tick()
     end
     if not c.officer then N.officerAt=nil end
     runJobs(clock)
+    if N.Share then A.Guard("GuildVaultNet: bank share",N.Share.Tick,c)end
     if N.rosterRev~=c.m.rev then transitions(c)end
     for _,rid in ipairs(sortedKeys(N.dirty))do
         local R=GV.Get(rid)
@@ -902,7 +919,9 @@ function N.Tick()
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=N.HOURLY_MAX then return false end
     local q=N.queue
-    for prio=1,4 do
+    for prio=1,N.PRIO_MAX do
+        -- the stock of the guild bank leaves the last BANK_RESERVE messages of the hour to the requests
+        if prio==N.PRIO_MAX and w>=N.HOURLY_MAX-N.BANK_RESERVE then break end
         local index=1
         while q[index]do
             local item=q[index]

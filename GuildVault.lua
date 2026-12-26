@@ -882,6 +882,7 @@ function GV.Initialize()
     if GV.Net then GV.Net.Initialize()end
     if GV.Notify then GV.Notify.Initialize()end
     if GV.Bank then GV.Bank.Initialize()end
+    if GV.BankShare then GV.BankShare.Initialize()end
 end
 GV.strikes,GV.nextPrune,GV.nextRights=0,0,0
 

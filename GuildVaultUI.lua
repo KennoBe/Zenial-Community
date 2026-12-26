@@ -455,9 +455,13 @@ local function bankInfo(shownCount)
     local g=B.State()
     if not g then return''end
     local parts={tr(shownCount==1 and'%d item'or'%d items',shownCount),tr('as of %s',U.VaultAgo(g.at))}
+    local reader=B.Reader()
+    if reader then parts[#parts+1]=tr('read by %s',reader)end
     local hidden,unread=B.Missing()
     if hidden>0 then parts[#parts+1]=K.Paint('warning',tr(hidden==1 and'%d tab is hidden from your rank'or'%d tabs are hidden from your rank',hidden))end
     if unread>0 then parts[#parts+1]=K.Paint('warning',tr(unread==1 and'%d tab not read yet'or'%d tabs not read yet',unread))end
+    local withheld=GV.BankShare and GV.BankShare.Withheld()or 0
+    if withheld>0 then parts[#parts+1]=K.Paint('warning',tr(withheld==1 and'%d tab is not shared'or'%d tabs are not shared',withheld))end
     return table.concat(parts,K.Paint('dim',' · '))
 end
 local function fillBank()
@@ -473,7 +477,7 @@ local function fillBank()
     U.vaultBankTab:SetText(bankFilter.tab)
     local items=bankRows()
     local filtered=bankFilter.query~=''or bankFilter.tab~='ALL'
-    U.SetEmptyHint(U.vaultBankList,B.State()and(filtered and'Nothing found.'or'No items in the tabs read.')or B.IsOpen()and'Reading the guild bank…'or'Open the guild bank in the game to see its stock.','bell')
+    U.SetEmptyHint(U.vaultBankList,B.State()and(filtered and'Nothing found.'or'No items in the tabs read.')or B.IsOpen()and'Reading the guild bank…'or GV.Role()~='officer'and'No stock yet. It arrives as soon as an officer is online.'or'Open the guild bank in the game to see its stock.','bell')
     H.rows(U.vaultBankList,items,ROW)
     U.vaultBankInfo:SetText(bankInfo(#items))
 end
