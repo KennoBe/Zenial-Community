@@ -316,7 +316,7 @@ local function toggle()
 end
 function U.CreateRaidNight(page,helpers)
     H=helpers;local label,button,list,selector=H.label,H.button,H.list,H.selector
-    local f=CreateFrame('Frame',nil,page);U.raidNightFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
+    local f=CreateFrame('Frame',nil,page);U.raidNightFrame=f;f:SetPoint('TOPLEFT',0,-(K.TabMetrics.rowHeight+K.TabMetrics.contentGap));f:SetSize(856,414)
     U.raidNightChosen=false
     U.raidNightSelector=selector(f,'Raid night',0,0,330,{},function(value)
         U.raidNightID=value~=''and value or nil;U.raidNightChosen=true;U.raidNightPerson=nil;U.RefreshRaidNight()
@@ -437,7 +437,7 @@ function U.RefreshAttendance()
 end
 function U.CreateAttendance(page,helpers)
     H=helpers;local label,list,selector=H.label,H.list,H.selector
-    local f=CreateFrame('Frame',nil,page);U.attendanceFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
+    local f=CreateFrame('Frame',nil,page);U.attendanceFrame=f;f:SetPoint('TOPLEFT',0,-(K.TabMetrics.rowHeight+K.TabMetrics.contentGap));f:SetSize(856,414)
     U.attendanceFilter=selector(f,'Filter',0,0,300,{'MINE','ALL','GUILD'},function()U.attendanceChosen=true;U.attendanceWho=nil;U.RefreshAttendance()end,filterLabel)
     U.attendanceFilter:SetText('ALL')
     U.attendanceCount=label(f,'',320,-18,300,'GameFontNormal')

@@ -19,13 +19,11 @@ U.Finder = F
 
 local VIEWS = { 'now', 'dungeons', 'raids', 'pvp', 'quests', 'other' }
 local VIEW_LABEL = { now = 'Live', dungeons = 'Dungeons', raids = 'Raids', pvp = 'PvP', quests = 'Levelling', other = 'Miscellaneous' }
-local VIEW_WIDTH = { now = 76, dungeons = 94, raids = 68, pvp = 58, quests = 88, other = 110 }
 -- The row of tabs is shared with page 3 (events and own requests): the six views of the finder, then two
--- more places with a little room between. Width of "Create group" included, the row ends before it at 856.
+-- more places, all in one K.Tabs row; "Create group" sits at its right end.
 local EXTRA_TABS = { 'events', 'requests' }
 local EXTRA_LABEL = { events = 'Events', requests = 'Requests' }
-local EXTRA_WIDTH = { events = 68, requests = 92 }
-local TAB_GAP, EXTRA_GAP, CREATE_WIDTH = 2, 14, 150
+local CREATE_WIDTH = 150
 local VIEW_KIND = { dungeons = 'DUNGEON', raids = 'RAID', pvp = 'PVP' }
 local VIEW_CATEGORY = { dungeons = 'DUNGEON', raids = 'RAID', pvp = 'PVP', quests = 'QUEST', other = 'CUSTOM' }
 local KIND_VIEW = { DUNGEON = 'dungeons', RAID = 'raids', PVP = 'pvp' }
@@ -2005,61 +2003,41 @@ end
 -- The row of tabs of the finder; page 3 (events, own requests) carries the same row.
 -- selected: view name, 'events' or 'requests'; nil marks no tab.
 local function layoutTabRow(row, width, selected, snap)
-    local x = 0
+    local bar = row.bar
     for _, view in ipairs(VIEWS) do
-        local tab = row.tabs[view]
         local category = VIEW_CATEGORY[view]
-        local n = category and (snap.totals[category] and snap.totals[category].groups or 0) or snap.open
-        tab:SetText(tr(VIEW_LABEL[view]) .. (n > 0 and '  ' .. paint('success', tostring(n)) or ''))
-        tab:ClearAllPoints()
-        tab:SetPoint('TOPLEFT', x, 0)
-        T.SetSelected(tab, selected == view)
-        x = x + VIEW_WIDTH[view] + TAB_GAP
+        bar:SetCount(view, category and (snap.totals[category] and snap.totals[category].groups or 0) or snap.open)
     end
-    x = x - TAB_GAP + EXTRA_GAP
-    local requests = countRequests(snap)
-    for _, name in ipairs(EXTRA_TABS) do
-        local tab = row.tabs[name]
-        tab:SetText(tr(EXTRA_LABEL[name]) .. (name == 'requests' and requests > 0 and '  ' .. paint('success', tostring(requests)) or ''))
-        tab:ClearAllPoints()
-        tab:SetPoint('TOPLEFT', x, 0)
-        T.SetSelected(tab, selected == name)
-        x = x + EXTRA_WIDTH[name] + TAB_GAP
-    end
-    row.create:ClearAllPoints()
-    row.create:SetPoint('TOPRIGHT', row.parent, 'TOPLEFT', width, -2)
-    row.line:ClearAllPoints()
-    row.line:SetPoint('TOPLEFT', 0, -31)
-    row.line:SetSize(width, 1)
+    bar:SetCount('requests', countRequests(snap))
+    bar:Select(selected)
+    bar:Fit(width, row.create:IsShown() and row.create:GetWidth() + 12 or 0)
 end
 local function buildTabRow(parent, onCreate)
-    local row = { parent = parent, tabs = {} }
     local function open(name)
-        return function()
-            if name == 'events' then
-                if U.Navigate('planner', 'appointments') and U.scheduledArchive then
-                    U.scheduledArchive:SetChecked(false)
-                    U.RefreshScheduledGroups()
-                end
-            elseif name == 'requests' then
-                U.Navigate('groups', 'outgoing')
-            else
-                U.Navigate('activities', name)
+        if name == 'events' then
+            if U.Navigate('planner', 'appointments') and U.scheduledArchive then
+                U.scheduledArchive:SetChecked(false)
+                U.RefreshScheduledGroups()
             end
+        elseif name == 'requests' then
+            U.Navigate('groups', 'outgoing')
+        else
+            U.Navigate('activities', name)
         end
     end
+    local items = {}
     for _, view in ipairs(VIEWS) do
-        row.tabs[view] = T.Button(parent, tr(VIEW_LABEL[view]), VIEW_WIDTH[view], 30, open(view), 'tab')
+        items[#items + 1] = { key = view, label = tr(VIEW_LABEL[view]) }
     end
     for _, name in ipairs(EXTRA_TABS) do
-        row.tabs[name] = T.Button(parent, tr(EXTRA_LABEL[name]), EXTRA_WIDTH[name], 30, open(name), 'tab')
+        items[#items + 1] = { key = name, label = tr(EXTRA_LABEL[name]) }
     end
-    for _, tab in pairs(row.tabs) do
-        T.SetSelected(tab, false)
-    end
-    row.line = parent:CreateTexture(nil, 'ARTWORK')
-    T.Tint(row.line, 'SetColorTexture', 'lineSoft')
+    local bar = K.Tabs(parent, items, open)
+    bar:SetPoint('TOPLEFT', parent, 'TOPLEFT', 0, 0)
+    bar:Select(nil)
+    local row = { parent = parent, bar = bar, tabs = bar.buttons }
     row.create = T.Button(parent, tr('Create group'), CREATE_WIDTH, 26, onCreate, 'primary')
+    row.create:SetPoint('TOPRIGHT', bar, 'TOPRIGHT', 0, -K.TabMetrics.actionY)
     F.rows = F.rows or {}
     F.rows[#F.rows + 1] = row
     return row
@@ -2173,11 +2151,11 @@ function U.RefreshFinder()
         F.activity = nil
     end
     -- Tabs with the open groups of their category.
-    layoutTabRow(F.row, width, F.view, snap)
-    local top = 40 + renderStatus(snap, width)
     local detailed = F.activity ~= nil
     -- The detail has its own "Create group" in the head: both open the same form, so the row keeps one only.
     F.row.create:SetShown(not detailed)
+    layoutTabRow(F.row, width, F.view, snap)
+    local top = 40 + renderStatus(snap, width)
     local gridView = VIEW_KIND[F.view] ~= nil and not detailed
     local filters = gridView and F.view ~= 'pvp'
     -- Tool row: filters for the tile grids, the figures of the view on the right.

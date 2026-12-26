@@ -85,6 +85,10 @@ function U.LayoutSettingsTools()
     U.settingsToolsBottom = cursor + 12
 end
 function U.LayoutSettings()
+    local page = U.pages and U.pages[11]
+    if U.settingsTabRow and page then
+        U.settingsTabRow:Fit(page:GetWidth())
+    end
     if U.LayoutSettingsTools then
         U.LayoutSettingsTools()
     end
@@ -133,22 +137,19 @@ function U.CreateSettings(helpers)
     end
     local p = U.pages[11]
     local tabs = {
-        { 'display', 'Display settings', 0, 140 },
-        { 'privacy', 'Connection', 148, 210 },
-        { 'tools', 'Integrations', 366, 150 },
-        { 'data', 'History and categories', 524, 210 },
-        { 'rivalry', 'Rivalry', 742, 114 },
+        { key = 'display', label = tr('Display settings') },
+        { key = 'privacy', label = tr('Connection') },
+        { key = 'tools', label = tr('Integrations') },
+        { key = 'data', label = tr('History and categories') },
+        { key = 'rivalry', label = tr('Rivalry') },
     }
-    U.settingsTabs = {}
-    for _, spec in ipairs(tabs) do
-        U.settingsTabs[spec[1]] = helpers.navButton(p, tr(spec[2]), spec[3], 0, spec[4], function()
-            U.SetSettingsView(spec[1])
-        end)
-    end
+    U.settingsTabRow = K.Tabs(p, tabs, function(key) U.SetSettingsView(key) end)
+    U.settingsTabRow:SetPoint('TOPLEFT', p, 'TOPLEFT', 0, 0)
+    U.settingsTabs = U.settingsTabRow.buttons
 
     -- Display: window size and position.
     U.settingsDisplayFrame = CreateFrame('Frame', nil, p)
-    U.settingsDisplayFrame:SetPoint('TOPLEFT', 0, -42)
+    U.settingsDisplayFrame:SetPoint('TOPLEFT', 0, -40)
     U.settingsDisplayFrame:SetSize(856, 414)
     U.profileDisplayFrame = U.settingsDisplayFrame
     -- The plate also carries the account-wide cross-faction section below the appearance controls.
@@ -214,7 +215,7 @@ function U.CreateSettings(helpers)
 
     -- Connection: connection summary on the left, the visible profile on the right.
     U.settingsPrivacyFrame = CreateFrame('Frame', nil, p)
-    U.settingsPrivacyFrame:SetPoint('TOPLEFT', 0, -42)
+    U.settingsPrivacyFrame:SetPoint('TOPLEFT', 0, -40)
     U.settingsPrivacyFrame:SetSize(856, 414)
     U.profileNetworkFrame = U.settingsPrivacyFrame
     plate(U.profileNetworkFrame, 0, 0, 548, 280)
@@ -276,7 +277,7 @@ function U.CreateSettings(helpers)
 
     -- Integrations: Addon Manager, Companion, navigation shortcut, notification hints.
     U.settingsToolsFrame = CreateFrame('Frame', nil, p)
-    U.settingsToolsFrame:SetPoint('TOPLEFT', 0, -42)
+    U.settingsToolsFrame:SetPoint('TOPLEFT', 0, -40)
     U.settingsToolsFrame:SetSize(856, 414)
     plate(U.settingsToolsFrame, 0, 0, 270, 112)
     plate(U.settingsToolsFrame, 282, 0, 568, 112)
@@ -353,6 +354,7 @@ function U.CreateSettings(helpers)
         if Z.ui then
             Z.ui.vaultChat = self:GetChecked() == true
         end
+        U.RefreshVaultSettings()
     end)
     U.vaultChatOption:SetChecked(not Z.ui or Z.ui.vaultChat ~= false)
     U.vaultChatReasonOption = checkbox(U.settingsToolsFrame, tr('Name the reason in the officer chat'), 540, -292, 300, function(self)
@@ -361,6 +363,12 @@ function U.CreateSettings(helpers)
         end
     end)
     U.vaultChatReasonOption:SetChecked(Z.ui ~= nil and Z.ui.vaultChatReason == true)
+    -- Naming the reason only makes sense while the vault is reported at all.
+    function U.RefreshVaultSettings()
+        U.vaultChatReasonOption:SetEnabled(U.vaultChatOption:GetChecked() == true)
+    end
+    U.settingsToolsFrame:HookScript('OnShow', U.RefreshVaultSettings)
+    U.RefreshVaultSettings()
     U.settingsBellNote = label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
     U.settingsNavNote = label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 39, -160, 780, 'GameFontHighlightSmall')
     U.settingsToolsParts = { head = toolsHead }
@@ -368,7 +376,7 @@ function U.CreateSettings(helpers)
 
     -- History and categories (the categories button is added by CategorySettingsUI.lua at 430, -52).
     U.settingsDataFrame = CreateFrame('Frame', nil, p)
-    U.settingsDataFrame:SetPoint('TOPLEFT', 0, -42)
+    U.settingsDataFrame:SetPoint('TOPLEFT', 0, -40)
     U.settingsDataFrame:SetSize(856, 414)
     plate(U.settingsDataFrame, 0, 0, 850, 96)
     heading(U.settingsDataFrame, 'History and categories', 16, -14, 400)
@@ -392,7 +400,7 @@ function U.CreateSettings(helpers)
     U.settingsDataFrame:HookScript('OnShow', U.RefreshDiarySettings)
     -- Rivalry: banner of the private PvP history and deleting this character's history (Rivalry.lua, RivalryBanner.lua).
     U.settingsRivalryFrame = CreateFrame('Frame', nil, p)
-    U.settingsRivalryFrame:SetPoint('TOPLEFT', 0, -42)
+    U.settingsRivalryFrame:SetPoint('TOPLEFT', 0, -40)
     U.settingsRivalryFrame:SetSize(856, 414)
     if Z.Rivalry then
         local RF = U.settingsRivalryFrame
@@ -533,9 +541,7 @@ function U.SetSettingsView(v, skipRoute)
     U.settingsToolsFrame:SetShown(U.settingsView == 'tools')
     U.settingsDataFrame:SetShown(U.settingsView == 'data')
     U.settingsRivalryFrame:SetShown(U.settingsView == 'rivalry')
-    for name, tab in pairs(U.settingsTabs) do
-        U.Shared.selectNav(tab, U.settingsView == name)
-    end
+    U.settingsTabRow:Select(U.settingsView)
     if U.settingsView == 'privacy' and U.profileNetworkText then
         U.RefreshConnectionOverview()
     end

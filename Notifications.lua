@@ -9,7 +9,7 @@ local TITLES={
     invited_received="Application accepted",rejected_received="Application declined",joined="Group joined",withdrawal_received="Application withdrawn",
     coming="A player is coming to help",withdrawn="Help commitment withdrawn",GROUP_FOLLOW="New group for a followed activity",
     application_received="Application received",
-    VAULT_NEW="New vault request",VAULT_CLAIMED="Vault request taken over",VAULT_APPROVED="Vault request approved",VAULT_SHIPPED="Vault request shipped",VAULT_REJECTED="Vault request rejected",
+    VAULT_NEW="New vault request",VAULT_CLAIMED="Vault request taken over",VAULT_APPROVED="Vault request approved",VAULT_SHIPPED="Vault request shipped",VAULT_REJECTED="Vault request rejected",VAULT_CANCEL="Vault cancellation requested",
 }
 local function valid(row)
     return type(row)=="table"and VIEWS[row.area]and VIEWS[row.area][row.view]and TITLES[row.code]
@@ -90,9 +90,12 @@ local function active(row)
     if row.code=="GROUP_FOLLOW"then return Z.FindForeignGroup(row.peer,row.id)~=nil end
     if row.code=='application_received'then return false end
     if row.area=='guild'then
-        -- Vault messages: only while the request exists here; a new request only while it is still open.
+        -- Vault messages: only while the request exists here; a new request only while it is still open, a wish to cancel only
+        -- while it stands and the request is not closed.
         local R=Z.GuildVault and Z.GuildVault.Get(row.id)
-        return R~=nil and R.hasStatic==true and(row.code~='VAULT_NEW'or R.state=='open')
+        if not R or R.hasStatic~=true then return false end
+        if row.code=='VAULT_CANCEL'then return R.cancelAsked==true and(R.state=='claimed'or R.state=='approved'or R.state=='partial')end
+        return row.code~='VAULT_NEW'or R.state=='open'
     end
     if row.view=='scheduled'then
         local e=Z.ScheduledGroups.Get(row.peer,row.id)

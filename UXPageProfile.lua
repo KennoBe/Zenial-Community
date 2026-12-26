@@ -12,7 +12,7 @@ function S.createProfilePage(f)
     -- Public profile: the third tab of "My characters" (head and tabs belong to the characters frame).
     -- Form on the left plate, preview on the right plate.
     U.profilePublicFrame = CreateFrame('Frame', nil, p)
-    U.profilePublicFrame:SetPoint('TOPLEFT', 0, -66)
+    U.profilePublicFrame:SetPoint('TOPLEFT', 0, -40)
     U.profilePublicFrame:SetSize(856, 414)
     if Z.Kit and Z.Kit.Plate then
         U.profilePublicPlates = { { Z.Kit.Plate(U.profilePublicFrame, 'surface'), 0, 0, 482, 384 }, { Z.Kit.Plate(U.profilePublicFrame, 'surface'), 494, 0, 356, 384 } }
@@ -48,13 +48,14 @@ function S.createProfilePage(f)
     U.profileFields.note = edit(U.profilePublicFrame, 'Note (optional)', 16, -130, 450, 64, true)
     U.profilePreview = label(U.profilePublicFrame, '|cffffd36bPREVIEW|r', 510, -14, 325, 'GameFontHighlight')
     U.profilePreview:SetHeight(356)
+    -- Both rows stay above y=330: the responsive layout moves controls below that line to the page foot.
     -- Languages of the profile, applied at once; they default to the language of the game client.
     U.profileLanguageChecks = {}
     if Z.ProfileExtras then
-        label(U.profilePublicFrame, tr('Languages'), 16, -298, 450, 'GameFontHighlight')
+        label(U.profilePublicFrame, tr('Languages'), 16, -282, 450, 'GameFontHighlight')
         for index, code in ipairs(L.EXTRA_LANGUAGES) do
             local column, row = (index - 1) % 4, math.floor((index - 1) / 4)
-            local control = checkbox(U.profilePublicFrame, Z.ProfileExtras.LANGUAGE_NAMES[code], 16 + column * 114, -320 - row * 28, 112, function(self)
+            local control = checkbox(U.profilePublicFrame, Z.ProfileExtras.LANGUAGE_NAMES[code], 16 + column * 114, -302 - row * 24, 112, function(self)
                 Z.ProfileExtras.SetLanguage(code, self:GetChecked() == true)
             end)
             U.profileLanguageChecks[code] = control
@@ -97,7 +98,7 @@ function S.createProfilePage(f)
     -- in one view instead of a separate dialog.
     U.profileCharactersFrame = CreateFrame('Frame', nil, p)
     U.profileCharactersFrame.zenialOwnLayout = true
-    U.profileCharactersFrame:SetPoint('TOPLEFT', 0, -42)
+    U.profileCharactersFrame:SetPoint('TOPLEFT', 0, 0)
     U.profileCharactersFrame:SetSize(856, 414)
     U.CreateMyCharacters(U.profileCharactersFrame, S)
     U.profileCharactersFrame:Hide()

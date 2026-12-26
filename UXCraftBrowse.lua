@@ -30,7 +30,7 @@ local DIFFICULTY = { orange = { 1, 0.5, 0.25 }, yellow = { 1, 1, 0 }, green = { 
 -- Colours of the skill figures: from where a recipe is orange, yellow, green and grey.
 local SKILL_COLORS = { 'ff8040', 'ffff00', '40bf40', '999999' }
 local G = Z.CraftGrouping
-local BACK_TOP, HEAD_TOP, HEAD_HEIGHT, SWITCH_HEIGHT, CRAFTER_BAR = 0, 32, 64, 26, 24
+local BACK_TOP, HEAD_TOP, HEAD_HEIGHT, CRAFTER_BAR = 0, 32, 64, 24
 
 local function tr(value, ...)
     return Z.T(value, ...)
@@ -532,28 +532,6 @@ local function fitSegments(seg)
     return x
 end
 
--- The chosen main tab carries a gold line under its caption besides the lighter fill.
-local function markSelected(seg)
-    local select = seg.Select
-    local function paintMarks(self)
-        for _, button in ipairs(self.segments) do
-            if not button.zenialMark then
-                button.zenialMark = button:CreateTexture(nil, 'OVERLAY')
-                button.zenialMark:SetPoint('BOTTOMLEFT', 1, 1)
-                button.zenialMark:SetPoint('BOTTOMRIGHT', -1, 1)
-                button.zenialMark:SetHeight(2)
-                T.Tint(button.zenialMark, 'SetColorTexture', 'gold')
-            end
-            button.zenialMark:SetShown(self.selected == button.zenialKey)
-        end
-    end
-    function seg:Select(key)
-        select(self, key)
-        paintMarks(self)
-    end
-    paintMarks(seg)
-end
-
 -- Caption row over a recipe list. Name, skill and level sort the list; the active one is gold.
 local CAPTION_KEYS = { 'name', 'materials', 'skill', 'level' }
 local function createCaptions(parent)
@@ -631,7 +609,7 @@ function B.Create(parent)
     B.head.name:SetPoint('TOPLEFT', 64, -12)
     B.head.info = K.Text(B.head, '', 'caption', 'textSoft')
     B.head.info:SetPoint('TOPLEFT', 64, -36)
-    B.switch = K.Segmented(B.l2, {
+    B.switch = K.Tabs(B.l2, {
         { key = 'recipes', label = tr('Recipes') },
         { key = 'members', label = tr('Members') },
     }, function(key)
@@ -657,7 +635,6 @@ function B.Create(parent)
         B.SetMode(key)
     end)
     B.filter:SetSegmentWidth(110)
-    markSelected(B.switch)
     -- Without a guild the segment cannot be chosen; the reason shows on hover.
     for _, guildSegment in ipairs({ B.filter.segments[4], B.filter.segments[5] }) do
         if guildSegment.HookScript then
@@ -1196,7 +1173,8 @@ local function renderLevel2(width, height)
         B.switch:ClearAllPoints()
         B.switch:SetPoint('TOPLEFT', 0, -top)
         B.switch:Select(state.tab)
-        top = top + SWITCH_HEIGHT + 8
+        B.switch:Fit(width)
+        top = top + K.TabMetrics.rowHeight + K.TabMetrics.contentGap
     end
     local tab = gathering and 'members' or state.tab
     local paneHeight = math.max(60, height - top)

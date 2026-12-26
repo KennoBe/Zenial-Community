@@ -5,25 +5,29 @@ local A = Z.Adapter
 local T = Z.Theme
 local S = U.Shared
 local tr = S.tr
-local TRADE_CATEGORIES, TRADE_SORTS, label, button, navButton = S.TRADE_CATEGORIES, S.TRADE_SORTS, S.label, S.button, S.navButton
+local TRADE_CATEGORIES, TRADE_SORTS, label, button = S.TRADE_CATEGORIES, S.TRADE_SORTS, S.label, S.button
 local edit, selector, list, itemSuggestions, peerOnline = S.edit, S.selector, S.list, S.itemSuggestions, S.peerOnline
 local goldFilter, refreshOffers, refreshTradeRules = S.goldFilter, S.refreshOffers, S.refreshTradeRules
 local storedOfferDraft, refreshTradeManage = S.storedOfferDraft, S.refreshTradeManage
 
 function S.createTradePage(f)
     local p = U.pages[5]
-    U.tradeBrowseTab = navButton(p, tr('Find'), 0, 0, 170, function()
-        U.SetTradeView('browse')
+    local K = Z.Kit
+    U.tradeTabs = K.Tabs(p, {
+        { key = 'browse', label = tr('Find') },
+        { key = 'manage', label = tr('My Offers') },
+        { key = 'rules', label = tr('Search alerts') },
+    }, function(key)
+        U.SetTradeView(key)
     end)
-    U.tradeManageTab = navButton(p, tr('My Offers'), 180, 0, 170, function()
-        U.SetTradeView('manage')
-    end)
-    U.tradeRulesTab = navButton(p, tr('Search alerts'), 360, 0, 170, function()
-        U.SetTradeView('rules')
-    end)
-    U.tradeMineTab = button(p, tr('Create offer'), 540, 0, 170, function()
+    U.tradeTabs:SetPoint('TOPLEFT', 0, 0)
+    U.tradeTabs.zenialOwnLayout = true -- the action below is placed by the row, not by the generic page layout
+    U.tradeBrowseTab, U.tradeManageTab, U.tradeRulesTab = U.tradeTabs.buttons.browse, U.tradeTabs.buttons.manage, U.tradeTabs.buttons.rules
+    U.tradeMineTab = button(U.tradeTabs, tr('Create offer'), 0, 0, 170, function()
         U.SetTradeView('mine')
     end, 'primary')
+    U.tradeMineTab:ClearAllPoints()
+    U.tradeMineTab:SetPoint('TOPRIGHT', U.tradeTabs, 'TOPRIGHT', 0, -K.TabMetrics.actionY)
     U.tradeCreateButton = U.tradeMineTab
     U.tradeBrowseFrame = CreateFrame('Frame', nil, p)
     U.tradeBrowseFrame:SetPoint('TOPLEFT', 0, -40)
@@ -387,6 +391,10 @@ end
 -- Plates behind the browse filters and the editor preview, plus the one gold primary of the
 -- current view. Called after creation, on every trade refresh (U.RefreshTradeAdvanced) and from the responsive layout.
 function U.LayoutTradeVisual()
+    if U.tradeTabs then
+        local pageWidth = U.pages[5]:GetWidth()
+        U.tradeTabs:Fit(type(pageWidth) == 'number' and pageWidth > 0 and pageWidth or 856, U.tradeMineTab:GetWidth() + 12)
+    end
     local browse, mine = U.tradeBrowseFrame, U.tradeMineFrame
     if not browse or not mine then
         return

@@ -26,6 +26,13 @@ local function itemName(R)
     return"#"..tostring(R.item)
 end
 
+local function cut(text,max)
+    if#text<=max then return text end
+    local n=math.max(0,max-3)
+    while n>0 do local b=text:byte(n+1);if b and b>=0x80 and b<0xC0 then n=n-1 else break end end
+    return text:sub(1,n).."…"
+end
+
 -- Bell ------------------------------------------------------------------------------------------------------------------------------
 -- One entry per request (token vault:<rid>); a newer state replaces the older one, the same state is never reported twice.
 function NT.Evaluate(rid)
@@ -43,11 +50,19 @@ function NT.Evaluate(rid)
         elseif R.state=="rejected"then code="VAULT_REJECTED"end
     else
         local role,certain=GV.Role()
-        if role~="officer"or not certain or R.state~="open"then return false end
-        -- Own release or any other action of this officer is no news.
-        local last=R.hist[#R.hist];if last and mine(last.by,me)then return false end
-        code,peer,subject="VAULT_NEW",R.req,string.format("%d × %s",R.qty,itemName(R))
-        if R.rev>1 then quiet=true end
+        if role~="officer"or not certain then return false end
+        if R.state=="open"then
+            -- Own release or any other action of this officer is no news.
+            local last=R.hist[#R.hist];if last and mine(last.by,me)then return false end
+            code,peer,subject="VAULT_NEW",R.req,string.format("%d × %s",R.qty,itemName(R))
+            if R.rev>1 then quiet=true end
+        elseif R.cancelAsked and(R.state=="claimed"or R.state=="approved"or R.state=="partial")and(R.handler or R.coord)==me then
+            -- The requester asks to cancel: the handler hears it (the coordinator, when nobody handles the request). The reason is not part of it.
+            code,peer="VAULT_CANCEL",R.req
+            local who=shown(R.reqName)
+            local room=96-#Z.T("%s wants to cancel the request · %s",who,"")
+            subject=Z.T("%s wants to cancel the request · %s",who,cut(string.format("%d × %s",R.qty,itemName(R)),math.max(8,room)))
+        end
     end
     if not code then return false end
     return N.Push("guild","vault","vault:"..rid,R.term*100000+R.rev,code,peer,rid,subject:sub(1,96),"",quiet)
@@ -99,12 +114,6 @@ local function events(R,me)
     if R.state=="rejected"and rejected and R.hist[#R.hist]==rejected and mine(rejected.by,me)then out[#out+1]={key="x",at=rejected.at,rank=RANK.x,n=0}end
     table.sort(out,function(p,q)if p.at~=q.at then return p.at<q.at end;if p.rank~=q.rank then return p.rank<q.rank end;return p.n<q.n end)
     return out
-end
-local function cut(text,max)
-    if#text<=max then return text end
-    local n=math.max(0,max-3)
-    while n>0 do local b=text:byte(n+1);if b and b>=0x80 and b<0xC0 then n=n-1 else break end end
-    return text:sub(1,n).."…"
 end
 local function reasonOf(R,key)
     if not(Z.ui and Z.ui.vaultChatReason==true)then return nil end

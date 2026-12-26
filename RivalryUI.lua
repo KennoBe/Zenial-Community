@@ -5,7 +5,8 @@ local Z,U=ZenialCommunity,ZenialCommunity.UI
 local T,K=Z.Theme,Z.Kit
 if type(T)~='table'or type(K)~='table'then return U end
 local H
-local PAGE,TOP,SIDE,GAP,SWITCH=13,38,300,16,110
+local PAGE,SIDE,GAP=13,300,16
+local TOP=K.TabMetrics.rowHeight+K.TabMetrics.contentGap
 local LIST_ROW,FACT_ROW,CARD_ROWS,CARD_ROW=44,24,5,24
 local function tr(s,...)return Z.T(s,...)end
 local function R()return Z.Rivalry end
@@ -342,9 +343,11 @@ function U.LayoutRivalry()
     local page=U.rivalryPage;if not page then return end
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
     local bannerButton=U.rivalryBannerSettings;local scope=U.rivalryScopeSelector
+    local actionY=K.TabMetrics.actionY
     place(U.rivalryTabs,0,0)
-    place(bannerButton,W-150,0,150,26)
-    scope:SetWidth(170);place(scope.button,W-150-8-170,0,170,26)
+    bannerButton:ClearAllPoints();bannerButton:SetPoint('TOPRIGHT',U.rivalryTabs,'TOPRIGHT',0,-actionY);bannerButton:SetSize(150,26)
+    scope:SetWidth(170);scope.button:ClearAllPoints();scope.button:SetPoint('TOPRIGHT',U.rivalryTabs,'TOPRIGHT',-(150+8),-actionY);scope.button:SetSize(170,26)
+    U.rivalryTabs:Fit(W,150+12+(scope.button:IsShown()and 170+8 or 0))
     for _,frame in ipairs({U.rivalryOverview,U.rivalryOpponents})do place(frame,0,-TOP,W,Hh-TOP)end
     place(U.rivalryEmpty,math.floor((W-520)/2),-(TOP+120),520)
     U.LayoutRivalryOverview();U.LayoutRivalryOpponents()
@@ -421,8 +424,8 @@ function U.CreateRivalry(helpers)
     U.rivalryPage=page;page.zenialOwnLayout=true
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.rivalry
     U.rivalryView=saved=='rivals'and'rivals'or'overview'
-    U.rivalryTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='rivals',label=tr('Opponents')}},function(key)U.SetRivalryView(key)end)
-    U.rivalryTabs:SetSegmentWidth(SWITCH);U.rivalryTabs:Select(U.rivalryView)
+    U.rivalryTabs=K.Tabs(page,{{key='overview',label=tr('Overview')},{key='rivals',label=tr('Opponents')}},function(key)U.SetRivalryView(key)end)
+    U.rivalryTabs:Select(U.rivalryView)
     U.rivalryScopeSelector=H.selector(page,'',0,0,170,{'CURRENT','ALL'},function(value)
         U.rivalryScope=value=='ALL'and'ALL'or nil;U.rivalryConfirm=false;U.rivalrySig=nil;U.RefreshRivalryPage()
     end,function(v)return tr(v=='ALL'and'All characters'or'This character')end)

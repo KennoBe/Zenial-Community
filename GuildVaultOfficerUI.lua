@@ -16,12 +16,12 @@ local function sizeList(f,x,y,w,h)
     local changed=f:GetWidth()~=w or f:GetHeight()~=h
     place(f,x,y,w,h);f.width=w-24;f.height=h;f.child:SetWidth(f.width);if changed and f.zenialRender then f.zenialRender()end
 end
-local ROW,LOG_ROW=48,30
+local SC=U.VaultScaffold
+local ROW,BACK_H=SC.ROW,SC.BACK
 local WIDE=760 -- from this width on the list stands left (60 %) and the detail right
-local BACK_H=34
 local DAY=86400
 local FILTERS={{'open','open','Open'},{'mine','own','Mine'},{'claimed','claimed','In progress'},{'approved','approved','Approved'}}
-local EMPTY={open='No open requests',mine='No requests taken over by you',claimed='No requests in progress',approved='No approved requests'}
+local EMPTY={open='No open requests.',mine='No requests taken over by you.',claimed='No requests in progress.',approved='No approved requests.'}
 local PERIODS={pd7={7*DAY,'Last 7 days'},pd30={30*DAY,'Last 30 days'},pdall={false,'All'}}
 local PERIOD_ORDER={'pd7','pd30','pdall'}
 local EVENT_ORDER={'ev_all','ev_n','ev_c','ev_a','ev_s','ev_x','ev_r','ev_z','ev_k','ev_g','ev_t'}
@@ -90,8 +90,7 @@ local function selected(mode)
 end
 
 -- Actions ------------------------------------------------------------------------------------------------------------------------
-local ERRORS={busy='Please wait for the last change.',stale='The request has changed.',check='Shipment unclear',own='Own request'}
-local function errorText(code)return tr(ERRORS[code]or'This is not possible right now.')end
+local function errorText(code)return U.VaultCommonError(code)or tr('This is not possible right now.')end
 local function flushChat(rid)
     local chat=GV.Chat
     if type(chat)=='table'and type(chat.Flush)=='function'then A.Guard('GuildVault: officer chat',chat.Flush,rid)end
@@ -150,8 +149,8 @@ local function actionsFor(R)
         if can('k',{on=false})then out.buttons[#out.buttons+1]='clearnote'end
     elseif(R.state=='approved'or R.state=='partial')and can('k',{})then out.buttons[#out.buttons+1]='note'end
     if R.coord and R.coord~=me and can('t')then out.buttons[#out.buttons+1]='coord'end
-    -- The coordinator hands the request over while somebody else is working on it.
-    if R.coord==me and R.handler and R.handler~=me and can('g')and#officersOnline()>0 then out.buttons[#out.buttons+1]='handover'end
+    -- The coordinator hands the responsibility to another officer who is online, for an open request as well as for one in work.
+    if R.coord==me and can('g')and#officersOnline()>0 then out.buttons[#out.buttons+1]='handover'end
     if pendingChat(rid)then out.buttons[#out.buttons+1]='chat'end
     -- Reasons.
     local stale
@@ -174,6 +173,13 @@ local function actionsFor(R)
     if R.coord and R.coord~=me and(R.term or 0)>0 and net and net.Reachable and not net.Reachable(R.coord)and(#out.buttons>0 or R.pendingOp)then
         reason(tr('Coordinator %s is not online',shown(R.coordName or'')),'warning')
     end
+    return out
+end
+
+-- What the log offers for a request: only the report in the officer chat, as long as lines wait for it.
+local function logActions(R)
+    local out={buttons={},reasons={}}
+    if R and pendingChat(R.id)then out.buttons[1]='chat'end
     return out
 end
 
@@ -211,7 +217,7 @@ local function buildShip()
     d.msg=H.edit(d,'Message (optional)',16,-200,448,GV.FB_MAX)
     if d.msg.SetMaxBytes then d.msg:SetMaxBytes(0)end
     d.note=textBlock(d,16,-252,448,32,'body','warning')
-    d.hint=textBlock(d,16,-288,448,30,'caption','dim');d.hint:SetText(tr('The addon sends nothing. Confirm only after you have sent the items.'))
+    d.hint=textBlock(d,16,-288,448,30,'caption','dim');d.hint:SetText(tr('Confirm only after sending the items.'))
     d.confirm=H.button(d,'I have sent the items',16,-336,280,function()
         local rid=d.rid;local R=rid and GV.Get(rid)
         if not R then d.closeFn();return end
@@ -277,6 +283,36 @@ local function openReject(R)
     d.item:SetText(U.VaultItemText(R));d.text:SetText('');note(d,nil);d:Show()
 end
 
+-- Shipment note: an optional text of up to GV.CHECK_MAX characters says what is unclear.
+local function buildNote()
+    local d=dialog('Shipment note',460,260);U.vaultCheckNote=d
+    d.item=textBlock(d,16,-62,428,34,'heading','text')
+    d.text=H.edit(d,'Note (optional)',16,-102,428,GV.CHECK_MAX)
+    if d.text.SetMaxBytes then d.text:SetMaxBytes(0)end
+    d.text:SetScript('OnTextChanged',function()note(d,nil)end)
+    d.note=textBlock(d,16,-148,428,32,'body','warning')
+    d.confirm=H.button(d,'Set note',16,-194,200,function()
+        local rid=d.rid;if not(rid and GV.Get(rid))then d.closeFn();return end
+        local raw=d.text:GetText()or''
+        local text
+        if raw:find('%S')then
+            text=GV.CleanText(raw,GV.CHECK_MAX)
+            if not text then note(d,tr('Enter a text of up to %d characters.',GV.CHECK_MAX));return end
+        end
+        d.rid=nil
+        local ok,code=act(rid,'k',{on=true,text=text})
+        if not ok and code=='text'then d.rid=rid;note(d,errorText(code));return end
+        d:Hide()
+    end,'primary')
+    d.cancel=H.button(d,'Cancel',228,-194,160,d.closeFn)
+    finish(d)
+end
+local function openNote(R)
+    if not U.vaultCheckNote then buildNote()end
+    local d=U.vaultCheckNote;d.rid=R.id
+    d.item:SetText(U.VaultItemText(R));d.text:SetText('');note(d,nil);d:Show()
+end
+
 -- Handing over the responsibility: choose an online officer; he has to agree before anything changes.
 local function buildHandover()
     local d=dialog('Hand over responsibility',420,230);U.vaultHandover=d
@@ -316,7 +352,8 @@ end
 local function extraRows(R,width)
     local rows={}
     if#R.ships>0 then
-        rows[#rows+1]=head(tr('Shipments'))
+        local open=R.qty-(R.sent or 0)>0 and R.state~='rejected'and R.state~='cancelled'
+        rows[#rows+1]=head(tr((#R.ships>1 or open)and'Shipments'or'Shipment'))
         for _,ship in ipairs(R.ships)do
             local text=stamp(ship.at)..'  '..ship.qty..' × · '..shown(ship.by)
             rows[#rows+1]={text=text,display=K.Paint('dim',stamp(ship.at)..'  ')..K.Paint('text',ship.qty..' × · '..shown(ship.by)),flat=true,textInset=0,height=wrapHeight(text,width)}
@@ -349,15 +386,13 @@ local function logItem(e,sel)
     local R=GV.Get(e.rid)
     local label=tr(HOP[e.op]or e.op)
     if e.op=='s'and e.n and e.n<e.qty then label=label..' '..e.n..' ×'end
-    local temp={item=e.item,qty=e.qty,name=e.name}
-    local itemText=U.VaultItemText(temp)
+    local itemText=U.VaultItemText({item=e.item,qty=e.qty,name=e.name})
     local no=e.no and e.no>0 and'#'..e.no or'#?'
     local who=shown(e.by or'')
-    local pre=stamp(e.at)..' · '..no..' · '..shown(e.reqName)..' · '
-    local post=' · '..label..(who~=''and' · '..who or'')
+    local sub=stamp(e.at)..' · '..no..' · '..shown(e.reqName)..' · '..label..(who~=''and' · '..who or'')
     local rid=e.rid
-    return{text=pre..plain(itemText)..post,display=K.Paint('dim',pre)..itemText..K.Paint('textSoft',post),height=LOG_ROW,icon=R and icon(R)or S.itemIcon(e.item)or T.IconSpec('bell'),
-        iconSize=22,noWrap=true,selected=e.rid==sel,itemID=e.item,click=function()pickSelection('log',rid)end}
+    return{text=plain(itemText),display=itemText,subtitle=sub,subtitleDisplay=K.Paint('dim',sub),height=ROW,icon=R and icon(R)or S.itemIcon(e.item)or T.IconSpec('bell'),
+        iconSize=28,noWrap=true,selected=e.rid==sel,itemID=e.item,click=function()pickSelection('log',rid)end}
 end
 -- Chooses the filter in which a request is found (for a selection by a route or a message).
 local function filterFor(R)
@@ -384,43 +419,11 @@ end
 
 -- Page -----------------------------------------------------------------------------------------------------------------------------
 local BUTTONS={
-    take={'Take over'},approve={'Approve'},ship={'Confirm shipment'},release={'Release'},reject={'Reject','danger'},note={'Shipment note'},
+    take={'Take over'},approve={'Approve'},ship={'Confirm shipment'},release={'Release'},reject={'Reject',style='danger'},note={'Shipment note'},
     clearnote={'Clear note'},coord={'Take over coordination'},handover={'Hand over responsibility'},chat={'Report in officer chat'},
 }
+for _,key in ipairs({'take','approve','ship'})do BUTTONS[key].style='primary'end
 local function current()return O.mode=='log'and selected('log')or selected('inbox')end
-local function buttonWidth(label)return math.max(100,chars(label)*7+30)end
-
--- Positions the buttons in the bar for a width and gives back the height of the bar (0: nothing to show).
-local function placeBar(width)
-    local act=O.act
-    local inner=width-20
-    local text={}
-    for _,r in ipairs(act and act.reasons or{})do text[#text+1]=K.Paint(r[2],r[1])end
-    local joined=table.concat(text,'\n')
-    O.barText:SetText(joined)
-    local lines=0
-    if joined~=''then
-        local cap=math.max(10,math.floor(inner/6.5))
-        for line in(plain(joined)..'\n'):gmatch('(.-)\n')do lines=lines+math.max(1,math.ceil(chars(line)/cap))end
-    end
-    local textH=lines*14
-    local x,y,rowsUsed=0,0,0
-    local want={}
-    for _,key in ipairs(act and act.buttons or{})do want[key]=true end
-    local inRow=0
-    for _,key in ipairs(act and act.buttons or{})do
-        local b=O.buttons[key]
-        local label=tr(BUTTONS[key][1]);b:SetText(label)
-        local w=math.min(inner,buttonWidth(label))
-        if inRow>0 and x+w>inner then x,y,inRow=0,y+34,0 end
-        place(b,10+x,-(10+(textH>0 and textH+6 or 0)+y),w);b:Show()
-        x=x+w+8;inRow=inRow+1;rowsUsed=math.max(rowsUsed,y/34+1)
-    end
-    for key,b in pairs(O.buttons)do if not want[key]then b:Hide()end end
-    if joined==''and rowsUsed==0 then return 0 end
-    place(O.barText,10,-8,inner,textH);O.barText:SetShown(joined~='')
-    return 10+(textH>0 and textH+6 or 0)+rowsUsed*34-(rowsUsed>0 and 6 or 0)+10
-end
 
 local function layout()
     if not O then return end
@@ -429,31 +432,32 @@ local function layout()
     local R=current()
     local narrow=w<WIDE
     local detailOnly=narrow and R~=nil
-    local headH=mode=='inbox'and 32 or 46
     local listW=narrow and w or math.floor(w*.6)-6
     local detailX=narrow and 0 or listW+12
     local detailW=narrow and w or w-detailX
-    -- Header.
+    -- Filter row: the search with its caption first, the filters of the view beside it, fields 24 high.
     local headShown=not detailOnly
     local inbox,log=mode=='inbox',mode=='log'
-    local chipW=math.max(60,math.min(96,math.floor((listW-48-18)/4)))
-    for i,chip in ipairs(O.chips)do
-        chip:SetShown(headShown and inbox);chip:SetSize(chipW,22);place(chip,(i-1)*(chipW+6),-2)
+    local sw=U.VaultSearchWidth(listW)
+    local fx=sw+10
+    for _,e in ipairs({O.inboxSearch,O.logSearch})do
+        local on=headShown and(e==O.inboxSearch and inbox or e==O.logSearch and log)
+        e:SetShown(on);e.caption:SetShown(on)
+        place(e.caption,0,0,sw);place(e,0,-SC.CAPTION,sw,SC.FIELD)
     end
-    local searchX=4*(chipW+6)+4
-    O.inboxSearch:SetShown(headShown and inbox);place(O.inboxSearch,searchX,-1,math.max(100,listW-searchX),24)
-    O.inboxSearch.hint:SetShown(headShown and inbox and(O.inboxSearch:GetText()or'')=='')
-    local pw=math.min(170,math.floor(listW*.26));local ew=math.min(210,math.floor(listW*.3))
-    O.period:SetShown(headShown and log);O.event:SetShown(headShown and log);O.logSearch:SetShown(headShown and log)
-    place(O.period.caption,0,0,pw);place(O.period.button,0,-17,pw);O.period:SetWidth(pw)
-    place(O.event.caption,pw+8,0,ew);place(O.event.button,pw+8,-17,ew);O.event:SetWidth(ew)
-    local sx=pw+ew+16
-    place(O.logSearch,sx,-17,math.max(100,listW-sx),24)
-    O.logSearch.hint:SetShown(headShown and log and(O.logSearch:GetText()or'')=='')
+    local chipW=math.max(60,math.min(96,math.floor((listW-fx-18)/4)))
+    for i,chip in ipairs(O.chips)do
+        chip:SetShown(headShown and inbox);chip:SetSize(chipW,22);place(chip,fx+(i-1)*(chipW+6),-(SC.CAPTION+1))
+    end
+    local pw=math.min(170,math.floor(listW*.28));local ew=math.min(210,math.floor(listW*.26))
+    O.period:SetShown(headShown and log);O.event:SetShown(headShown and log)
+    place(O.period.caption,fx,0,pw);place(O.period.button,fx,-SC.CAPTION,pw,SC.FIELD);O.period:SetWidth(pw)
+    place(O.event.caption,fx+pw+8,0,ew);place(O.event.button,fx+pw+8,-SC.CAPTION,ew,SC.FIELD);O.event:SetWidth(ew)
+    O.info:SetShown(headShown);place(O.info,0,SC.INFO,listW,14)
     -- List.
     O.list:SetShown(not detailOnly)
-    sizeList(O.list,0,-headH,listW,math.max(60,h-headH))
-    -- Detail area.
+    sizeList(O.list,0,SC.LIST,listW,math.max(60,h+SC.LIST))
+    -- Detail area: right of the list, or alone below the "Back" button.
     local top=detailOnly and BACK_H or 0
     O.back:SetShown(detailOnly);place(O.back,0,0,110)
     local showDetail=R~=nil
@@ -462,7 +466,7 @@ local function layout()
     O.detail:SetShown(showDetail)
     O.bar:SetShown(false)
     if showDetail then
-        local barH=O.mode=='inbox'and placeBar(detailW)or 0
+        local barH=O.bar:Arrange(detailW,O.act)
         local dh=math.max(80,h-top-(barH>0 and barH+6 or 0))
         O.detail:Place(detailX,-top,detailW,dh)
         if barH>0 then place(O.bar,detailX,-(top+dh+6),detailW,barH);O.bar:SetShown(true)end
@@ -489,6 +493,7 @@ local function restoreScroll(mode)
     end
 end
 
+local function countText(n,one,many)return K.Paint('dim',tr(n==1 and one or many,n))end
 local function fillInbox()
     local spec=filterSpec()
     local sel=store().inboxSel
@@ -499,8 +504,9 @@ local function fillInbox()
         total=total+1
         if query==''or matches(query,shown(R.reqName),itemPlain(R),R.name)then items[#items+1]=inboxItem(R,sel)end
     end
-    U.SetEmptyHint(O.list,total>0 and'No matches'or EMPTY[spec[1]],'bell')
+    U.SetEmptyHint(O.list,total>0 and'Nothing found.'or EMPTY[spec[1]],'bell')
     S.rows(O.list,items,ROW)
+    O.info:SetText(countText(#items,'%d request','%d requests'))
 end
 local function fillLog()
     local st=store()
@@ -515,8 +521,9 @@ local function fillLog()
         total=total+1
         if query==''or matches(query,shown(e.reqName),itemPlain({item=e.item,qty=e.qty,name=e.name}),e.name,shown(e.by or''))then items[#items+1]=logItem(e,st.logSel)end
     end
-    U.SetEmptyHint(O.list,total>0 and'No matches'or'No entries','bell')
-    S.rows(O.list,items,LOG_ROW)
+    U.SetEmptyHint(O.list,total>0 and'Nothing found.'or'No entries.','bell')
+    S.rows(O.list,items,ROW)
+    O.info:SetText(countText(#items,'%d entry','%d entries'))
 end
 
 function U.FillGuildVaultOfficer(mode)
@@ -531,26 +538,25 @@ function U.FillGuildVaultOfficer(mode)
     end
     restoreScroll(O.mode)
     local R=current()
-    O.act=R and O.mode=='inbox'and actionsFor(R)or nil
+    O.act=R and(O.mode=='inbox'and actionsFor(R)or logActions(R))or nil
     O.hint:SetText(K.Paint('dim',tr(O.mode=='log'and'Select an entry.'or'Select a request.')))
     layout()
 end
 
 function U.BuildGuildVaultOfficer(frame,helpers)
     H=helpers
-    O={frame=frame,mode='inbox',chips={},buttons={},inboxQuery='',logQuery=''}
+    O={frame=frame,mode='inbox',chips={},inboxQuery='',logQuery=''}
     U.vaultOfficer=O
     local function search(parent,key)
-        local e=H.edit(parent,'',0,0,200,60);e.caption:Hide()
-        e.hint=K.Text(e,'','caption','dim');e.hint:SetPoint('LEFT',8,0);e.hint:SetJustifyH('LEFT');oneLine(e.hint)
+        local e=H.edit(parent,'Search',0,0,200,60)
         e:SetScript('OnTextChanged',function(self)
             if O.setting then return end
-            O[key]=self:GetText()or'';self.hint:SetShown((O[key]or'')=='')
+            O[key]=self:GetText()or''
             S.Debounce('guildVaultOfficer'..key,refresh,.25)
         end)
         return e
     end
-    -- Inbox header: the filters and the search.
+    -- Inbox header: the search, then the filters.
     local chipMaker=T.Chip or function(parent,text,w,h,onClick)
         local b=H.button(parent,text,0,0,w,onClick);b.SetChecked=function()end;return b
     end
@@ -560,33 +566,28 @@ function U.BuildGuildVaultOfficer(frame,helpers)
             local st=store();st.inboxFilter=key;st.inboxScroll=0;O.scrollFor=nil;refresh()
         end)
     end
-    O.inboxSearch=search(frame,'inboxQuery');O.inboxSearch.hint:SetText(tr('Player or item'))
-    -- Log header: period, event and search.
+    O.inboxSearch=search(frame,'inboxQuery')
+    -- Log header: the search, then period and event.
     O.period=H.selector(frame,'Period',0,0,160,PERIOD_ORDER,function(value)local st=store();st.logPeriod=value;st.logScroll=0;O.scrollFor=nil;refresh()end,function(v)return tr(PERIODS[v][2])end)
     O.event=H.selector(frame,'Event',0,0,200,EVENT_ORDER,function(value)local st=store();st.logEvent=value;st.logScroll=0;O.scrollFor=nil;refresh()end,
         function(v)return v=='ev_all'and tr('All')or tr(HOP[v:sub(4)])end)
-    O.logSearch=search(frame,'logQuery');O.logSearch.hint:SetText(tr('Player, item or handler'))
+    O.logSearch=search(frame,'logQuery')
+    O.info=oneLine(K.Text(frame,'','caption','dim'));O.info:SetHeight(14);O.info:SetJustifyH('LEFT')
     -- List and detail.
-    O.list=H.list(frame,0,-32,400,300)
+    O.list=H.list(frame,0,SC.LIST,400,300)
     O.detail=U.VaultDetail(frame)
     O.back=H.button(frame,'Back',0,0,110,function()store()[selKey(O.mode)]=nil;refresh()end)
     O.hint=K.Text(frame,'','body','dim');O.hint:SetJustifyH('LEFT');O.hint:SetJustifyV('TOP');if O.hint.SetWordWrap then O.hint:SetWordWrap(true)end
-    -- The actions stand in a bar of their own below the detail.
-    local bar=CreateFrame('Frame',nil,frame,BackdropTemplateMixin and'BackdropTemplate'or nil);O.bar=bar;T.Panel(bar,'surface');bar:Hide()
-    O.barText=K.Text(bar,'','body');O.barText:SetJustifyH('LEFT');O.barText:SetJustifyV('TOP');if O.barText.SetWordWrap then O.barText:SetWordWrap(true)end
+    -- The actions stand in a bar of their own below the detail (the same bar the own requests use).
     local function record()local R=current();return R end
     local handlers={
         take=function(R)act(R.id,'c')end,approve=function(R)act(R.id,'a')end,ship=function(R)openShip(R)end,release=function(R)act(R.id,'r')end,
-        reject=function(R)openReject(R)end,note=function(R)act(R.id,'k',{on=true})end,clearnote=function(R)act(R.id,'k',{on=false})end,
+        reject=function(R)openReject(R)end,note=function(R)openNote(R)end,clearnote=function(R)act(R.id,'k',{on=false})end,
         coord=function(R)askCoordination(R)end,handover=function(R)openHandover(R)end,
         chat=function(R)flushChat(R.id);refresh()end,
     }
-    for key,spec in pairs(BUTTONS)do
-        local fn=handlers[key]
-        local main=key=='take'or key=='approve'or key=='ship'
-        O.buttons[key]=H.button(bar,spec[1],0,0,150,function()local R=record();if R and fn then fn(R)end end,main and'primary'or spec[2])
-        O.buttons[key]:Hide()
-    end
+    O.bar=U.VaultBar(frame,H,BUTTONS,function(key)local R=record();local fn=handlers[key];if R and fn then fn(R)end end)
+    O.buttons,O.barText=O.bar.buttons,O.bar.text
     frame:Hide()
     return frame
 end

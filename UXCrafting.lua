@@ -5,7 +5,7 @@ local A = Z.Adapter
 local T = Z.Theme
 local S = U.Shared
 local tr = S.tr
-local ORDER_TERMINAL, NAV_ICONS, rows, itemIcon, selectNav = S.ORDER_TERMINAL, S.NAV_ICONS, S.rows, S.itemIcon, S.selectNav
+local ORDER_TERMINAL, NAV_ICONS, rows, itemIcon = S.ORDER_TERMINAL, S.NAV_ICONS, S.rows, S.itemIcon
 
 -- Visual weighting of list rows (item.display): first line bright, further lines receding; item.text stays
 -- the data contract. Rows without a click are placeholders and read as plain lines. With a symbol name the row
@@ -332,11 +332,8 @@ local function refreshCraftOrders()
             end
         end
     end
-    if U.craftFilterAll then
-        selectNav(U.craftFilterAll, U.craftView == 'orders' and U.craftOrderFilter == 'all')
-        selectNav(U.craftFilterIncoming, U.craftView == 'orders' and U.craftOrderFilter == 'incoming')
-        selectNav(U.craftFilterOutgoing, U.craftView == 'orders' and U.craftOrderFilter == 'outgoing')
-        selectNav(U.craftFilterLists, U.craftView == 'materials')
+    if U.craftOrderTabs then
+        U.craftOrderTabs:Select(U.craftView == 'orders' and U.craftOrderFilter or U.craftView == 'materials' and 'lists' or nil)
     end
     for _, order in ipairs(allOrders) do
         if includeClosed or not ORDER_TERMINAL[order.state] then

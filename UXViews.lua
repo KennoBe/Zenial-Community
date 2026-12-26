@@ -4,11 +4,24 @@ local A = Z.Adapter
 local H = Z.History
 local S = U.Shared
 local tr = S.tr
-local NAV_ICONS, selectNav, rows, keys = S.NAV_ICONS, S.selectNav, S.rows, S.keys
+local NAV_ICONS, rows, keys = S.NAV_ICONS, S.rows, S.keys
 local craftStatusText, refreshCraftBrowse, refreshCraftOrders = S.craftStatusText, S.refreshCraftBrowse, S.refreshCraftOrders
 local refreshOffers, refreshTradeRules, refreshTradeManage = S.refreshOffers, S.refreshTradeRules, S.refreshTradeManage
 local refreshCharacters = S.refreshCharacters
 
+-- Marks the tabs of the craft page: the requests tab also covers the shopping lists, whose own tab sits in the second row.
+function U.SyncCraftTabs()
+    if not U.craftTabs then
+        return
+    end
+    local view = U.craftView
+    local requests = view == 'orders' or view == 'materials'
+    U.craftTabs:Select(requests and 'orders' or view)
+    if U.craftOrderTabs then
+        U.craftOrderTabs:SetShown(requests)
+        U.craftOrderTabs:Select(view == 'orders' and U.craftOrderFilter or view == 'materials' and 'lists' or nil)
+    end
+end
 function U.SetCraftView(v)
     local allowed = { search = true, mine = true, orders = true, materials = true }
     v = allowed[v] and v or 'search'
@@ -16,6 +29,7 @@ function U.SetCraftView(v)
         and U.Navigation and U.Navigation.UnsavedInput() == 'craftOrderForm'
     then
         U.Message(U.Navigation.TEXT['unsaved-input'])
+        U.SyncCraftTabs()
         return false
     end
     U.craftView = v
@@ -27,16 +41,7 @@ function U.SetCraftView(v)
     if U.materialPlanFrame then
         U.materialPlanFrame:SetShown(U.craftView == 'materials')
     end
-    if U.craftOrderFilterBar then
-        U.craftOrderFilterBar:SetShown(U.craftView == 'orders' or U.craftView == 'materials')
-        selectNav(U.craftFilterAll, U.craftView == 'orders' and U.craftOrderFilter == 'all')
-        selectNav(U.craftFilterIncoming, U.craftView == 'orders' and U.craftOrderFilter == 'incoming')
-        selectNav(U.craftFilterOutgoing, U.craftView == 'orders' and U.craftOrderFilter == 'outgoing')
-        selectNav(U.craftFilterLists, U.craftView == 'materials')
-    end
-    selectNav(U.craftSearchTab, U.craftView == 'search')
-    selectNav(U.craftMineTab, U.craftView == 'mine')
-    selectNav(U.craftOrdersTab, U.craftView == 'orders' or U.craftView == 'materials')
+    U.SyncCraftTabs()
     if U.materialBackOrders then
         U.materialBackOrders:SetShown(U.craftView == 'materials')
     end
@@ -81,9 +86,9 @@ function U.SetTradeView(v)
     if U.tradeManageFrame then
         U.tradeManageFrame:SetShown(U.tradeView == 'manage')
     end
-    selectNav(U.tradeBrowseTab, U.tradeView == 'browse')
-    selectNav(U.tradeRulesTab, U.tradeView == 'rules')
-    selectNav(U.tradeManageTab, U.tradeView == 'manage' or U.tradeView == 'mine')
+    if U.tradeTabs then
+        U.tradeTabs:Select(U.tradeView == 'mine' and 'manage' or U.tradeView)
+    end
     if Z.UIState then
         Z.UIState.Route('trade', U.tradeView)
     end

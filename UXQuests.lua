@@ -7,7 +7,7 @@ local T = Z.Theme
 local I = Z.Locale
 local S = U.Shared
 local tr = S.tr
-local NAV_ICONS, selectNav, updateNavPath, rows, keys = S.NAV_ICONS, S.selectNav, S.updateNavPath, S.rows, S.keys
+local NAV_ICONS, updateNavPath, rows, keys = S.NAV_ICONS, S.updateNavPath, S.rows, S.keys
 local peerOnline, stateName, deliveryState, peerLocation = S.peerOnline, S.stateName, S.deliveryState, S.peerLocation
 local peerLocationLine, priorContactsText = S.peerLocationLine, S.priorContactsText
 
@@ -557,8 +557,6 @@ function U.SetQuestView(v)
     if U.questGroupFrame then
         U.questGroupFrame:SetShown(v == 'questgroups')
     end
-    selectNav(U.questGroupTab, v == 'questgroups')
-    selectNav(U.sharedQuestTab, v == 'shared')
     U.questBrowseFrame:SetShown(v == 'browse')
     U.questMineFrame:SetShown(v == 'mine')
     if v ~= 'mine' then
@@ -569,9 +567,9 @@ function U.SetQuestView(v)
     if U.questOutgoingFrame then
         U.questOutgoingFrame:SetShown(v == 'outgoing')
     end
-    selectNav(U.questBrowseTab, v == 'browse')
-    selectNav(U.questMineTab, v == 'mine')
-    selectNav(U.questOutgoingTab, v == 'outgoing')
+    if U.questTabs then
+        U.questTabs:Select(v)
+    end
     updateNavPath()
     if Z.UIState then
         Z.UIState.Route('quests', v)

@@ -4,7 +4,7 @@ local L = Z.Logic
 local T = Z.Theme
 local S = U.Shared
 local tr = S.tr
-local label, button, navButton, edit, checkbox = S.label, S.button, S.navButton, S.edit, S.checkbox
+local label, button, edit, checkbox = S.label, S.button, S.edit, S.checkbox
 local list, panel, craftStatusText, setCraftFeedback = S.list, S.panel, S.craftStatusText, S.setCraftFeedback
 local refreshCraftOrders = S.refreshCraftOrders
 
@@ -15,24 +15,40 @@ end
 
 function S.createCraftPage(f)
     local p = U.pages[2]
-    U.craftSearchTab = navButton(p, tr('Professions'), 0, 0, 150, function()
-        U.SetCraftView('search')
+    local K = Z.Kit
+    local metrics = K.TabMetrics
+    -- Sub menu of the page; the craft requests carry a second row under it (shopping lists included).
+    U.craftTabs = K.Tabs(p, {
+        { key = 'search', label = tr('Professions') },
+        { key = 'orders', label = tr('Craft requests') },
+        { key = 'mine', label = tr('Meine Berufe') },
+    }, function(key)
+        U.SetCraftView(key)
     end)
-    U.craftMineTab = navButton(p, tr('Meine Berufe'), 380, 0, 170, function()
-        U.SetCraftView('mine')
+    U.craftTabs:SetPoint('TOPLEFT', 0, 0)
+    U.craftSearchTab, U.craftOrdersTab, U.craftMineTab = U.craftTabs.buttons.search, U.craftTabs.buttons.orders, U.craftTabs.buttons.mine
+    U.craftOrderTabs = K.Tabs(p, {
+        { key = 'all', label = tr('All requests') },
+        { key = 'incoming', label = tr('Incoming requests') },
+        { key = 'outgoing', label = tr('Outgoing requests') },
+        { key = 'lists', label = tr('Shopping lists') },
+    }, function(key)
+        U.SetCraftOrderFilter(key)
     end)
-    U.craftOrdersTab = navButton(p, tr('Craft requests'), 160, 0, 210, function()
-        U.SetCraftView('orders')
+    U.craftOrderTabs:SetPoint('TOPLEFT', 0, -(metrics.rowHeight + metrics.contentGap))
+    U.craftOrderTabs.zenialOwnLayout = true -- the page action in this row is placed by U.LayoutCraftTabs
+    U.craftOrderTabs:Select(nil)
+    U.craftOrderTabs:Hide()
+    U.craftFilterAll, U.craftFilterIncoming = U.craftOrderTabs.buttons.all, U.craftOrderTabs.buttons.incoming
+    U.craftFilterOutgoing, U.craftFilterLists = U.craftOrderTabs.buttons.outgoing, U.craftOrderTabs.buttons.lists
+    -- Action at the right end of the second row.
+    U.craftAllLists = button(U.craftOrderTabs, tr('All shopping lists'), 0, 0, 200, function()
+        U.SetCraftView('materials')
     end)
-    U.craftOrderFilterBar = CreateFrame('Frame', nil, p)
-    U.craftOrderFilterBar:SetPoint('TOPLEFT', 0, -38)
-    U.craftOrderFilterBar:SetSize(856, 34)
-    U.craftFilterAll = navButton(U.craftOrderFilterBar, tr('All requests'), 0, 0, 130, function() U.SetCraftOrderFilter('all') end)
-    U.craftFilterIncoming = navButton(U.craftOrderFilterBar, tr('Incoming requests'), 138, 0, 155, function() U.SetCraftOrderFilter('incoming') end)
-    U.craftFilterOutgoing = navButton(U.craftOrderFilterBar, tr('Outgoing requests'), 301, 0, 155, function() U.SetCraftOrderFilter('outgoing') end)
-    U.craftFilterLists = navButton(U.craftOrderFilterBar, tr('Shopping lists'), 464, 0, 180, function() U.SetCraftOrderFilter('lists') end)
+    U.craftAllLists.zenialOwnLayout = true
+    U.craftAllLists:ClearAllPoints()
+    U.craftAllLists:SetPoint('TOPRIGHT', U.craftOrderTabs, 'TOPRIGHT', 0, -metrics.actionY)
     U.craftOrderFilter = 'all'
-    U.craftOrderFilterBar:Hide()
     U.craftBrowseFrame = CreateFrame('Frame', nil, p)
     U.craftBrowseFrame:SetPoint('TOPLEFT', 0, -40)
     U.craftBrowseFrame:SetSize(856, 500)
@@ -123,12 +139,9 @@ function S.createCraftPage(f)
     end)
     -- Dialog head around the title; the request context moves into the band, right of the title. The form's
     -- other controls start below the 44 px band already.
-    local K = Z.Kit
-    if K then
-        K.DialogHeader(U.craftOrderForm, U.craftOrderTitle, function()
-            U.craftOrderForm:Hide()
-        end)
-    end
+    K.DialogHeader(U.craftOrderForm, U.craftOrderTitle, function()
+        U.craftOrderForm:Hide()
+    end)
     function U.LayoutCraftOrderForm()
         U.craftOrderForm:ClearAllPoints()
         U.craftOrderForm:SetPoint('TOPLEFT', U.craftBrowseFrame, 'TOPLEFT', 0, 0)
@@ -253,7 +266,7 @@ function S.createCraftPage(f)
     U.craftScanFeedback:SetHeight(72)
     U.craftMineFrame:Hide()
     U.craftOrdersFrame = CreateFrame('Frame', nil, p)
-    U.craftOrdersFrame:SetPoint('TOPLEFT', 0, -78)
+    U.craftOrdersFrame:SetPoint('TOPLEFT', 0, -(2 * (metrics.rowHeight + metrics.contentGap)))
     U.craftOrdersFrame:SetSize(856, 376)
     U.craftOrderCount = label(U.craftOrdersFrame, tr('0 Aufträge'), 0, 0, 220, 'GameFontNormal')
     U.craftShowCompleted = checkbox(U.craftOrdersFrame, 'Show completed', 235, 2, 235, refreshCraftOrders)
@@ -322,7 +335,7 @@ function S.createCraftPage(f)
     end)
     U.materialOrderForm:Hide()
     U.materialPlanFrame = CreateFrame('Frame', nil, p)
-    U.materialPlanFrame:SetPoint('TOPLEFT', 0, -78)
+    U.materialPlanFrame:SetPoint('TOPLEFT', 0, -(2 * (metrics.rowHeight + metrics.contentGap)))
     U.materialPlanFrame:SetSize(856, 376)
     U.materialPlanFrame.zenialOwnLayout = true -- placed by U.LayoutMaterialPlans, not by the generic page layout
     U.materialStoreState = label(U.materialPlanFrame, '', 0, -4, 240, 'GameFontHighlightSmall')
@@ -396,7 +409,15 @@ function S.createCraftPage(f)
             end
         end
     end
+    -- Fits both tab rows to the page; the page action of the second row ends at its right edge.
+    function U.LayoutCraftTabs()
+        local width = U.pages[2]:GetWidth()
+        width = type(width) == 'number' and width > 0 and width or 856
+        U.craftTabs:Fit(width)
+        U.craftOrderTabs:Fit(width, U.craftAllLists:GetWidth() + 12)
+    end
     function U.LayoutMaterialPlans()
+        U.LayoutCraftTabs() -- runs with every layout of the craft page, like this function
         local frame = U.materialPlanFrame
         if not frame then
             return
@@ -405,7 +426,7 @@ function S.createCraftPage(f)
         local pageWidth, pageHeight = page:GetWidth(), page:GetHeight()
         pageWidth = type(pageWidth) == 'number' and pageWidth > 0 and pageWidth or 856
         pageHeight = type(pageHeight) == 'number' and pageHeight > 0 and pageHeight or 456
-        local W, H = pageWidth, math.max(300, pageHeight - 78 - 4)
+        local W, H = pageWidth, math.max(300, pageHeight - 2 * (metrics.rowHeight + metrics.contentGap) - 4)
         frame:SetSize(W, H)
         -- Left column: the plans, below them two button rows.
         local LW = math.max(230, math.min(340, math.floor(W * 0.3)))

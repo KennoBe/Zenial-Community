@@ -393,7 +393,8 @@ end
 -- One code for the display: conflict, check, unsent, waiting, shipPending, actPending, cancelAsked, else the state.
 function GV.Status(R)
     if type(R)~="table"then return nil end
-    if R.conflict then return"conflict"end
+    -- A finished request shows its end; the diverging state is then only a note in the detail.
+    if R.conflict and not(CLOSED[R.state]and not R.pendingOp)then return"conflict"end
     if R.check then return"check",type(R.check)=="string"and R.check or nil end
     if R.delivery=="pending"then
         if(R.tries or 0)==0 then return"unsent"end
@@ -404,7 +405,7 @@ function GV.Status(R)
         if p.op=="s"then return"shipPending",p.args and p.args.qty end
         return"actPending",p.op
     end
-    if R.cancelAsked and not CLOSED[R.state]then return"cancelAsked"end
+    if R.cancelAsked and not CLOSED[R.state]then return"cancelAsked",R.handlerName end
     local extra
     if R.state=="claimed"or R.state=="approved"or R.state=="partial"then extra=R.handlerName end
     return R.state,extra
@@ -880,6 +881,7 @@ function GV.Initialize()
     root()
     if GV.Net then GV.Net.Initialize()end
     if GV.Notify then GV.Notify.Initialize()end
+    if GV.Bank then GV.Bank.Initialize()end
 end
 GV.strikes,GV.nextPrune,GV.nextRights=0,0,0
 

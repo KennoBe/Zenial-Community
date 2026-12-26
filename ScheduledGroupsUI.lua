@@ -321,7 +321,7 @@ function U.RefreshScheduledGroups()
 end
 function U.CreateScheduledGroups(parent,helpers)
     H=helpers;local label,button,list,edit,selector=H.label,H.button,H.list,H.edit,H.selector
-    local f=CreateFrame('Frame',nil,parent);U.scheduledFrame=f;f:SetPoint('TOPLEFT',0,0);f:SetSize(856,450)
+    local f=CreateFrame('Frame',nil,parent);U.scheduledFrame=f;f:SetPoint('TOPLEFT',0,-4);f:SetSize(856,450) -- its content starts 36 below its top, so 40 below the tab row
     if f.HookScript then f:HookScript('OnHide',function()if U.guildEventHost=='planner'then U.LeaveGuildEvent()end end)end
     U.scheduledFilter=selector(f,'Events',0,-36,250,{'ALL_EVENTS','MY_EVENTS','MY_APPLICATIONS','GUILD_EVENTS'},function()U.scheduledPage=1;if U.guildEventHost=='planner'then U.CloseGuildEvent()end;U.RefreshScheduledGroups()end,function(v)return tr(({ALL_EVENTS='All scheduled events',MY_EVENTS='My scheduled events',MY_APPLICATIONS='My scheduled applications',GUILD_EVENTS='Guild events'})[v])end)
     U.scheduledCount=label(f,'',0,-83,150);U.scheduledArchiveOpen=button(f,tr('Archive'),158,-84,92,function()U.OpenActivityArchive()end);U.scheduledArchiveOpen:SetHeight(22);U.scheduledList=list(f,0,-108,238,218)

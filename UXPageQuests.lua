@@ -3,12 +3,16 @@ local U = Z.UI
 local A = Z.Adapter
 local S = U.Shared
 local tr = S.tr
-local label, button, navButton, edit, selector, list, panel = S.label, S.button, S.navButton, S.edit, S.selector, S.list, S.panel
+local label, button, edit, selector, list, panel = S.label, S.button, S.edit, S.selector, S.list, S.panel
 local panelContent, decideQuest = S.panelContent, S.decideQuest
 
 -- Plate behind the quest-help filters, scaled with the page width like the members page. It belongs to the
 -- browse frame (so it is gone with it in the other sub views) and is hidden while the compact detail is open.
 function U.LayoutQuestsVisual()
+    if U.questTabs then
+        local width = U.pages[4]:GetWidth()
+        U.questTabs:Fit(type(width) == 'number' and width > 0 and width or 856)
+    end
     local bar = U.questFilterBar
     if not bar then
         return
@@ -22,14 +26,20 @@ end
 
 function S.createQuestsPage(f)
     local p = U.pages[4]
-    U.questBrowseTab = navButton(p, tr('Questanfragen'), 0, 0, 170, function()
-        U.SetQuestView('browse')
+    U.questTabs = Z.Kit.Tabs(p, {
+        { key = 'shared', label = tr('Shared Quests') },
+        { key = 'questgroups', label = tr('Quest Groups') },
+        { key = 'browse', label = tr('Help Requests') },
+        { key = 'mine', label = tr('My Help Request') },
+        { key = 'outgoing', label = tr('My Help Offers') },
+    }, function(key)
+        U.SetQuestView(key)
     end)
-    U.questMineTab = navButton(p, tr('Meine Questanfrage'), 180, 0, 190, function()
-        U.SetQuestView('mine')
-    end)
+    U.questTabs:SetPoint('TOPLEFT', 0, 0)
+    U.sharedQuestTab, U.questGroupTab, U.questBrowseTab = U.questTabs.buttons.shared, U.questTabs.buttons.questgroups, U.questTabs.buttons.browse
+    U.questMineTab, U.questOutgoingTab = U.questTabs.buttons.mine, U.questTabs.buttons.outgoing
     U.questBrowseFrame = CreateFrame('Frame', nil, p)
-    U.questBrowseFrame:SetPoint('TOPLEFT', 0, -36)
+    U.questBrowseFrame:SetPoint('TOPLEFT', 0, -(Z.Kit.TabMetrics.rowHeight + Z.Kit.TabMetrics.contentGap))
     U.questBrowseFrame:SetSize(856, 414)
     U.questBrowseList = list(U.questBrowseFrame, 0, 0, 410, 370)
     U.questBrowseDetail = label(U.questBrowseFrame, tr('Wähle eine Questanfrage aus.'), 430, 0, 416, 'GameFontHighlight')
@@ -96,25 +106,8 @@ function S.createQuestsPage(f)
     end)
     U.questBack:Hide()
     U.LayoutQuestsVisual()
-    U.sharedQuestTab = navButton(p, 'Shared Quests', 0, 0, 165, function()
-        U.SetQuestView('shared')
-    end)
-    U.questGroupTab = navButton(p, 'Quest Groups', 171, 0, 165, function()
-        U.SetQuestView('questgroups')
-    end)
-    U.questBrowseTab:ClearAllPoints()
-    U.questBrowseTab:SetPoint('TOPLEFT', 342, 0)
-    U.questBrowseTab:SetWidth(165)
-    U.questBrowseTab:SetText(tr('Help Requests'))
-    U.questMineTab:ClearAllPoints()
-    U.questMineTab:SetPoint('TOPLEFT', 513, 0)
-    U.questMineTab:SetWidth(165)
-    U.questMineTab:SetText(tr('My Help Request'))
-    U.questOutgoingTab = navButton(p, 'My Help Offers', 684, 0, 165, function()
-        U.SetQuestView('outgoing')
-    end)
     U.questGroupFrame = CreateFrame('Frame', nil, p)
-    U.questGroupFrame:SetPoint('TOPLEFT', 0, -36)
+    U.questGroupFrame:SetPoint('TOPLEFT', 0, -(Z.Kit.TabMetrics.rowHeight + Z.Kit.TabMetrics.contentGap))
     U.questGroupFrame:SetSize(856, 414)
     U.questGroupStatus = label(U.questGroupFrame, '', 0, 0, 846)
     U.questGroupStatus:SetHeight(20)
@@ -149,7 +142,7 @@ function S.createQuestsPage(f)
     end)
     U.questGroupFrame:Hide()
     U.sharedQuestFrame = CreateFrame('Frame', nil, p)
-    U.sharedQuestFrame:SetPoint('TOPLEFT', 0, -36)
+    U.sharedQuestFrame:SetPoint('TOPLEFT', 0, -(Z.Kit.TabMetrics.rowHeight + Z.Kit.TabMetrics.contentGap))
     U.sharedQuestFrame:SetSize(856, 414)
     U.sharedQuestSearch = edit(U.sharedQuestFrame, 'Search quests', 0, 0, 330, 96)
     U.sharedQuestSearch:SetScript('OnTextChanged', function()
@@ -185,7 +178,7 @@ function S.createQuestsPage(f)
     end)
     U.sharedQuestFrame:Hide()
     U.questOutgoingFrame = CreateFrame('Frame', nil, p)
-    U.questOutgoingFrame:SetPoint('TOPLEFT', 0, -36)
+    U.questOutgoingFrame:SetPoint('TOPLEFT', 0, -(Z.Kit.TabMetrics.rowHeight + Z.Kit.TabMetrics.contentGap))
     U.questOutgoingFrame:SetSize(856, 414)
     U.questOutgoingCount = label(U.questOutgoingFrame, tr('0 Hilfsangebote'), 0, 0, 300, 'GameFontNormal')
     U.questOutgoingList = list(U.questOutgoingFrame, 0, -28, 460, 355)
@@ -202,7 +195,7 @@ function S.createQuestsPage(f)
     end, 'danger')
     U.questOutgoingFrame:Hide()
     U.questMineFrame = CreateFrame('Frame', nil, p)
-    U.questMineFrame:SetPoint('TOPLEFT', 0, -36)
+    U.questMineFrame:SetPoint('TOPLEFT', 0, -(Z.Kit.TabMetrics.rowHeight + Z.Kit.TabMetrics.contentGap))
     U.questMineFrame:SetSize(856, 414)
     U.questMineEmpty = panel(U.questMineFrame)
     U.questMineEmptyContent = panelContent(U.questMineEmpty)

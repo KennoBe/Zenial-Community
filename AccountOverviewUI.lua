@@ -354,9 +354,8 @@ function U.CreateMyCharacters(frame,helpers)
     S=helpers;local overview=O()
     local label,button,checkbox=S.label,S.button,S.checkbox
     U.myCharactersFrame=frame
-    -- Head: title and the private-storage note with its explanation.
-    U.profileCharactersTitle=label(frame,paint('goldBright',tr('My characters')),0,0,400,'GameFontNormalLarge')
-    U.myCharactersPrivacy=label(frame,tr('Stored privately'),400,-4,200)
+    -- Private-storage note with its explanation; it sits at the right end of the tab row.
+    U.myCharactersPrivacy=label(frame,tr('Stored privately'),400,-8,200)
     U.myCharactersPrivacy:SetJustifyH('RIGHT')
     U.myCharactersPrivacyHit=CreateFrame('Frame',nil,frame)
     tooltip(U.myCharactersPrivacyHit,function()return tr('Stored only on this computer. This list itself is not sent to other players. While your public profile is visible, your main character and up to 10 other characters of the same realm and faction are published with it. The optional Companion export is a separate setting.')end)
@@ -366,24 +365,29 @@ function U.CreateMyCharacters(frame,helpers)
         if U.profileView=='public'then U.myCharactersTab=nil;U.SetProfileView('characters')end
         setTab(tab)
     end
-    for _,id in ipairs(TAB_ORDER)do
-        U.myCharactersTabButtons[id]=S.navButton(frame,TAB_LABEL[id],0,-26,110,function()openTab(id)end)
-    end
+    local items={}
+    for _,id in ipairs(TAB_ORDER)do items[#items+1]={key=id,label=tr(TAB_LABEL[id])}end
+    items[#items+1]={key='public',label=tr('Public profile: current character')}
+    U.myCharactersTabRow=Z.Kit.Tabs(frame,items,function(key)
+        if key=='public'then U.CloseDropdowns();U.SetProfileView('public')else openTab(key)end
+    end)
+    U.myCharactersTabRow:SetPoint('TOPLEFT',frame,'TOPLEFT',0,0)
+    for _,id in ipairs(TAB_ORDER)do U.myCharactersTabButtons[id]=U.myCharactersTabRow.buttons[id]end
     U.myCharactersOverviewTab=U.myCharactersTabButtons.overview
     U.myCharactersProfessionsTab=U.myCharactersTabButtons.professions
     U.myCharactersRecipesTab=U.myCharactersTabButtons.recipes
     U.myCharactersItemsTab=U.myCharactersTabButtons.items
-    U.myCharactersPublicTab=S.navButton(frame,'Public profile: current character',280,-26,260,function()U.CloseDropdowns();U.SetProfileView('public')end)
+    U.myCharactersPublicTab=U.myCharactersTabRow.buttons.public
     -- Shared filters.
-    U.myCharactersSummary=label(frame,'',0,-108,800)
+    U.myCharactersSummary=label(frame,'',0,-88,800)
     U.myCharactersSummary:SetHeight(30)
     U.myCharactersSummaryHit=CreateFrame('Frame',nil,frame)
     tooltip(U.myCharactersSummaryHit,function()return plain(U.myCharactersSummary:GetText())end)
     local function reset()U.RefreshMyCharacters()end
-    U.accountOverviewSearch=S.edit(frame,'Search character',0,-60,200,64);U.accountOverviewSearch:SetScript('OnTextChanged',reset)
-    U.accountOverviewFaction=S.selector(frame,'Faction',210,-60,150,{'AO_ALL'},reset,function(v)return tr(FACTION_NAMES[v]or v)end)
+    U.accountOverviewSearch=S.edit(frame,'Search character',0,-40,200,64);U.accountOverviewSearch:SetScript('OnTextChanged',reset)
+    U.accountOverviewFaction=S.selector(frame,'Faction',210,-40,150,{'AO_ALL'},reset,function(v)return tr(FACTION_NAMES[v]or v)end)
     U.accountOverviewFaction:SetText('AO_ALL')
-    U.myCharactersShowHidden=checkbox(frame,tr('Show hidden'),600,-78,170,reset)
+    U.myCharactersShowHidden=checkbox(frame,tr('Show hidden'),600,-58,170,reset)
     -- Details head of the Overview tab: shared controls with the existing handlers; the tab places them.
     U.myCharactersIcon=frame:CreateTexture(nil,'ARTWORK');U.myCharactersIcon:SetSize(36,36)
     U.myCharactersHeader=label(frame,'',320,-142,400,'GameFontHighlight')
@@ -456,23 +460,14 @@ function U.LayoutProfileCharacters()
     local active=not public and(U.myCharactersTab or'overview')or nil
     local spec=active and TAB_SPEC[active]
     U.myCharactersWide=width>=WIDE_WIDTH
-    -- Head: title left, private-storage note right.
-    local privacyWidth=math.min(math.floor(width*.4),labelTextWidth(U.myCharactersPrivacy)+4)
-    place(U.profileCharactersTitle,0,0,width-privacyWidth-10)
-    place(U.myCharactersPrivacy,width-privacyWidth,-4,privacyWidth)
-    place(U.myCharactersPrivacyHit,width-privacyWidth,-2,privacyWidth,20)
-    -- Tabs: widths from their text.
-    local x=0
-    local tabs={}
-    for _,id in ipairs(TAB_ORDER)do tabs[#tabs+1]=U.myCharactersTabButtons[id]end
-    tabs[#tabs+1]=U.myCharactersPublicTab
-    for _,tab in ipairs(tabs)do
-        local tabWidth=fitButton(tab,72);place(tab,x,-26);x=x+tabWidth+6
-    end
-    for _,id in ipairs(TAB_ORDER)do S.selectNav(U.myCharactersTabButtons[id],active==id)end
-    S.selectNav(U.myCharactersPublicTab,public)
+    -- Tab row with the private-storage note at its right end (the note is hidden in the public view).
+    local privacyWidth=math.min(math.floor(width*.3),labelTextWidth(U.myCharactersPrivacy)+4)
+    place(U.myCharactersPrivacy,width-privacyWidth,-8,privacyWidth)
+    place(U.myCharactersPrivacyHit,width-privacyWidth,-5,privacyWidth,22)
+    U.myCharactersTabRow:Fit(width,public and 0 or privacyWidth+12)
+    U.myCharactersTabRow:Select(public and'public'or active)
     for _,control in ipairs({U.myCharactersPrivacy,U.myCharactersPrivacyHit,U.myCharactersRecordButton,U.myCharactersRecordStatus})do shown(control,not public)end
-    -- Filter row (head, tabs and filters end at y=104, within 120). A tab can hide it (own search) or ask for
+    -- Filter row (tabs and filters end at y=84, within 100). A tab can hide it (own search) or ask for
     -- the whole width (its details page).
     local focused=spec and spec.focused and spec.focused()==true
     local filters=spec~=nil and spec.filters~=false and not focused
@@ -483,15 +478,15 @@ function U.LayoutProfileCharacters()
         local hiddenWidth=labelTextWidth(U.myCharactersShowHidden.text)+31
         local rest=width-hiddenWidth-30
         local search=math.floor(rest*.6);local faction=rest-search
-        place(U.accountOverviewSearch.caption,0,-60,search);place(U.accountOverviewSearch,0,-77,search)
-        placeSelector(U.accountOverviewFaction,search+10,-60,faction)
-        placeCheck(U.myCharactersShowHidden,width-hiddenWidth,-78,hiddenWidth)
-        place(U.myCharactersSummary,0,-108,width,30)
-        place(U.myCharactersSummaryHit,0,-108,width,30)
+        place(U.accountOverviewSearch.caption,0,-40,search);place(U.accountOverviewSearch,0,-57,search)
+        placeSelector(U.accountOverviewFaction,search+10,-40,faction)
+        placeCheck(U.myCharactersShowHidden,width-hiddenWidth,-58,hiddenWidth)
+        place(U.myCharactersSummary,0,-88,width,30)
+        place(U.myCharactersSummaryHit,0,-88,width,30)
     end
     -- The shared details controls belong to the visible tab, which shows them when it needs them.
     for _,control in ipairs({U.myCharactersIcon,U.myCharactersHeader,U.setMainButton,U.myCharactersMore,U.myCharactersBack})do shown(control,false)end
-    local top=filters and 142 or 60
+    local top=filters and 122 or 40
     for id,body in pairs(U.myCharactersBodies)do body:SetShown(id==active)end
     if spec then
         local bodyHeight=math.max(120,height-top-34)

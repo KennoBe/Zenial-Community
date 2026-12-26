@@ -5,12 +5,13 @@ local Z,U=ZenialCommunity,ZenialCommunity.UI
 local T,K=Z.Theme,Z.Kit
 if type(T)~='table'or type(K)~='table'then return U end
 local H
-local PAGE,TOP,SWITCH,GAP=15,38,130,12
+local PAGE,GAP=15,12
+local TOP=K.TabMetrics.rowHeight+K.TabMetrics.contentGap
 local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
 local VIEWS={'overview','members','appointments','activity','help','attune','vault'}
 local VIEW_LABELS={overview='Overview',members='Members',appointments='Appointments',activity='Activity',help='Help',attune='Raid access',vault='Vault'}
--- Tabs: a segment is at most SWITCH wide; under MIN_SEGMENT the compact bar shows the first views and "More" with the rest.
-local MIN_SEGMENT,FIRST_VIEWS,MORE_VIEWS=100,4,{'help','attune','vault'}
+-- Tabs: when the full row does not fit, the compact row shows the first views and "More" with the rest.
+local FIRST_VIEWS,MORE_VIEWS=4,{'help','attune','vault'}
 local METRIC_ROW,ACTIVITY_ROW=40,48
 local MESSAGE_MIN,CARDS_MIN=58,100
 local NEWS_HEAD,NEWS_ROW,NEWS_PAD,NEWS_ROWS,NEWS_SEND,NEWS_TITLE=32,22,4,4,80,150
@@ -706,10 +707,10 @@ local function buildActivity(page)
     U.guildActivityNote=oneLine(K.Text(f,'','caption','dim'));U.guildActivityNote:SetHeight(14)
     -- Current: figures and the news of the game; Chronicle: the milestones of the guild. The choice lasts for the session.
     U.guildActivityMode=U.guildActivityMode or'current'
-    U.guildActivitySwitch=K.Segmented(f,{{key='current',label=tr('Latest')},{key='chronicle',label=tr('Chronicle')}},function(key)
+    U.guildActivitySwitch=K.Tabs(f,{{key='current',label=tr('Latest')},{key='chronicle',label=tr('Chronicle')}},function(key)
         U.guildActivityMode=key;U.guildSig=nil;U.RefreshGuildPage()
     end)
-    U.guildActivitySwitch:SetSegmentWidth(SWITCH);U.guildActivitySwitch:Select(U.guildActivityMode)
+    U.guildActivitySwitch:Select(U.guildActivityMode)
     local card=K.Card(f,'surface');U.guildMetricCard=card
     card.header=K.SectionHeader(card,tr('Guild figures'));card.header:SetPoint('TOPLEFT',12,-10)
     card.rows={}
@@ -908,9 +909,10 @@ function U.LayoutGuild()
     sizeList(U.guildDateList,0,-header,mw,math.max(80,mh-header))
     if own then U.LayoutGuildEvent(mw,mh);U.LayoutGuildEventForm(mw,mh)end
     if U.guildActivity then
-        place(U.guildActivitySwitch,0,0)
-        place(U.guildActivityNote,SWITCH*2+GAP,-6,math.max(80,mw-SWITCH*2-GAP))
-        local cw=math.floor(mw*0.44);local top=34;local body=math.max(80,mh-top)
+        place(U.guildActivitySwitch,0,0);U.guildActivitySwitch:Fit(mw)
+        local noteX=U.guildActivitySwitch:UsedWidth()+GAP
+        place(U.guildActivityNote,noteX,-6,math.max(80,mw-noteX))
+        local cw=math.floor(mw*0.44);local top=TOP;local body=math.max(80,mh-top)
         local card=U.guildMetricCard;place(card,0,-top,cw,body);card.header:SetWidth(cw-24)
         card.source:ClearAllPoints();card.source:SetPoint('BOTTOMLEFT',12,8);card.source:SetWidth(cw-24)
         sizeList(U.guildActivityList,cw+GAP,-top,mw-cw-GAP,body)
@@ -927,15 +929,7 @@ local function vaultCount()
     if role~='officer'or not certain then return 0 end
     return GV.OpenCount()
 end
-local function markBadge(seg,index,n)
-    local button=seg.segments[index];if not button then return end
-    if n>0 and not button.zenialBadge then
-        button.zenialBadge=K.Badge(button,'','gold');button.zenialBadge:SetPoint('RIGHT',button,'RIGHT',-6,0)
-    end
-    local badge=button.zenialBadge;if not badge then return end
-    if n>0 then badge:SetLabel(n>99 and'99+'or tostring(n));badge:Show()else badge:Hide()end
-end
--- Selection, the caption of "More" and the counter on the right segment.
+-- Selection, the caption of "More" and the counter on the right tab.
 function U.UpdateGuildTabs()
     if not U.guildTabs then return end
     local view=U.guildView
@@ -943,18 +937,16 @@ function U.UpdateGuildTabs()
     local first=false;for i=1,FIRST_VIEWS do first=first or VIEWS[i]==view end
     local compact=U.guildTabsCompact
     compact:Select(first and view or'more')
-    compact.segments[FIRST_VIEWS+1]:SetText(first and tr('More')or tr(VIEW_LABELS[view]))
+    compact:SetLabel('more',first and tr('More')or tr(VIEW_LABELS[view]))
     local n=vaultCount()
-    markBadge(U.guildTabs,#VIEWS,n);markBadge(compact,FIRST_VIEWS+1,n)
+    U.guildTabs:SetCount('vault',n);compact:SetCount('more',n)
 end
-local function segmentWidth(count,W)return math.min(SWITCH,math.floor(W/count))end
--- The full bar while every segment keeps at least MIN_SEGMENT, else the compact bar.
+-- The full row while it fits the page, else the compact row.
 function U.LayoutGuildTabs(W)
-    local full=segmentWidth(#VIEWS,W)
-    local compact=full<MIN_SEGMENT
+    local compact=not U.guildTabs:Fit(W)
     U.guildTabsCompactOn=compact
     local bar,other=U.guildTabs,U.guildTabsCompact
-    if compact then bar,other=other,bar;bar:SetSegmentWidth(segmentWidth(FIRST_VIEWS+1,W))else bar:SetSegmentWidth(full)end
+    if compact then bar,other=other,bar;bar:Fit(W)end
     place(bar,0,0);bar:SetShown(U.guildInGuild~=false);other:Hide()
     if not compact and U.guildMore and U.guildMore.popup:IsShown()then U.guildMore.popup:Hide();U.Shared.openPopup=nil end
     U.UpdateGuildTabs()
@@ -966,7 +958,7 @@ function U.OpenGuildMore()
     local same=popup:IsShown()
     if same then popup:Hide();U.Shared.openPopup=nil;return end
     menu:SetOptions(MORE_VIEWS,nil);menu:SetText('')
-    popup:ClearAllPoints();popup:SetPoint('TOPLEFT',U.guildTabsCompact.segments[FIRST_VIEWS+1],'BOTTOMLEFT',0,-2)
+    popup:ClearAllPoints();popup:SetPoint('TOPLEFT',U.guildTabsCompact.buttons.more,'BOTTOMLEFT',0,-2)
     menu.button:GetScript('OnClick')(menu.button)
 end
 function U.SetGuildView(view)
@@ -1026,13 +1018,13 @@ function U.CreateGuildPage(helpers)
     U.guildPage=page;page.zenialOwnLayout=true
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.guild
     U.guildView='overview';for _,name in ipairs(VIEWS)do if name==saved then U.guildView=saved end end
-    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')},{key='vault',label=tr('Vault')}},function(key)U.SetGuildView(key)end)
-    U.guildTabs:SetSegmentWidth(SWITCH);U.guildTabs:Select(U.guildView)
+    U.guildTabs=K.Tabs(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')},{key='vault',label=tr('Vault')}},function(key)U.SetGuildView(key)end)
+    U.guildTabs:Select(U.guildView)
     -- Compact bar for a narrow page: the first views and "More" (the rest as a selection list).
-    U.guildTabsCompact=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='more',label=tr('More')}},function(key)
+    U.guildTabsCompact=K.Tabs(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='more',label=tr('More')}},function(key)
         if key=='more'then U.OpenGuildMore();U.UpdateGuildTabs()else U.SetGuildView(key)end
     end)
-    U.guildTabsCompact:SetSegmentWidth(SWITCH);U.guildTabsCompact:Hide();U.guildInGuild=true
+    U.guildTabsCompact:Hide();U.guildInGuild=true
     U.guildMore=H.selector(page,'',0,0,170,MORE_VIEWS,function(value)U.SetGuildView(value)end,function(value)return tr(VIEW_LABELS[value]or value)end)
     U.guildMore.caption:Hide();U.guildMore.button:Hide();U.guildMore:SetPopupWidth(170)
     buildOverview(page)

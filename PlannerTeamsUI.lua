@@ -209,12 +209,15 @@ local function groupResult(added,left)
     if added==0 and left==0 then return tr('Nobody to add.')end
     return Z.T('%d players added.',added)..(left>0 and' '..Z.T('%d left out.',left)or'')
 end
-function U.LayoutPlannerTeams()end
+function U.LayoutPlannerTeams()
+    local page=U.pages and U.pages[16]
+    if U.plannerTabs and page then U.plannerTabs:Fit(page:GetWidth())end
+end
 function U.CreatePlannerTeams(page,helpers)
     H=helpers;local label,button,list=H.label,H.button,H.list
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.planner
     U.plannerView=VIEWS[saved]and saved or'appointments'
-    local f=CreateFrame('Frame',nil,page);U.plannerTeamsFrame=f;f:SetPoint('TOPLEFT',0,-36);f:SetSize(856,414)
+    local f=CreateFrame('Frame',nil,page);U.plannerTeamsFrame=f;f:SetPoint('TOPLEFT',0,-(K.TabMetrics.rowHeight+K.TabMetrics.contentGap));f:SetSize(856,414)
     U.plannerTeamCount=label(f,'',0,0,238,'GameFontNormal')
     U.plannerTeamTitle=label(f,'',262,0,570,'GameFontNormal');U.plannerTeamTitle:SetHeight(18)
     U.plannerTeamList=list(f,0,-22,238,300);U.plannerMemberList=list(f,262,-22,570,300)
@@ -245,8 +248,10 @@ function U.CreatePlannerTeams(page,helpers)
         local event=ownEvent();if not U.plannerTeam or not event then return end
         local added,left=P.FromEvent(U.plannerTeam,event.id);U.Message(groupResult(added,left));refreshAll()
     end)
-    U.plannerTabs=K.Segmented(page,{{key='appointments',label=tr('Appointments')},{key='teams',label=tr('Teams')},{key='raidnight',label=tr('Raid night')},{key='attendance',label=tr('Attendance')}},function(key)U.SetPlannerView(key)end)
-    U.plannerTabs:SetSegmentWidth(120);U.plannerTabs:ClearAllPoints();U.plannerTabs:SetPoint('TOPLEFT',0,0);U.plannerTabs.zenialOwnLayout=true
+    U.plannerTabs=K.Tabs(page,{{key='appointments',label=tr('Appointments')},{key='teams',label=tr('Teams')},{key='raidnight',label=tr('Raid night')},{key='attendance',label=tr('Attendance')}},function(key)U.SetPlannerView(key)end)
+    U.plannerTabs:ClearAllPoints();U.plannerTabs:SetPoint('TOPLEFT',0,0);U.plannerTabs.zenialOwnLayout=true
+    U.plannerTabs:Fit(page:GetWidth())
+    U.plannerTabs:Select(U.plannerView)
     buildConfirm();buildTeamName();buildPerson()
     if U.CreateRaidNight then U.CreateRaidNight(page,helpers)end
     if U.CreateAttendance then U.CreateAttendance(page,helpers)end
