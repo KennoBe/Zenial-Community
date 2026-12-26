@@ -688,6 +688,19 @@ end
 -- Officer messages (own) -----------------------------------------------------------------------------------------------------------------
 -- Whether the own character holds the officer right (guild master or the rank flag); unknown = false.
 function GS.IsOfficer()return isOfficer(ownID())end
+-- Officer right of any character by the loaded guild list: true / false / nil (unknown) and the rank index (0 = guild master) or nil.
+-- nil: list not loaded, rank unknown, flag not readable, or the identity is missing on an incomplete list. false only when certain
+-- (on the list with a rank without the flag, or not on a complete list).
+function GS.OfficerState(id)
+    local m=members()
+    if not m or type(id)~="string"or id==""then return nil end
+    if not m.ids[id]then if m.complete then return false end;return nil end
+    local r=rankOf(id,m)
+    if r==nil then return nil end
+    local flag=rankFlag(r)
+    if flag==nil then return nil,r end
+    return flag,r
+end
 -- Posts a message as an officer. Returns the id, or nil and a reason: "forbidden" (no officer right), "invalid" (text), "unavailable".
 function GS.PostNews(text)
     local t=cleanText(type(text)=="string"and text:match("^%s*(.-)%s*$")or nil)

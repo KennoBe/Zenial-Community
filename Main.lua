@@ -591,6 +591,7 @@ local function initializeNetworkModules()
     if Z.Attendance then Z.Attendance.Initialize()end
     if Z.AttendanceShare then Z.AttendanceShare.Initialize()end
     if Z.GuildStatus then Z.GuildStatus.Initialize()end
+    if Z.GuildVault then Z.GuildVault.Initialize()end
     Z.ActivityParty.Initialize()
     Z.ScheduledMesh.Initialize()
     if Z.CrossFaction then Z.CrossFaction.Initialize()end

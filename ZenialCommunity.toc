@@ -171,6 +171,7 @@ GuildProgress.lua
 GuildChronicle.lua
 GuildHelp.lua
 GuildStatus.lua
+GuildVault.lua
 GuildInvite.lua
 GuildCooldowns.lua
 GuildAttuneStarts.lua
