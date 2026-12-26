@@ -1,0 +1,1 @@
+-- Guild vault: notifications and the reports in the officer chat (see _dev/addons/ZenialCommunity/GUILD-VAULT-PLAN.md).

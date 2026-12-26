@@ -97,6 +97,7 @@ local ROUTES = {
     ['guild/activity'] = r('guild', 'activity', 15, 'guild', 'activity'),
     ['guild/help'] = r('guild', 'help', 15, 'guild', 'help'),
     ['guild/attune'] = r('guild', 'attune', 15, 'guild', 'attune'),
+    ['guild/vault'] = r('guild', 'vault', 15, 'guild', 'vault', 'request'),
     -- Page 16 "Planner": the scheduled groups, below Activities in the sidebar.
     ['planner'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
     ['planner/appointments'] = r('planner', 'appointments', 16, 'planner', 'appointments'),
@@ -155,6 +156,12 @@ function N.Resolve(section, subview, selection)
             route.selection = selection
         elseif def[6] == 'opponent' then
             if type(selection) ~= 'string' or selection == '' or #selection > 200 then
+                return nil, 'invalid-selection'
+            end
+            route.selection = selection
+        elseif def[6] == 'request' then
+            -- Id of a vault request (GuildVault.lua).
+            if type(selection) ~= 'string' or #selection > 40 or not selection:match('^%x%x%x%x%x%x%x%x%-%d+%-%d+$') then
                 return nil, 'invalid-selection'
             end
             route.selection = selection
@@ -278,6 +285,9 @@ function N.UnsavedInput()
     if shown('pvpPreview') and U.pvpCallNote and U.pvpCallNote:GetText() ~= '' then
         return 'pvpPreview'
     end
+    if U.VaultUnsaved and U.VaultUnsaved() then
+        return 'vaultRequest'
+    end
 end
 
 function N.Fail(reason)
@@ -309,6 +319,9 @@ function N.Open(route, opts)
     if route.selection and route.page == 13 and not (U.RivalryCanSelect and U.RivalryCanSelect(route.selection)) then
         return false, 'target-unavailable'
     end
+    if route.selection and route.page == 15 and not (U.GuildVaultCanSelect and U.GuildVaultCanSelect(route.selection)) then
+        return false, 'target-unavailable'
+    end
     if not (opts and opts.skipGuard) and N.UnsavedInput() then
         return false, 'unsaved-input'
     end
@@ -316,6 +329,9 @@ function N.Open(route, opts)
         U.characterKey = characterKey
     end
     S.applyRoute(route)
+    if route.selection and route.page == 15 and route.view == 'vault' and U.OpenGuildVault then
+        U.OpenGuildVault(route.selection)
+    end
     return true
 end
 

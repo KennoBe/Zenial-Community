@@ -9,7 +9,7 @@ local SUBVIEWS={
     trade={browse=true,mine=true,rules=true,manage=true},
     profile={public=true,characters=true,display=true,network=true},
     rivalry={overview=true,rivals=true},
-    guild={overview=true,members=true,appointments=true,activity=true,help=true,attune=true},
+    guild={overview=true,members=true,appointments=true,activity=true,help=true,attune=true,vault=true},
     planner={appointments=true,teams=true,raidnight=true,attendance=true},
 }
 local DEFAULT_SUBVIEW={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview",planner="appointments"}
@@ -129,7 +129,7 @@ function S.Initialize(root,characterKey,legacy)
         -- The scheduled groups moved from the groups page to the planner page; a saved scheduled view opens there.
         local plannerBefore=type(value.subviews)=="table"and value.subviews.groups=="scheduled"
         section=plannerBefore and(section=="groups"or section=="activities")and"planner"or section=="groups"and(subviews.groups=="today"and"today"or"activities")or section=="quests"and((subviews.quests=="shared"or subviews.quests=="questgroups")and"today"or"activities")or(section=="profile"or section=="history"or section=="addons")and"settings"or section
-        ui.characters[key]={section=section,subviews=subviews,drafts=drafts,memberStatus=value.memberStatus=="ONLINE"and"ONLINE"or"ALL",mapMembers=value.mapMembers~=false,mapGuildOnly=value.mapGuildOnly==true,mapDeaths=value.mapDeaths~=false,questCategories=questCategories(value.questCategories),notifications=Z.Notifications.Normalize(value.notifications),finderSource=finderSource(value.finderSource),finderRoles=finderRoles(value.finderRoles),finderLanguages=finderLanguages(value.finderLanguages or raw.finderLanguages),finderFitting=value.finderFitting==true,finderPublish=value.finderPublish~=false,finderPlaystyle=L.Int(value.finderPlaystyle,1,4)and value.finderPlaystyle or 0,finderBeginners=value.finderBeginners==true,finderFilter=finderFilter(value.finderFilter),finderFilters=finderProfiles(value.finderFilters)}
+        ui.characters[key]={section=section,subviews=subviews,drafts=drafts,memberStatus=value.memberStatus=="ONLINE"and"ONLINE"or"ALL",mapMembers=value.mapMembers~=false,mapGuildOnly=value.mapGuildOnly==true,mapDeaths=value.mapDeaths~=false,questCategories=questCategories(value.questCategories),notifications=Z.Notifications.Normalize(value.notifications),finderSource=finderSource(value.finderSource),finderRoles=finderRoles(value.finderRoles),finderLanguages=finderLanguages(value.finderLanguages or raw.finderLanguages),finderFitting=value.finderFitting==true,finderPublish=value.finderPublish~=false,finderPlaystyle=L.Int(value.finderPlaystyle,1,4)and value.finderPlaystyle or 0,finderBeginners=value.finderBeginners==true,finderFilter=finderFilter(value.finderFilter),finderFilters=finderProfiles(value.finderFilters),vaultMode=(value.vaultMode=="inbox"or value.vaultMode=="log")and value.vaultMode or"mine"}
         end
     end
     -- Interface state of a character that was not played for 180 days is dropped; a missing time stamp counts as now.

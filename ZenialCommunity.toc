@@ -172,6 +172,8 @@ GuildChronicle.lua
 GuildHelp.lua
 GuildStatus.lua
 GuildVault.lua
+GuildVaultNet.lua
+GuildVaultNotify.lua
 GuildInvite.lua
 GuildCooldowns.lua
 GuildAttuneStarts.lua
@@ -182,6 +184,8 @@ GuildCalendarUI.lua
 GuildProgressUI.lua
 GuildHelpUI.lua
 GuildAttuneUI.lua
+GuildVaultUI.lua
+GuildVaultOfficerUI.lua
 GuildUI.lua
 RecapPortrait.lua
 DeckUI.lua

@@ -1,0 +1,1 @@
+-- Guild vault: inbox, actions and the vault log for officers (see _dev/addons/ZenialCommunity/GUILD-VAULT-PLAN.md).

@@ -7,7 +7,10 @@ if type(T)~='table'or type(K)~='table'then return U end
 local H
 local PAGE,TOP,SWITCH,GAP=15,38,130,12
 local MEMBER_ROW,DATE_ROW,CARD_ROW=44,48,24
-local VIEWS={'overview','members','appointments','activity','help','attune'}
+local VIEWS={'overview','members','appointments','activity','help','attune','vault'}
+local VIEW_LABELS={overview='Overview',members='Members',appointments='Appointments',activity='Activity',help='Help',attune='Raid access',vault='Vault'}
+-- Tabs: a segment is at most SWITCH wide; under MIN_SEGMENT the compact bar shows the first views and "More" with the rest.
+local MIN_SEGMENT,FIRST_VIEWS,MORE_VIEWS=100,4,{'help','attune','vault'}
 local METRIC_ROW,ACTIVITY_ROW=40,48
 local MESSAGE_MIN,CARDS_MIN=58,100
 local NEWS_HEAD,NEWS_ROW,NEWS_PAD,NEWS_ROWS,NEWS_SEND,NEWS_TITLE=32,22,4,4,80,150
@@ -887,8 +890,8 @@ end
 function U.LayoutGuild()
     local page=U.guildPage;if not page then return end
     local W,Hh=page:GetWidth(),page:GetHeight();if not(W and W>0 and Hh and Hh>0)then W,Hh=856,500 end
-    place(U.guildTabs,0,0)
-    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity,U.guildHelp,U.guildAttune})do if frame then place(frame,0,-TOP,W,Hh-TOP)end end
+    U.LayoutGuildTabs(W)
+    for _,frame in ipairs({U.guildOverview,U.guildMembers,U.guildDates,U.guildActivity,U.guildHelp,U.guildAttune,U.guildVault})do if frame then place(frame,0,-TOP,W,Hh-TOP)end end
     local own=U.guildEventHost~='planner' -- otherwise the views of an appointment stand in the planner
     if own then place(U.guildEvent,0,-TOP,W,Hh-TOP);place(U.guildEventForm,0,-TOP,W,Hh-TOP)end
     place(U.guildEmpty,math.floor((W-520)/2),-(TOP+120),520)
@@ -914,13 +917,64 @@ function U.LayoutGuild()
     end
     if U.guildHelp and U.LayoutGuildHelp then U.LayoutGuildHelp(mw,mh)end
     if U.guildAttune and U.LayoutGuildAttune then U.LayoutGuildAttune(mw,mh)end
+    if U.guildVault and U.LayoutGuildVault then U.LayoutGuildVault(mw,mh)end
+end
+-- Tab bar ---------------------------------------------------------------------------------------------------------------
+-- Open requests of the vault for officers (only with a certain right), else 0.
+local function vaultCount()
+    local GV=Z.GuildVault;if not GV then return 0 end
+    local role,certain=GV.Role()
+    if role~='officer'or not certain then return 0 end
+    return GV.OpenCount()
+end
+local function markBadge(seg,index,n)
+    local button=seg.segments[index];if not button then return end
+    if n>0 and not button.zenialBadge then
+        button.zenialBadge=K.Badge(button,'','gold');button.zenialBadge:SetPoint('RIGHT',button,'RIGHT',-6,0)
+    end
+    local badge=button.zenialBadge;if not badge then return end
+    if n>0 then badge:SetLabel(n>99 and'99+'or tostring(n));badge:Show()else badge:Hide()end
+end
+-- Selection, the caption of "More" and the counter on the right segment.
+function U.UpdateGuildTabs()
+    if not U.guildTabs then return end
+    local view=U.guildView
+    U.guildTabs:Select(view)
+    local first=false;for i=1,FIRST_VIEWS do first=first or VIEWS[i]==view end
+    local compact=U.guildTabsCompact
+    compact:Select(first and view or'more')
+    compact.segments[FIRST_VIEWS+1]:SetText(first and tr('More')or tr(VIEW_LABELS[view]))
+    local n=vaultCount()
+    markBadge(U.guildTabs,#VIEWS,n);markBadge(compact,FIRST_VIEWS+1,n)
+end
+local function segmentWidth(count,W)return math.min(SWITCH,math.floor(W/count))end
+-- The full bar while every segment keeps at least MIN_SEGMENT, else the compact bar.
+function U.LayoutGuildTabs(W)
+    local full=segmentWidth(#VIEWS,W)
+    local compact=full<MIN_SEGMENT
+    U.guildTabsCompactOn=compact
+    local bar,other=U.guildTabs,U.guildTabsCompact
+    if compact then bar,other=other,bar;bar:SetSegmentWidth(segmentWidth(FIRST_VIEWS+1,W))else bar:SetSegmentWidth(full)end
+    place(bar,0,0);bar:SetShown(U.guildInGuild~=false);other:Hide()
+    if not compact and U.guildMore and U.guildMore.popup:IsShown()then U.guildMore.popup:Hide();U.Shared.openPopup=nil end
+    U.UpdateGuildTabs()
+end
+-- "More": the remaining views as the usual selection list under the segment.
+function U.OpenGuildMore()
+    local menu=U.guildMore;if not menu then return end
+    local popup=menu.popup
+    local same=popup:IsShown()
+    if same then popup:Hide();U.Shared.openPopup=nil;return end
+    menu:SetOptions(MORE_VIEWS,nil);menu:SetText('')
+    popup:ClearAllPoints();popup:SetPoint('TOPLEFT',U.guildTabsCompact.segments[FIRST_VIEWS+1],'BOTTOMLEFT',0,-2)
+    menu.button:GetScript('OnClick')(menu.button)
 end
 function U.SetGuildView(view)
     if not U.guildPage then return end
     local valid;for _,name in ipairs(VIEWS)do valid=valid or name==view end
     view=valid and view or'overview'
     if U.LeaveGuildEvent then U.LeaveGuildEvent()end
-    U.guildView=view;U.guildTabs:Select(view)
+    U.guildView=view;U.UpdateGuildTabs()
     if Z.UIState then Z.UIState.Route('guild',view)end
     U.guildSig=nil;U.RefreshGuildPage()
 end
@@ -928,11 +982,12 @@ end
 function U.RefreshGuildPage()
     local page=U.guildPage;if not page then return end
     local S=Z.Social;local info=S.GuildMembers();local inGuild=S.InGuild()
-    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm),Z.GuildHelp and Z.GuildHelp.rev or 0,tostring(U.guildHelpMode),Z.GuildStatus and Z.GuildStatus.Revision()or 0,Z.GuildInvite and Z.GuildInvite.rev or 0,Z.GuildAttune and Z.GuildAttune.rev or 0},'|')
+    local signature=table.concat({tostring(inGuild),info.guild,U.guildView,info.revision,tostring(info.loaded),tostring(Z.viewRevision),tostring(Z.memberRevision),math.floor(Z.Adapter.Now()/60),Z.GuildActivity and Z.GuildActivity.Revision()or 0,Z.GuildCalendar and Z.GuildCalendar.revision or 0,tostring(U.guildEventMode),tostring(U.guildEventConfirm),Z.GuildProgress and Z.GuildProgress.rev or 0,tostring(U.guildProgressConfirm),Z.GuildHelp and Z.GuildHelp.rev or 0,tostring(U.guildHelpMode),Z.GuildStatus and Z.GuildStatus.Revision()or 0,Z.GuildInvite and Z.GuildInvite.rev or 0,Z.GuildAttune and Z.GuildAttune.rev or 0,Z.GuildVault and Z.GuildVault.Revision()or 0,tostring(U.vaultScreen),tostring(U.vaultRid),tostring(U.vaultTempMode)},'|')
     if signature==U.guildSig then return end
     U.guildSig=signature
     if U.guildMenu and U.guildView~='members'and U.guildMenu.popup:IsShown()then U.guildMenu.popup:Hide();U.Shared.openPopup=nil end
-    U.guildTabs:SetShown(inGuild);U.guildEmpty:SetShown(not inGuild)
+    U.guildInGuild=inGuild;U.guildEmpty:SetShown(not inGuild)
+    if not inGuild then U.guildTabs:Hide();U.guildTabsCompact:Hide()end
     U.guildOverview:SetShown(inGuild and U.guildView=='overview')
     U.guildMembers:SetShown(inGuild and U.guildView=='members')
     local own=U.guildEventHost~='planner'
@@ -946,6 +1001,7 @@ function U.RefreshGuildPage()
     U.guildActivity:SetShown(inGuild and U.guildView=='activity')
     if U.guildHelp then U.guildHelp:SetShown(inGuild and U.guildView=='help')end
     if U.guildAttune then U.guildAttune:SetShown(inGuild and U.guildView=='attune')end
+    if U.guildVault then U.guildVault:SetShown(inGuild and U.guildView=='vault')end
     if not inGuild then
         U.guildEmpty:SetState(tr('You are not in a guild.'),'','members');return
     end
@@ -957,6 +1013,7 @@ function U.RefreshGuildPage()
     elseif U.guildView=='activity'then fillActivity()
     elseif U.guildView=='help'then if U.FillGuildHelp then U.FillGuildHelp()end
     elseif U.guildView=='attune'then if U.FillGuildAttune then U.FillGuildAttune()end
+    elseif U.guildView=='vault'then if U.FillGuildVault then U.FillGuildVault()end
     elseif mode then U.FillGuildEvent()
     else fillDates(dates)end
 end
@@ -969,8 +1026,15 @@ function U.CreateGuildPage(helpers)
     U.guildPage=page;page.zenialOwnLayout=true
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.guild
     U.guildView='overview';for _,name in ipairs(VIEWS)do if name==saved then U.guildView=saved end end
-    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')}},function(key)U.SetGuildView(key)end)
+    U.guildTabs=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')},{key='vault',label=tr('Vault')}},function(key)U.SetGuildView(key)end)
     U.guildTabs:SetSegmentWidth(SWITCH);U.guildTabs:Select(U.guildView)
+    -- Compact bar for a narrow page: the first views and "More" (the rest as a selection list).
+    U.guildTabsCompact=K.Segmented(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='more',label=tr('More')}},function(key)
+        if key=='more'then U.OpenGuildMore();U.UpdateGuildTabs()else U.SetGuildView(key)end
+    end)
+    U.guildTabsCompact:SetSegmentWidth(SWITCH);U.guildTabsCompact:Hide();U.guildInGuild=true
+    U.guildMore=H.selector(page,'',0,0,170,MORE_VIEWS,function(value)U.SetGuildView(value)end,function(value)return tr(VIEW_LABELS[value]or value)end)
+    U.guildMore.caption:Hide();U.guildMore.button:Hide();U.guildMore:SetPopupWidth(170)
     buildOverview(page)
     U.guildMembers=CreateFrame('Frame',nil,page)
     U.guildMemberCount=K.Text(U.guildMembers,'','caption','dim');U.guildMemberCount:SetHeight(14);oneLine(U.guildMemberCount)
@@ -1003,9 +1067,10 @@ function U.CreateGuildPage(helpers)
     buildActivity(page)
     if U.BuildGuildHelp then U.BuildGuildHelp(page,helpers)end
     if U.BuildGuildAttune then U.BuildGuildAttune(page,helpers)end
+    if U.BuildGuildVault then U.BuildGuildVault(page,helpers)end
     U.guildEmpty=K.EmptyState(page,{icon='members',title='',hint='',width=520})
     U.LayoutGuild()
-    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildActivity:Hide();if U.guildHelp then U.guildHelp:Hide()end;if U.guildAttune then U.guildAttune:Hide()end;U.guildEmpty:Hide()
+    U.guildOverview:Hide();U.guildMembers:Hide();U.guildDates:Hide();U.guildActivity:Hide();if U.guildHelp then U.guildHelp:Hide()end;if U.guildAttune then U.guildAttune:Hide()end;if U.guildVault then U.guildVault:Hide()end;U.guildEmpty:Hide()
     if type(C_Calendar)=='table'and CreateFrame then
         local f=CreateFrame('Frame');U.guildCalendarEvents=f
         if pcall(f.RegisterEvent,f,'CALENDAR_UPDATE_EVENT_LIST')then f:SetScript('OnEvent',function()U.OnGuildCalendarEvent()end)end

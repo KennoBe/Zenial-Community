@@ -440,6 +440,8 @@ function GV.Events(filter)
     return out
 end
 function GV.Revision()return GV.rev end
+-- For the network module: tells the listeners about a change of a record that GuildVaultNet made on the stored data itself.
+function GV.Touch(rid,kind)fire(rid,kind or"state")end
 function GV.OnChange(fn)if type(fn)=="function"then GV.listeners[#GV.listeners+1]=fn end;return fn end
 function GV.RemoveOnChange(fn)for i=#GV.listeners,1,-1 do if GV.listeners[i]==fn then table.remove(GV.listeners,i)end end end
 
@@ -839,6 +841,7 @@ end
 function GV.Initialize()
     GV.cleaned=nil;GV.strikes,GV.loginAt,GV.nextPrune,GV.nextRights=0,nil,0,0
     root()
+    if GV.Net then GV.Net.Initialize()end
 end
 GV.strikes,GV.nextPrune,GV.nextRights=0,0,0
 
