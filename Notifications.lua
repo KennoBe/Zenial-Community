@@ -1,7 +1,7 @@
 -- Local, per-character unread updates. Nothing here enters an addon message.
 local Z,L,A=ZenialCommunity,ZenialCommunity.Logic,ZenialCommunity.Adapter
 local N={MAX_ENTRIES=200};Z.Notifications=N
-local VIEWS={craft={orders=true},trade={rules=true},groups={mine=true,outgoing=true,browse=true,pvp=true,scheduled=true},quests={mine=true,outgoing=true}}
+local VIEWS={craft={orders=true},trade={rules=true},groups={mine=true,outgoing=true,browse=true,pvp=true,scheduled=true},quests={mine=true,outgoing=true},guild={vault=true}}
 local TITLES={
     SCHEDULE_APPLICATION="Scheduled application changed",SCHEDULE_STATUS="Scheduled participation updated",SCHEDULE_INVITED="Scheduled invitation",SCHEDULE_CHANGED="Scheduled event changed; apply again",SCHEDULE_REMINDER="Reminder for a saved event",SCHEDULE_REMINDER_1="Saved event starts in 30 minutes",SCHEDULE_REMINDER_2="Saved event starts in 10 minutes",SCHEDULE_REMINDER_3="Saved event starts now",
     REQUESTED="New craft request",ACCEPTED="Craft request accepted",READY="Craft order ready",COMPLETED="Craft handoff confirmed",DECLINED="Craft request declined",CANCELLED="Craft order cancelled",EXPIRED="Craft request expired",
@@ -9,6 +9,7 @@ local TITLES={
     invited_received="Application accepted",rejected_received="Application declined",joined="Group joined",withdrawal_received="Application withdrawn",
     coming="A player is coming to help",withdrawn="Help commitment withdrawn",GROUP_FOLLOW="New group for a followed activity",
     application_received="Application received",
+    VAULT_NEW="New vault request",VAULT_CLAIMED="Vault request taken over",VAULT_APPROVED="Vault request approved",VAULT_SHIPPED="Vault request shipped",VAULT_REJECTED="Vault request rejected",
 }
 local function valid(row)
     return type(row)=="table"and VIEWS[row.area]and VIEWS[row.area][row.view]and TITLES[row.code]
@@ -88,6 +89,11 @@ local function active(row)
     if Z.db.blocked[row.peer]then return false end
     if row.code=="GROUP_FOLLOW"then return Z.FindForeignGroup(row.peer,row.id)~=nil end
     if row.code=='application_received'then return false end
+    if row.area=='guild'then
+        -- Vault messages: only while the request exists here; a new request only while it is still open.
+        local R=Z.GuildVault and Z.GuildVault.Get(row.id)
+        return R~=nil and R.hasStatic==true and(row.code~='VAULT_NEW'or R.state=='open')
+    end
     if row.view=='scheduled'then
         local e=Z.ScheduledGroups.Get(row.peer,row.id)
         return e~=nil and e.status=='OPEN'and e.endsAt>A.Now()
@@ -129,6 +135,7 @@ function N.List(area,source)
     local rows={};for _,row in pairs(N.store and N.store.entries or{})do if row.area==area and(not source or row.source==source)and not Z.db.blocked[row.peer]then rows[#rows+1]=row end end;table.sort(rows,function(a,b)if a.unread~=b.unread then return a.unread end;return sort(a,b)end);return rows
 end
 function N.Title(row)
+    if row.area=='guild'then return Z.T(TITLES[row.code]or'New update')end
     if row.code=='SCHEDULE_CHANGED'or row.code=='SCHEDULE_STATUS'then
         local e=Z.ScheduledGroups.Get(row.peer,row.id)
         if e and e.status=='CANCELLED'then return Z.T('Activity cancelled')end
@@ -141,6 +148,16 @@ function N.Title(row)
     return Z.T('New update')
 end
 function N.Describe(row)
+    if row.area=='guild'then
+        -- The reason of a request never appears here.
+        if row.code=='VAULT_CLAIMED'then return Z.T('%s is handling your request.',row.subject)
+        elseif row.code=='VAULT_APPROVED'then return Z.T('Your request was approved.')
+        elseif row.code=='VAULT_SHIPPED'then
+            local sent,qty=row.subject:match('^(%d+)/(%d+)$')
+            return Z.T('%d of %d shipped.',tonumber(sent)or 0,tonumber(qty)or 0)
+        elseif row.code=='VAULT_REJECTED'then return Z.T('Request rejected.')end
+        return row.subject
+    end
     local activity=Z.Locale.Activity(row.subject)
     if row.code=='application_received'then
         local c=Z.db.contacts[row.peer];return Z.T('%s applied for %s.',c and c.target or row.peer,activity)

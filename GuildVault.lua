@@ -440,6 +440,19 @@ function GV.Events(filter)
     return out
 end
 function GV.Revision()return GV.rev end
+-- Marks of the reports in the officer chat (GuildVaultNotify.lua): key = rid..':'..event. They go with the request (Prune, dropForeign).
+function GV.Reported(key)local C=cur(false);return C and C.reported[key]or nil end
+function GV.MarkReported(key)
+    local C=cur(false)
+    if not C or type(key)~="string"or#key>60 then return false end
+    local rid=key:match("^([^:]+)")
+    if not rid or not C.recs[rid]then return false end
+    if C.reported[key]==nil and count(C.reported)>=GV.REPORTED_MAX then
+        local oldest;for k,at in pairs(C.reported)do if not oldest or at<C.reported[oldest]then oldest=k end end
+        if oldest then C.reported[oldest]=nil end
+    end
+    C.reported[key]=math.max(1,A.Now());return true
+end
 -- For the network module: tells the listeners about a change of a record that GuildVaultNet made on the stored data itself.
 function GV.Touch(rid,kind)fire(rid,kind or"state")end
 function GV.OnChange(fn)if type(fn)=="function"then GV.listeners[#GV.listeners+1]=fn end;return fn end
@@ -514,7 +527,9 @@ local function plan(R,op,actor,actorName,args,now,check)
     end
     local on,rank=officerState(actor)
     if op=="t"then
-        if on~=true or rank~=0 then return false,"right"end
+        -- the guild master, or any officer when the coordinator is surely no officer any more; never on the own request
+        if on~=true or rank~=0 and not(R.coord and officerState(R.coord)==false)then return false,"right"end
+        if actor==R.req then return false,"own"end
         if CLOSED[st]then return false,"state"end
         return true,function()
             R.term=R.term+1;R.rev=0;R.coord=actor;R.coordName=actorName
@@ -701,6 +716,10 @@ local function noteShips(C,R,d,now)
     end
     return changed
 end
+-- Same order, different content, different coordinators (a handover and a takeover at the same time): the smaller coordinator id wins.
+local function tieWinner(R,d)
+    if R.coord and d.coord and R.coord~=d.coord then return d.coord<R.coord and"take"or"keep"end
+end
 -- 'new', 'newer', 'same', 'older', 'conflict' or 'rejected'. dynamic and static are decoded tables (Decode.*); one of them may be nil.
 function GV.Merge(rid,dynamic,static,now)
     now=now or A.Now()
@@ -724,6 +743,8 @@ function GV.Merge(rid,dynamic,static,now)
     local me=ownID()
     local R=C.recs[rid]
     if not R then
+        -- nothing is known and the last state is older than marks are kept: a copy that came back from far away is not taken
+        if d and now-d.upd>GV.KEEP+GV.TOMB_KEEP then return"rejected"end
         if s and listed(s.req)==false then return"rejected"end
         if not makeRoom(C,now)then return"rejected"end
         if s then
@@ -760,6 +781,9 @@ function GV.Merge(rid,dynamic,static,now)
         for _,x in ipairs(d.ships)do if not hasSid(R,x.sid)then R.conflict=true;fire(rid,"state");break end end
         if theirs==mine then
             if hash(encDyn(R))==hash(encDyn(d))then return"same"end
+            local w=tieWinner(R,d)
+            if w=="take"and CLOSED[d.state]then takeDyn(R,d,C);fire(rid,"state");return"newer"end
+            if w=="keep"then return"older"end
             R.conflict=true;fire(rid,"state");return"conflict"
         end
         return"older"
@@ -767,10 +791,23 @@ function GV.Merge(rid,dynamic,static,now)
     if theirs>mine then takeDyn(R,d,C);fire(rid,"state");return"newer"end
     if theirs==mine then
         if hash(encDyn(R))==hash(encDyn(d))then if filled then fire(rid,"sync")end;return"same"end
+        local w=tieWinner(R,d)
+        if w=="take"then takeDyn(R,d,C);fire(rid,"state");return"newer"end
+        if w=="keep"then if noteShips(C,R,d,now)then fire(rid,"state")end;return"older"end
         R.conflict=true;fire(rid,"state");return"conflict"
     end
     if noteShips(C,R,d,now)then fire(rid,"state")end
     return"older"
+end
+-- An officer reports the request as finished (a mark there) with a state not lower than the own one while this copy is still open:
+-- the copy becomes a mark as well, so that it can never be offered again.
+function GV.Close(rid,term,rev,now)
+    now=now or A.Now()
+    local C=cur(false);local R=C and C.recs[rid]
+    if not R or CLOSED[R.state]or not L.Int(term,0,100000)or not L.Int(rev,0,1000000)or order(R)>order({term=term,rev=rev})then return false end
+    R.state,R.term,R.rev="cancelled",term,rev
+    tombify(C,rid,R,now);fire(rid,"removed")
+    return true
 end
 
 -- Keeping ---------------------------------------------------------------------------------------------------------------------------
@@ -842,6 +879,7 @@ function GV.Initialize()
     GV.cleaned=nil;GV.strikes,GV.loginAt,GV.nextPrune,GV.nextRights=0,nil,0,0
     root()
     if GV.Net then GV.Net.Initialize()end
+    if GV.Notify then GV.Notify.Initialize()end
 end
 GV.strikes,GV.nextPrune,GV.nextRights=0,0,0
 

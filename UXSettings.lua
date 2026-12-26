@@ -72,6 +72,7 @@ function U.LayoutSettingsTools()
         { U.groupNoticesOption, U.guildCraftTipOption },
         { U.tickerOption, U.wishOption },
         { U.tickerShareOption, U.guildWelcomeOption },
+        { U.vaultChatOption, U.vaultChatReasonOption },
     }
     for _, pair in ipairs(rows) do
         local left = check(pair[1], 12, cursor, 520)
@@ -347,6 +348,19 @@ function U.CreateSettings(helpers)
         end
     end)
     U.guildCraftTipOption:SetChecked(not Z.ui or Z.ui.guildCraftTip ~= false)
+    -- Guild vault (GuildVaultNotify.lua): reports of the acting officer in the officer chat. The reason stays off unless chosen.
+    U.vaultChatOption = checkbox(U.settingsToolsFrame, tr('Report the vault in the officer chat'), 12, -292, 520, function(self)
+        if Z.ui then
+            Z.ui.vaultChat = self:GetChecked() == true
+        end
+    end)
+    U.vaultChatOption:SetChecked(not Z.ui or Z.ui.vaultChat ~= false)
+    U.vaultChatReasonOption = checkbox(U.settingsToolsFrame, tr('Name the reason in the officer chat'), 540, -292, 300, function(self)
+        if Z.ui then
+            Z.ui.vaultChatReason = self:GetChecked() == true
+        end
+    end)
+    U.vaultChatReasonOption:SetChecked(Z.ui ~= nil and Z.ui.vaultChatReason == true)
     U.settingsBellNote = label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
     U.settingsNavNote = label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 39, -160, 780, 'GameFontHighlightSmall')
     U.settingsToolsParts = { head = toolsHead }

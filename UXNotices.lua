@@ -127,6 +127,7 @@ function U.UpdateBadges()
         0,
         planned,
     }
+    totals[15] = updates('guild')
     U.unreadTotal = totals[2] + totals[3] + totals[4] + totals[5] + totals[16]
     for i, tab in ipairs(U.tabs or {}) do
         local n = totals[i] or 0
@@ -559,6 +560,9 @@ local function updateTarget(entry)
     elseif entry.area == 'groups' and entry.view == 'scheduled' then
         -- The store is authoritative (archived events stay); the board cache may lag behind a deletion.
         return Z.ScheduledGroups.Get(peer, id) ~= nil
+    elseif entry.area == 'guild' then
+        local R = Z.GuildVault and Z.GuildVault.Get(id)
+        return R ~= nil and R.hasStatic == true
     elseif entry.area == 'craft' then
         return Z.CraftOrders.orders[id] ~= nil or Z.db.craftOrderHistory[id] ~= nil
     elseif entry.area == 'trade' then
@@ -637,7 +641,7 @@ function U.OpenUpdate(entry)
             U.questApplicantKey = entry.peer
         end
     end
-    local ok, reason = U.Navigate(entry.area, entry.view)
+    local ok, reason = U.Navigate(entry.area, entry.view, entry.area == 'guild' and entry.id or nil)
     if not ok then
         U.craftOrderID=previous.craftOrderID; if U.craftShowCompleted then U.craftShowCompleted:SetChecked(previous.craftShowCompleted == true) end
         U.scheduledOwner=previous.scheduledOwner; U.scheduledID=previous.scheduledID; if U.scheduledArchive then U.scheduledArchive:SetChecked(previous.scheduledArchive == true) end

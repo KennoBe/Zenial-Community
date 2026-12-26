@@ -13,6 +13,13 @@ local SUBVIEWS={
     planner={appointments=true,teams=true,raidnight=true,attendance=true},
 }
 local DEFAULT_SUBVIEW={craft="search",groups="browse",quests="shared",trade="browse",profile="public",rivalry="overview",guild="overview",planner="appointments"}
+-- Officer views of the guild vault: filter, selection and scroll position (GuildVaultOfficerUI.lua checks the values itself).
+local function vaultOfficer(raw)
+    local out={};if type(raw)~="table"then return out end
+    for _,key in ipairs({"inboxFilter","inboxSel","logPeriod","logEvent","logSel"})do local v=raw[key];if type(v)=="string"and#v<=40 and not v:find("[%z\1-\31\127|]")then out[key]=v end end
+    for _,key in ipairs({"inboxScroll","logScroll"})do local v=raw[key];if type(v)=="number"and v>=0 and v<100000 then out[key]=math.floor(v)end end
+    return out
+end
 local function text(v,max)return type(v)=="string"and#v<=max and not v:find("[%z\1-\31\127|]")and v or""end
 local function copyDraft(raw)
     local out={};if type(raw)~="table"then return out end
@@ -119,7 +126,7 @@ end
 function S.Initialize(root,characterKey,legacy)
     local raw=type(root.ui)=="table"and root.ui or{};local window=type(raw.window)=="table"and raw.window or{}
     -- Account-wide navigation preference; existing installations show the manager by default.
-    local ui={version=S.VERSION,showAddonManager=raw.showAddonManager~=false,memberGrouping=raw.memberGrouping~=false,finderNotices=raw.finderNotices~=false,finderPublic=raw.finderPublic~=false,ticker=raw.ticker~=false,tickerShare=raw.tickerShare~=false,guildWelcome=raw.guildWelcome~=false,guildCraftTip=raw.guildCraftTip~=false,wishTracker=raw.wishTracker~=false,wishCollapsed=raw.wishCollapsed==true,wishPos=wishPosition(raw.wishPos),finderTemplates=finderTemplates(raw.finderTemplates),whisperTexts=whisperTexts(raw.whisperTexts),window={width=L.Int(window.width,900,1280)and window.width or 1060,height=L.Int(window.height,610,860)and window.height or 690},characters={}}
+    local ui={version=S.VERSION,showAddonManager=raw.showAddonManager~=false,memberGrouping=raw.memberGrouping~=false,finderNotices=raw.finderNotices~=false,finderPublic=raw.finderPublic~=false,ticker=raw.ticker~=false,tickerShare=raw.tickerShare~=false,guildWelcome=raw.guildWelcome~=false,guildCraftTip=raw.guildCraftTip~=false,vaultChat=raw.vaultChat~=false,vaultChatReason=raw.vaultChatReason==true,wishTracker=raw.wishTracker~=false,wishCollapsed=raw.wishCollapsed==true,wishPos=wishPosition(raw.wishPos),finderTemplates=finderTemplates(raw.finderTemplates),whisperTexts=whisperTexts(raw.whisperTexts),window={width=L.Int(window.width,900,1280)and window.width or 1060,height=L.Int(window.height,610,860)and window.height or 690},characters={}}
     ui.window.width=math.max(900,math.min(1280,math.floor(ui.window.width)));ui.window.height=math.max(610,math.min(860,math.floor(ui.window.height)))
     for key,value in pairs(type(raw.characters)=="table"and raw.characters or{})do
         if type(value)=="table"and L.ValidIdentityKey(key)then
@@ -129,7 +136,7 @@ function S.Initialize(root,characterKey,legacy)
         -- The scheduled groups moved from the groups page to the planner page; a saved scheduled view opens there.
         local plannerBefore=type(value.subviews)=="table"and value.subviews.groups=="scheduled"
         section=plannerBefore and(section=="groups"or section=="activities")and"planner"or section=="groups"and(subviews.groups=="today"and"today"or"activities")or section=="quests"and((subviews.quests=="shared"or subviews.quests=="questgroups")and"today"or"activities")or(section=="profile"or section=="history"or section=="addons")and"settings"or section
-        ui.characters[key]={section=section,subviews=subviews,drafts=drafts,memberStatus=value.memberStatus=="ONLINE"and"ONLINE"or"ALL",mapMembers=value.mapMembers~=false,mapGuildOnly=value.mapGuildOnly==true,mapDeaths=value.mapDeaths~=false,questCategories=questCategories(value.questCategories),notifications=Z.Notifications.Normalize(value.notifications),finderSource=finderSource(value.finderSource),finderRoles=finderRoles(value.finderRoles),finderLanguages=finderLanguages(value.finderLanguages or raw.finderLanguages),finderFitting=value.finderFitting==true,finderPublish=value.finderPublish~=false,finderPlaystyle=L.Int(value.finderPlaystyle,1,4)and value.finderPlaystyle or 0,finderBeginners=value.finderBeginners==true,finderFilter=finderFilter(value.finderFilter),finderFilters=finderProfiles(value.finderFilters),vaultMode=(value.vaultMode=="inbox"or value.vaultMode=="log")and value.vaultMode or"mine"}
+        ui.characters[key]={section=section,subviews=subviews,drafts=drafts,memberStatus=value.memberStatus=="ONLINE"and"ONLINE"or"ALL",mapMembers=value.mapMembers~=false,mapGuildOnly=value.mapGuildOnly==true,mapDeaths=value.mapDeaths~=false,questCategories=questCategories(value.questCategories),notifications=Z.Notifications.Normalize(value.notifications),finderSource=finderSource(value.finderSource),finderRoles=finderRoles(value.finderRoles),finderLanguages=finderLanguages(value.finderLanguages or raw.finderLanguages),finderFitting=value.finderFitting==true,finderPublish=value.finderPublish~=false,finderPlaystyle=L.Int(value.finderPlaystyle,1,4)and value.finderPlaystyle or 0,finderBeginners=value.finderBeginners==true,finderFilter=finderFilter(value.finderFilter),finderFilters=finderProfiles(value.finderFilters),vaultMode=(value.vaultMode=="inbox"or value.vaultMode=="log")and value.vaultMode or"mine",vaultOfficer=vaultOfficer(value.vaultOfficer)}
         end
     end
     -- Interface state of a character that was not played for 180 days is dropped; a missing time stamp counts as now.

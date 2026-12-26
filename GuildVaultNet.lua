@@ -28,13 +28,14 @@ local N={PREFIX="ZENIALGV1",VERSION=1,MESSAGE_BYTES=240,SEND_GAP=1.5,HOURLY_MAX=
     SYNC_MIN=20,SYNC_MAX=60,LIST_REPLY_MIN=3,LIST_REPLY_MAX=30,OFFER_MIN=2,OFFER_MAX=15,ANSWER_MIN=1,ANSWER_MAX=8,INDEX_MIN=900,INDEX_MAX=1500,
     INDEX_ENTRIES=180,OFFERS_MAX=40,WANTS_MAX=300,WANT_ACTIVE=3,WANT_GAP=25,WANT_TRIES=3,SCAN_GAP=30,
     MEMBER_MIN=25,MEMBER_MAX=60,MEMBER_GAP=600,MEMBER_HOURLY=6,MEMBER_REPLY_MAX=20,TELL_NEAR_MIN=2,TELL_NEAR_MAX=8,TELL_FAR_MIN=30,TELL_FAR_MAX=90,
-    PARTS_MAX=40,ASSEMBLY_MAX=24,ASSEMBLY_TTL=300,SENDER_WINDOW=600,SENDER_MAX=600,SENDERS_KEEP=1000,JOBS_MAX=400,CACHE_MAX=60,CACHE_TTL=600}
+    PARTS_MAX=40,ASSEMBLY_MAX=24,ASSEMBLY_TTL=300,SENDER_WINDOW=600,SENDER_MAX=600,SENDERS_KEEP=1000,JOBS_MAX=400,CACHE_MAX=60,CACHE_TTL=600,
+    ASSEMBLY_PER_SENDER=3,ACCEPT_HOURLY=10,REPLY_HOURLY=30,REPLY_QUEUE=4,ASK_HOURLY=20}
 GV.Net=N
 N.stats={sent=0,received=0,rejected=0}
 function N.Random(min,max)return min+(max-min)*math.random()end
 function N.Reset()
-    N.queue,N.senders,N.assembly,N.heard,N.hello,N.jobs,N.wants,N.cache,N.cmd,N.dirty,N.watch,N.offers,N.told,N.errors,N.refused,N.deliv,N.served,N.replied=
-        {},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}
+    N.queue,N.senders,N.assembly,N.heard,N.hello,N.jobs,N.wants,N.cache,N.cmd,N.dirty,N.watch,N.offers,N.told,N.errors,N.refused,N.deliv,N.served,N.replied,N.accepted,N.asked=
+        {},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}
     N.sentTimes={}
     N.nextSend,N.nextWork,N.nextScan,N.nextIndex,N.nextPurge,N.helloReplyAt,N.askAt=0,0,0,nil,0,0,0
     N.joined,N.officerAt,N.memberAt,N.rosterRev,N.prevOnline,N.guildKey=nil,nil,nil,nil,nil,nil
@@ -61,6 +62,13 @@ local function inCombat()return A.Call(InCombatLockdown)==true end
 local CLOSED={done=true,rejected=true,cancelled=true}
 local CODES={stale=true,state=true,right=true,own=true,qty=true,text=true,check=true,limit=true,member=true,version=true,busy=true}
 
+-- true / false / nil (unknown) for the officer right of a player.
+local function officerState(id)
+    local GS=Z.GuildStatus
+    if GS and GS.OfficerState then return(GS.OfficerState(id))end
+end
+-- Messages with request data to an officer: only while he is a sure officer at the moment of sending.
+local NEEDS_OFFICER={N=true,M=true,C=true,F=true,O=true,Y=true}
 -- The loaded guild list: identities, display names, online state.
 local mapRev,mapState
 local function members()
@@ -125,7 +133,7 @@ end
 -- Sending ---------------------------------------------------------------------------------------------------------------------------
 local function removeSet(set)local q=N.queue;for i=#q,1,-1 do if q[i].set==set then table.remove(q,i)end end end
 -- A set (all parts of a message) replaces an older one of the same name and is queued as a whole or not at all. prio: 1 commands and
--- receipts, 2 states, 3 lists and hints. A full queue gives way to a more important set.
+-- receipts, 2 states between officers, 3 answers and states for members and offers, 4 lists and hints. A full queue gives way to a more important set.
 local function enqueue(set,texts,channel,target,prio,mark,ignoreBlock)
     if not texts or#texts==0 then return false end
     removeSet(set)
@@ -186,6 +194,11 @@ local function allowed(c,item)
     if item.channel=="OFFICER"then return c.officer and"send"or"hold"end
     local id=identity(item.target)
     if not id or not c.m.ids[id]or not c.m.online[id]or not item.ignoreBlock and blocked(item.target)then return"drop"end
+    if NEEDS_OFFICER[item.text:sub(2,2)]then
+        local st=officerState(id)
+        if st==false then return"drop"end
+        if st~=true then return"hold"end
+    end
     local guard=Z.WhisperGuard
     if not guard or not guard.CanSend(item.target)then return"hold"end
     return"send"
@@ -219,9 +232,9 @@ end
 local function toMember(c,R,withStatic)
     local name=c.m.names[R.req]
     if R.req==c.me or not name or not c.m.online[R.req]or not R.hasStatic then return end
-    if withStatic then enqueue("BW:"..R.id,staticTexts(R),"WHISPER",name,2)end
+    if withStatic then enqueue("BW:"..R.id,staticTexts(R),"WHISPER",name,3)end
     local texts,sum=stateTexts(R)
-    if texts then enqueue("SW:"..R.id,texts,"WHISPER",name,2,{told=R.id.."|"..R.req,sum=sum})end
+    if texts then enqueue("SW:"..R.id,texts,"WHISPER",name,3,{told=R.id.."|"..R.req,sum=sum})end
 end
 -- The coordinator tells everybody who has to know the new state.
 local function announce(c,R)
@@ -245,9 +258,17 @@ local function assemble(key,owner,part,parts,piece,clock)
     if parts==1 then return piece end
     local asm=N.assembly[key]
     if not asm then
-        if count(N.assembly)>=N.ASSEMBLY_MAX then
-            local oldest;for k,o in pairs(N.assembly)do if not oldest or o.at<N.assembly[oldest].at then oldest=k end end
-            N.assembly[oldest]=nil
+        -- at most a few open sets per sender; a sender only pushes out his own
+        local total,perOwner,oldest=0,{},{}
+        for k,o in pairs(N.assembly)do
+            total=total+1;perOwner[o.owner]=(perOwner[o.owner]or 0)+1
+            if not oldest[o.owner]or o.at<N.assembly[oldest[o.owner]].at then oldest[o.owner]=k end
+        end
+        if(perOwner[owner]or 0)>=N.ASSEMBLY_PER_SENDER then N.assembly[oldest[owner]]=nil;total=total-1;perOwner[owner]=perOwner[owner]-1 end
+        if total>=N.ASSEMBLY_MAX then
+            -- full: the sender who holds most gives one way
+            local top;for o,n in pairs(perOwner)do if not top or n>perOwner[top]or n==perOwner[top]and o>top then top=o end end
+            if top and oldest[top]then N.assembly[oldest[top]]=nil end
         end
         asm={n=parts,got={},have=0,at=clock,owner=owner};N.assembly[key]=asm
     end
@@ -269,7 +290,31 @@ local function gather(c,id,tag,rid,sum,rest)
 end
 local function ownRid(c,rid)return rid:sub(1,8)==GV.Sum(c.me)end
 local function whisperTo(c,id)return c.m.names[id]end
-local function reply(c,id,set,text,prio)return enqueue(set,{text},"WHISPER",whisperTo(c,id),prio or 1,nil,true)end
+-- Answers to a member: one small set per sender (a flood of requests fills at most a few places and an hourly share), the receipt
+-- for an accepted request is the last to give way; the member repeats his message when one is lost.
+local function replyMember(c,id,text)
+    local name=whisperTo(c,id);if not name then return false end
+    local row=N.replied[id];if not row or c.clock-row.at>=3600 then row={at=c.clock,n=0};N.replied[id]=row end
+    if row.n>=N.REPLY_HOURLY then return false end
+    local set,q,mine="RP:"..id,N.queue,{}
+    for i,it in ipairs(q)do if it.set==set then if it.text==text then return true end;mine[#mine+1]=i end end
+    if#mine>=N.REPLY_QUEUE then
+        local drop
+        for _,i in ipairs(mine)do if q[i].text:sub(2,2)~="A"then drop=i;break end end
+        if not drop and text:sub(2,2)=="A"then drop=mine[1]end
+        if not drop then return false end
+        table.remove(q,drop)
+    end
+    if#q>=N.QUEUE_MAX then return false end
+    local clock=A.Clock()
+    q[#q+1]={set=set,text=text,channel="WHISPER",target=name,prio=3,due=clock,exp=clock+N.ITEM_TTL,tries=0,last=true,ignoreBlock=true}
+    row.n=row.n+1
+    return true
+end
+local function reply(c,id,set,text,prio)
+    if officerState(id)~=true then return replyMember(c,id,text)end
+    return enqueue(set,{text},"WHISPER",whisperTo(c,id),prio or 1,nil,true)
+end
 local function stamp(R)return R.term.."."..R.rev end
 local function parseStamp(s)
     local t,r=s:match("^(%d+)%.(%d+)$");t,r=whole(t,0,100000),whole(r,0,1000000)
@@ -300,6 +345,7 @@ local function decArgs(op,text)
     return nil
 end
 
+local want,offer
 local HANDLERS={}
 -- Hints on the guild channel: no data at all.
 HANDLERS.H=function(c,id,_,channel,body)
@@ -310,7 +356,7 @@ HANDLERS.Q=function(c,id,_,channel,body)
     if channel~="GUILD"or body~=""then return false end
     if c.officer and c.clock>=N.helloReplyAt then
         N.helloReplyAt=c.clock+N.HELLO_GAP
-        later("H",N.Random(N.HELLO_REPLY_MIN,N.HELLO_REPLY_MAX),function()enqueue("H",{"1H|"},"GUILD",nil,3)end)
+        later("H",N.Random(N.HELLO_REPLY_MIN,N.HELLO_REPLY_MAX),function()enqueue("H",{"1H|"},"GUILD",nil,4)end)
     end
     return true
 end
@@ -319,12 +365,18 @@ HANDLERS.N=function(c,id,name,channel,body)
     if channel~="WHISPER"or not c.officer then return false end
     local rid,sum,rest=body:match("^([%x%-%d]+)|(%x+)|(.*)$")
     if not ridOK(rid)or not sumOK(sum)then return false end
+    if rid:sub(1,8)~=GV.Sum(id)then return false end
     local text,fine=gather(c,id,"N",rid,sum,rest);if not text then return fine end
     if GV.Sum(text)~=sum then return false end
     local static=GV.Decode.Static(rid,text);if not static or static.req~=id then return false end
     if blocked(name)then reply(c,id,"R:"..rid,"1R|"..rid.."|busy");return true end
+    -- a member gets only a few new requests per hour accepted at one officer
+    local fresh=GV.Get(rid)==nil
+    local row=N.accepted[id];if not row or c.clock-row.at>=3600 then row={at=c.clock,n=0};N.accepted[id]=row end
+    if fresh and row.n>=N.ACCEPT_HOURLY then reply(c,id,"R:"..rid,"1R|"..rid.."|limit");return true end
     local ok,code=GV.Accept(static,id,name,A.Now())
     if not ok then reply(c,id,"R:"..rid,"1R|"..rid.."|"..(CODES[code]and code or"state"));return true end
+    if fresh then row.n=row.n+1 end
     local R=GV.Get(rid);if not R then return false end
     reply(c,id,"A:"..rid,"1A|"..rid.."|"..stamp(R))
     if code=="same"then toMember(c,R,false)else toOfficers(c,R,true)end
@@ -387,7 +439,10 @@ HANDLERS.S=function(c,id,_,channel,body)
         R.delivery="delivered";R.target=R.coordName or R.target;GV.Touch(rid,"delivery")
     end
     -- The sender is behind and the coordinator is the one who has to tell him.
-    if result=="older"and channel=="OFFICER"and R.coord==c.me then N.dirty[rid]=true end
+    -- (a coordinator that lost his state is offered the better one)
+    if result=="older"and channel=="OFFICER"then
+        if R.coord==c.me then N.dirty[rid]=true elseif R.coord==id then offer(rid,true)end
+    end
     return result~="rejected"
 end
 -- A command at the coordinator.
@@ -427,6 +482,7 @@ HANDLERS.E=function(c,id,_,channel,body)
     else
         -- A shipment is never dropped: the next try comes later and with the state that came along
         local cm=N.cmd[rid];if cm then cm.gap=math.min(N.CMD_GAP_MAX,cm.gap*2);cm.due=c.clock+cm.gap end
+        if code~="stale"then R.conflict=true end
     end
     GV.Touch(rid,"state")
     return true
@@ -460,9 +516,9 @@ local function parseList(body)
 end
 local function sendIndex()
     local body=indexBody();local sum=GV.Sum(body)
-    if enqueue("I",inParts("1I|"..sum.."|",body),"OFFICER",nil,3)then N.heard["I:"..sum]=A.Clock()end
+    if enqueue("I",inParts("1I|"..sum.."|",body),"OFFICER",nil,4)then N.heard["I:"..sum]=A.Clock()end
 end
-local function want(rid,was,wanted,target)
+want=function(rid,was,wanted,target)
     local w=N.wants[rid]
     if w then
         if was:find("b",1,true)then w.b=true end
@@ -473,7 +529,7 @@ local function want(rid,was,wanted,target)
     N.wants[rid]={b=was:find("b",1,true)~=nil,s=was:find("s",1,true)~=nil,order=wanted,due=A.Clock()+N.Random(0.5,5),tries=0,target=target}
 end
 -- Answer for the others after a random wait, unless somebody else was quicker.
-local function offer(rid,withStatic)
+offer=function(rid,withStatic)
     later("O:"..rid,N.Random(N.OFFER_MIN,N.OFFER_MAX),function(t0)
         local c=context();local R=GV.Get(rid)
         if not c.officer or not R or not R.hasStatic or R.term==0 then return end
@@ -491,7 +547,10 @@ local function considerList(remote)
             if not e.closed then want(rid,"sb",eo)end
         else
             local lo=order(l)
-            if e.closed and not l.closed then want(rid,l.hasStatic and"s"or"sb",eo)
+            if e.closed and not l.closed then
+                want(rid,l.hasStatic and"s"or"sb",eo)
+                -- nobody answers (all marks): the own copy becomes a mark, too
+                local w=N.wants[rid];if w and eo>=lo then w.close={term=e.term,rev=e.rev}end
             elseif l.closed and not e.closed then if l.hasStatic and offers<N.OFFERS_MAX then offers=offers+1;offer(rid,false)end
             elseif l.closed then -- both finished: nothing to do
             elseif eo>lo then want(rid,l.hasStatic and"s"or"sb",eo)
@@ -529,6 +588,9 @@ HANDLERS.F=function(c,id,_,channel,body)
     local R=GV.Get(rid);if not R or not R.hasStatic or R.term==0 then return true end
     if channel=="WHISPER"then
         if R.req~=id then return false end
+        local row=N.asked[id];if not row or c.clock-row.at>=3600 then row={at=c.clock,n=0};N.asked[id]=row end
+        if row.n>=N.ASK_HOURLY then return true end
+        row.n=row.n+1
         later("A:"..rid.."|"..id,N.Random(1,3),function()
             local c2=context();local R2=GV.Get(rid)
             if c2.officer and R2 then toMember(c2,R2,what:find("b",1,true)~=nil)end
@@ -596,7 +658,7 @@ HANDLERS.U=function(c,id,_,channel,body)
     if channel~="WHISPER"or not officerOf(id)or not ridOK(body)then return false end
     local R=GV.Get(body)
     -- The officer who holds the request does not know it: it goes to him again (never to another one)
-    if R and R.req==c.me and R.delivery=="delivered"and R.term<=1 and R.target and identity(R.target)==id and not CLOSED[R.state]then
+    if R and R.req==c.me and R.delivery=="delivered"and(R.term<=1 or R.coord==id)and R.target and identity(R.target)==id and not CLOSED[R.state]then
         R.delivery="pending";R.tries=0;R.lastTry=nil;N.deliv[body]=nil;GV.Touch(body,"delivery");N.watch[body]=true
     end
     return true
@@ -641,12 +703,21 @@ end
 -- A request of this character that no officer holds yet: choose the officer once, then repeat to him only.
 local function workDelivery(c,R)
     local m=c.m;local tid=R.target and identity(R.target)
+    if tid then
+        -- the chosen officer must be a sure officer; when he surely is none any more another one may be chosen (nil: wait)
+        local st=officerState(tid)
+        if st==false then
+            removeSet("N:"..R.id)
+            local row=N.refused[R.id]or{};N.refused[R.id]=row;row[tid]=c.clock
+            R.target=nil;N.deliv[R.id]=nil;GV.Touch(R.id,"delivery");tid=nil
+        elseif st~=true then return end
+    end
     if not R.target then
         local skip={}
         for id,at in pairs(N.refused[R.id]or{})do if c.clock-at<N.REFUSE_KEEP then skip[id]=true end end
         local chosen=pick(officers(c,skip))
         if not chosen then
-            if c.clock>=N.askAt then N.askAt=c.clock+N.ASK_GAP;enqueue("Q",{"1Q|"},"GUILD",nil,3)end
+            if c.clock>=N.askAt then N.askAt=c.clock+N.ASK_GAP;enqueue("Q",{"1Q|"},"GUILD",nil,4)end
             return
         end
         R.target=m.names[chosen];tid=chosen
@@ -709,7 +780,10 @@ local function workWants(c)
     for _,rid in ipairs(keys)do
         local w=N.wants[rid];local R=GV.Get(rid)
         local have=R and(not w.b or R.hasStatic)and(not w.s or order(R)>=w.order or CLOSED[R.state])
-        if have or w.tries>=N.WANT_TRIES and c.clock>=w.due then N.wants[rid]=nil
+        local spent=w.tries>=N.WANT_TRIES and c.clock>=w.due
+        if have or spent then
+            if spent and not have and w.close then GV.Close(rid,w.close.term,w.close.rev,A.Now())end
+            N.wants[rid]=nil
         elseif w.tries>0 and c.clock<w.due then active=active+1
         elseif c.clock>=w.due and active<N.WANT_ACTIVE then
             local what=(w.s and"s"or"")..(w.b and"b"or"")
@@ -735,11 +809,11 @@ local function workMember(c)
     end
     local chosen=pick(#prefer>0 and prefer or list)
     if not chosen then
-        if c.clock>=N.askAt then N.askAt=c.clock+N.ASK_GAP;enqueue("Q",{"1Q|"},"GUILD",nil,3)end
+        if c.clock>=N.askAt then N.askAt=c.clock+N.ASK_GAP;enqueue("Q",{"1Q|"},"GUILD",nil,4)end
         return
     end
     local texts=inParts("1M|",ownList())
-    if texts and enqueue("M",texts,"WHISPER",c.m.names[chosen],3)then N.memberAt=c.clock+N.MEMBER_GAP end
+    if texts and enqueue("M",texts,"WHISPER",c.m.names[chosen],4)then N.memberAt=c.clock+N.MEMBER_GAP end
 end
 -- Own records without a fixed part: ask for it.
 local function scanPlaceholders(c)
@@ -779,7 +853,7 @@ local function purge(c)
     for key,at in pairs(N.heard)do if clock-at>3600 then N.heard[key]=nil end end
     for rid,k in pairs(N.cache)do if clock-k.at>N.CACHE_TTL then N.cache[rid]=nil end end
     for rid,o in pairs(N.offers)do if clock-o.at>N.OFFER_TTL then N.offers[rid]=nil end end
-    for id,row in pairs(N.served)do if clock-row.at>=3600 then N.served[id]=nil end end
+    for _,t in ipairs({N.served,N.replied,N.accepted,N.asked})do for id,row in pairs(t)do if clock-row.at>=3600 then t[id]=nil end end end
     for rid,row in pairs(N.refused)do
         for id,at in pairs(row)do if clock-at>=N.REFUSE_KEEP then row[id]=nil end end
         if next(row)==nil then N.refused[rid]=nil end
@@ -803,9 +877,9 @@ function N.Tick()
     -- an officer announces himself and asks the others for their lists once after the login
     if c.officer and not N.officerAt then
         N.officerAt=clock
-        later("H",N.Random(N.HELLO_MIN,N.HELLO_MAX),function()enqueue("H",{"1H|"},"GUILD",nil,3)end)
+        later("H",N.Random(N.HELLO_MIN,N.HELLO_MAX),function()enqueue("H",{"1H|"},"GUILD",nil,4)end)
         later("sync",N.Random(N.SYNC_MIN,N.SYNC_MAX),function()
-            enqueue("L",{"1L|"},"OFFICER",nil,3);sendIndex();N.nextIndex=A.Clock()+N.Random(N.INDEX_MIN,N.INDEX_MAX)
+            enqueue("L",{"1L|"},"OFFICER",nil,4);sendIndex();N.nextIndex=A.Clock()+N.Random(N.INDEX_MIN,N.INDEX_MAX)
         end)
     end
     if not c.officer then N.officerAt=nil end
@@ -828,7 +902,7 @@ function N.Tick()
     for i=#sent,w+1,-1 do sent[i]=nil end
     if w>=N.HOURLY_MAX then return false end
     local q=N.queue
-    for prio=1,3 do
+    for prio=1,4 do
         local index=1
         while q[index]do
             local item=q[index]
