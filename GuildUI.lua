@@ -20,6 +20,12 @@ local NEWS_MORE_W=84
 -- With several messages the card keeps room for two rows: one message and the line with the number of the others.
 local function newsMin(count)return NEWS_MIN+(count>1 and NEWS_ROW or 0)end
 local function tr(s,...)return Z.T(s,...)end
+-- The vault is new and marked as such wherever its view is named.
+local function viewLabel(view)
+    local text=tr(VIEW_LABELS[view]or view)
+    if view=='vault'then text=text..' '..K.Paint('warning','BETA')end
+    return text
+end
 local function place(f,x,y,w,h)
     f:ClearAllPoints();f:SetPoint('TOPLEFT',x,y);if w then f:SetWidth(w)end;if h then f:SetHeight(h)end
 end
@@ -937,7 +943,7 @@ function U.UpdateGuildTabs()
     local first=false;for i=1,FIRST_VIEWS do first=first or VIEWS[i]==view end
     local compact=U.guildTabsCompact
     compact:Select(first and view or'more')
-    compact:SetLabel('more',first and tr('More')or tr(VIEW_LABELS[view]))
+    compact:SetLabel('more',first and tr('More')or viewLabel(view))
     local n=vaultCount()
     U.guildTabs:SetCount('vault',n);compact:SetCount('more',n)
 end
@@ -1018,14 +1024,14 @@ function U.CreateGuildPage(helpers)
     U.guildPage=page;page.zenialOwnLayout=true
     local state=Z.uiCharacter;local saved=state and state.subviews and state.subviews.guild
     U.guildView='overview';for _,name in ipairs(VIEWS)do if name==saved then U.guildView=saved end end
-    U.guildTabs=K.Tabs(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')},{key='vault',label=tr('Vault')}},function(key)U.SetGuildView(key)end)
+    U.guildTabs=K.Tabs(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='help',label=tr('Help')},{key='attune',label=tr('Raid access')},{key='vault',label=viewLabel('vault')}},function(key)U.SetGuildView(key)end)
     U.guildTabs:Select(U.guildView)
     -- Compact bar for a narrow page: the first views and "More" (the rest as a selection list).
     U.guildTabsCompact=K.Tabs(page,{{key='overview',label=tr('Overview')},{key='members',label=tr('Members')},{key='appointments',label=tr('Appointments')},{key='activity',label=tr('Activity')},{key='more',label=tr('More')}},function(key)
         if key=='more'then U.OpenGuildMore();U.UpdateGuildTabs()else U.SetGuildView(key)end
     end)
     U.guildTabsCompact:Hide();U.guildInGuild=true
-    U.guildMore=H.selector(page,'',0,0,170,MORE_VIEWS,function(value)U.SetGuildView(value)end,function(value)return tr(VIEW_LABELS[value]or value)end)
+    U.guildMore=H.selector(page,'',0,0,170,MORE_VIEWS,function(value)U.SetGuildView(value)end,viewLabel)
     U.guildMore.caption:Hide();U.guildMore.button:Hide();U.guildMore:SetPopupWidth(170)
     buildOverview(page)
     U.guildMembers=CreateFrame('Frame',nil,page)
