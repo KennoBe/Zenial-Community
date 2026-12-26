@@ -72,8 +72,16 @@ function U.LayoutSettingsTools()
         { U.groupNoticesOption, U.guildCraftTipOption },
         { U.tickerOption, U.wishOption },
         { U.tickerShareOption, U.guildWelcomeOption },
-        { U.vaultChatOption, U.vaultChatReasonOption },
     }
+    -- The officer chat switches of the vault are a row only for a character that is surely an officer.
+    local officer = U.VaultOfficerSettings and U.VaultOfficerSettings() == true
+    for _, box in ipairs({ U.vaultChatOption, U.vaultChatReasonOption }) do
+        box:SetShown(officer)
+        box.text:SetShown(officer)
+    end
+    if officer then
+        rows[#rows + 1] = { U.vaultChatOption, U.vaultChatReasonOption }
+    end
     for _, pair in ipairs(rows) do
         local left = check(pair[1], 12, cursor, 520)
         local right = check(pair[2], 540, cursor, 300)
@@ -363,11 +371,25 @@ function U.CreateSettings(helpers)
         end
     end)
     U.vaultChatReasonOption:SetChecked(Z.ui ~= nil and Z.ui.vaultChatReason == true)
+    -- Only officers report in the officer chat: nobody else sees the two switches.
+    function U.VaultOfficerSettings()
+        local role, certain = nil, nil
+        if Z.GuildVault and Z.GuildVault.Role then
+            role, certain = Z.GuildVault.Role()
+        end
+        return role == 'officer' and certain == true
+    end
     -- Naming the reason only makes sense while the vault is reported at all.
     function U.RefreshVaultSettings()
         U.vaultChatReasonOption:SetEnabled(U.vaultChatOption:GetChecked() == true)
     end
-    U.settingsToolsFrame:HookScript('OnShow', U.RefreshVaultSettings)
+    -- The rank may have changed since the page was built: the row and the plate follow when the page shows.
+    U.settingsToolsFrame:HookScript('OnShow', function()
+        U.RefreshVaultSettings()
+        if U.settingsToolsParts and U.LayoutSettings then
+            U.LayoutSettings()
+        end
+    end)
     U.RefreshVaultSettings()
     U.settingsBellNote = label(U.settingsToolsFrame, tr('Use the bell in the window header for notifications. PvP receiving is controlled in the existing PvP option.'), 16, -296, 800, 'GameFontHighlightSmall')
     U.settingsNavNote = label(U.settingsToolsFrame, tr('Map, minimap and slash command entry points remain available.'), 39, -160, 780, 'GameFontHighlightSmall')
