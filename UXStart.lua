@@ -26,7 +26,8 @@ local function call(object, method, ...)
     return pcall(fn, object, ...)
 end
 
--- Figures of the page. Online members are known contacts that are not blocked and reachable right now.
+-- Figures of the page. Online members are known contacts that are not blocked and reachable right now, and the player
+-- (onlineOthers leaves the player out: the member list the figure leads to shows the others).
 function S.Figures()
     local snap = C.Snapshot()
     local out = { online = 0, members = 0, groups = 0, seekers = #snap.seekers, planned = #snap.planned, help = #snap.other, requests = 0, waiting = 0, partners = 0, snapshot = snap }
@@ -43,6 +44,8 @@ function S.Figures()
             end
         end
     end
+    out.onlineOthers = out.online
+    out.online, out.members = out.online + 1, out.members + 1
     for _, r in ipairs(snap.groups) do
         if C.Wanted(r.data) > 0 then
             out.groups = out.groups + 1
@@ -190,7 +193,7 @@ local TILES = {
         -- The figure counts online members, so the list it leads to shows exactly those. The saved status filter
         -- stays as it is and comes back when the page is left.
         local status, page = U.memberStatus, U.pages[1]
-        if status and page and status:GetText() ~= 'ONLINE' and S.figures and S.figures.online > 0 then
+        if status and page and status:GetText() ~= 'ONLINE' and S.figures and S.figures.onlineOthers > 0 then
             U.memberStatusVisit = true
             status:SetText('ONLINE')
             if not S.memberVisitHooked then
